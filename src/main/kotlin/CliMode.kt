@@ -190,13 +190,16 @@ private fun reportLink(args: CliArgs) {
         out("  ${dim("Link")}    ${if (UsbLink.isReady()) green(linkLabel()) else dim(linkLabel())}", args)
     }
     if (args.usb == true && !UsbLink.isReady()) {
-        err(yellow("!") + " --usb requested but no USB link is up. Streaming over Wi-Fi instead.")
+        // WFAS v3 with USB on is kept to the cable: it waits for it, never Wi-Fi.
+        if (Wfas3Desktop.v3Enabled) err(yellow("!") + " --usb requested but no USB link is up yet. WFAS v3 waits for it " +
+            "and sends nothing over Wi-Fi meanwhile; it connects as soon as the cable is up.")
+        else err(yellow("!") + " --usb requested but no USB link is up. Streaming over Wi-Fi instead.")
         val stranded = UsbLink.state.takeIf { it.stage == UsbLink.Stage.FOUND_NO_IP }
         if (stranded != null)
             err(dim("  Adapter '${stranded.displayName ?: stranded.interfaceName}' is present but has no IP " +
                     "address. USB tethering is probably still off on the device."))
         else if (UsbLink.platform == UsbLink.Platform.MACOS)
-            err(dim("  macOS has no built-in RNDIS driver, so Android USB tethering does not come up."))
+            err(dim("  Recent phones (NCM) work on macOS without drivers; older ones (RNDIS) need one."))
         else
             err(dim("  Enable USB tethering on the phone, or run with --debug to list the interfaces."))
         if (args.debug) {

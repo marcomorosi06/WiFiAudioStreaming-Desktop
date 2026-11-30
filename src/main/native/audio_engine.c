@@ -1392,6 +1392,16 @@ static int     g_pa_err_streak  = 0;      /* errori consecutivi di read        *
 static int     g_pa_read_n      = 0;      /* contatore per il campionamento    */
 static int     g_pa_lat_min     = INT32_MAX;  /* minimo di arretrato nella finestra */
 static int     g_pa_lat_n       = 0;      /* campioni raccolti nella finestra  */
+/* Frames of the reported latency that reading cannot remove: the latency of
+ * the source itself. pa_simple_get_latency on a record stream is the source
+ * latency plus the audio waiting for us, and the first part grows with the
+ * PipeWire quantum: a game (Wine/Proton) that asks for a large one makes it
+ * 40-100 ms by itself. Treating it as backlog cut real audio at the end of
+ * every window, an audible glitch every 2 s. It is learned when a trim turns
+ * out to remove nothing, and follows a source that gets faster at once. */
+static int     g_pa_floor       = 0;
+static int     g_pa_prev_min    = -1;     /* window minimum before the last one */
+static int     g_pa_last_trim   = 0;      /* frames cut at the end of that window */
 
 /* ── Politica di latenza ───────────────────────────────────────────────────────
  * WASAPI in loopback tiene un ring da 200 ms e RISCRIVE i campioni piu' vecchi
@@ -1421,6 +1431,7 @@ static int     g_pa_lat_n       = 0;      /* campioni raccolti nella finestra  *
 #define PA_BACKLOG_TARGET_MS   25   /* arretrato a cui si punta                */
 #define PA_BACKLOG_MARGIN_MS   15   /* isteresi: sotto target+margine non si tocca */
 #define PA_BACKLOG_HARD_MS    200   /* tetto duro, come il ring WASAPI         */
+#define PA_MAXLENGTH_MS       500   /* server-side room before it drops audio  */
 
 /* ── Speaker mute / restore ───────────────────────────────────────────────── */
 static int  g_did_mute_sink      = 0;
@@ -1514,8 +1525,10 @@ static int pa_avail_frames(void) {
  * appena misurati), quindi non blocca. Se l'arretrato eccede lo scratch
  * significa che qualcosa e' andato molto storto: flush secco.
  * ───────────────────────────────────────────────────────────────────────────*/
-static void pulse_discard_frames(int frames) {
-    if (frames <= 0 || !g_pa_stream || !g_pa_scratch) return;
+static double pulse_discard_frames(int frames) {
+    if (frames <= 0 || !g_pa_stream || !g_pa_scratch) return 0.0;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
 
     /* Si scarta SEMPRE leggendo. pa_simple_flush non e' un'alternativa: su uno
      * stream di record libpulse la rifiuta, e un ramo che "scarta" senza
@@ -1524,7 +1537,7 @@ static void pulse_discard_frames(int frames) {
      * Il ciclo e' limitato perche' lo scratch copre il tetto duro (200 ms):
      * per un arretrato di qualche secondo bastano pochi giri. */
     const int max_per_read = (int)(g_pa_scratch_sz / (size_t)g_pa_frame_bytes);
-    if (max_per_read <= 0) return;
+    if (max_per_read <= 0) return 0.0;
 
     int dropped = 0;
     for (int i = 0; i < 64 && dropped < frames && !g_pa_stopping; i++) {
@@ -1543,6 +1556,17 @@ static void pulse_discard_frames(int frames) {
     if (dropped > 0)
         AE_LOG("[AudioEngine/Linux] Scartati %d ms di arretrato.\n",
                dropped * 1000 / g_pa_rate);
+    /* The time the reads waited: audio that was really queued is read at
+     * once, audio that was not yet there makes them block. */
+    return pa_ms_since(&t0);
+}
+
+/* Whether a discard of [frames] that took [waited_ms] had to wait for the
+ * audio it threw away: then it was not backlog but latency of the source. */
+static int pulse_discard_waited(int frames, double waited_ms) {
+    if (frames <= 0 || g_pa_rate <= 0) return 0;
+    double ms = (double)frames * 1000.0 / (double)g_pa_rate;
+    return (waited_ms >= ms * 0.5) ? 1 : 0;
 }
 
 /* ── pulse_open_stream — crea lo stream di cattura ───────────────────────────*/
@@ -1556,8 +1580,16 @@ static int pulse_open_stream(void) {
                              * PA_FRAG_MS / 1000);
     if (frag < 256) frag = 256;
 
+    /* The most the server keeps for us before it drops audio. frag * 8 was
+     * 40 ms: less than one PipeWire quantum of a game (1024-2048 frames,
+     * 21-43 ms), so a capture thread a little late on a loaded machine made
+     * the server overrun and throw audio away, a click with nothing to
+     * mend it downstream. 500 ms is room for any stall; latency stays
+     * where the backlog policy below keeps it (fragsize and the trims). */
+    uint32_t room = (uint32_t)((uint64_t)g_pa_rate * g_pa_channels * 2
+                             * PA_MAXLENGTH_MS / 1000);
     pa_buffer_attr_t attr;
-    attr.maxlength = frag * 8;
+    attr.maxlength = (room > frag * 8) ? room : frag * 8;
     attr.tlength   = (uint32_t)-1;
     attr.prebuf    = (uint32_t)-1;
     attr.minreq    = (uint32_t)-1;
@@ -1599,6 +1631,9 @@ static void pulse_prime_stream(void) {
     g_pa_read_n  = 0;
     g_pa_lat_min = INT32_MAX;
     g_pa_lat_n   = 0;
+    g_pa_floor     = 0;
+    g_pa_prev_min  = -1;
+    g_pa_last_trim = 0;
 
     if (fn_pa_simple_get_latency) {
         /* Allineati al "live". Serve un ciclo, non un colpo solo: mentre
@@ -1608,8 +1643,13 @@ static void pulse_prime_stream(void) {
         const int target = g_pa_rate * PA_BACKLOG_TARGET_MS / 1000;
         for (int i = 0; i < 16 && !g_pa_stopping; i++) {
             int avail = pa_avail_frames();
-            if (avail < 0 || avail <= target) break;
-            pulse_discard_frames(avail - target);
+            if (avail < 0 || avail <= g_pa_floor + target) break;
+            int cut = avail - g_pa_floor - target;
+            if (pulse_discard_waited(cut, pulse_discard_frames(cut))) {
+                /* Nothing was queued: the source itself is that slow. */
+                g_pa_floor = (avail - target > 0) ? avail - target : 0;
+                break;
+            }
         }
         return;
     }
@@ -1728,23 +1768,51 @@ static jint pulse_read(int16_t *buf, int num_frames) {
         const int margin = g_pa_rate * PA_BACKLOG_MARGIN_MS / 1000;
         const int hard   = g_pa_rate * PA_BACKLOG_HARD_MS   / 1000;
 
-        if (avail >= hard) {
-            /* Tetto duro: qui WASAPI sovrascriverebbe il ring. */
-            pulse_discard_frames(avail - target);
-            g_pa_lat_min = INT32_MAX;
-            g_pa_lat_n   = 0;
+        if (avail >= g_pa_floor + hard) {
+            /* Tetto duro: qui WASAPI sovrascriverebbe il ring. Above the
+             * latency of the source only: that part is never backlog. */
+            int cut = avail - g_pa_floor - target;
+            double waited = pulse_discard_frames(cut);
+            if (pulse_discard_waited(cut, waited))
+                g_pa_floor = (avail - target > 0) ? avail - target : 0;
+            g_pa_lat_min   = INT32_MAX;
+            g_pa_lat_n     = 0;
+            g_pa_prev_min  = -1;
+            g_pa_last_trim = 0;
         } else {
             if (avail < g_pa_lat_min) g_pa_lat_min = avail;
             if (++g_pa_lat_n >= PA_TRIM_WINDOW) {
+                int m = g_pa_lat_min;
+                /* A trim at the end of the last window that lowered nothing:
+                 * what is left is latency of the source, not audio waiting. */
+                if (g_pa_last_trim > 0 && g_pa_prev_min >= 0 &&
+                    m > g_pa_prev_min - g_pa_last_trim / 2)
+                    g_pa_floor = (m - target > 0) ? m - target : 0;
+                /* A source that got faster lowers the floor at once. */
+                if (m - target < g_pa_floor)
+                    g_pa_floor = (m - target > 0) ? m - target : 0;
                 AE_LOG("[AudioEngine/Linux] arretrato minimo su ~2 s: %d ms "
-                       "(target %d ms)\n",
-                       g_pa_lat_min * 1000 / g_pa_rate, PA_BACKLOG_TARGET_MS);
+                       "(target %d ms, source %d ms)\n",
+                       m * 1000 / g_pa_rate, PA_BACKLOG_TARGET_MS,
+                       g_pa_floor * 1000 / g_pa_rate);
                 /* Il minimo della finestra e' l'arretrato che non si riassorbe
-                 * da solo: quella e' latenza, non fluttuazione. */
-                if (g_pa_lat_min > target + margin)
-                    pulse_discard_frames(g_pa_lat_min - target);
-                g_pa_lat_min = INT32_MAX;
-                g_pa_lat_n   = 0;
+                 * da solo: quella e' latenza, non fluttuazione. Only what is
+                 * above the latency of the source is cut. */
+                int excess = m - (g_pa_floor + target);
+                g_pa_last_trim = 0;
+                if (excess > margin) {
+                    double waited = pulse_discard_frames(excess);
+                    if (pulse_discard_waited(excess, waited)) {
+                        /* It had to wait for what it cut: no backlog was
+                         * there. Never again for this latency. */
+                        g_pa_floor = (m - target > 0) ? m - target : 0;
+                    } else {
+                        g_pa_last_trim = excess;
+                    }
+                }
+                g_pa_prev_min = m;
+                g_pa_lat_min  = INT32_MAX;
+                g_pa_lat_n    = 0;
             }
         }
 

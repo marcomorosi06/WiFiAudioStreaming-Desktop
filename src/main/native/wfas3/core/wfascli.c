@@ -465,12 +465,16 @@ static void net_open(void)
         die("cannot open the UDP port");
     }
     (void)setsockopt(g.s4, IPPROTO_IP, IP_MULTICAST_LOOP, &on, sizeof on);
+    if (setsockopt(g.s4, IPPROTO_IP, IP_MULTICAST_TTL, &on, sizeof on) != 0) {
+        die("cannot set the multicast TTL");      /* 1: the group stays on the link (14) */
+    }
     memset(&a6, 0, sizeof a6);
     a6.sin6_family = AF_INET6;
     a6.sin6_port = htons(g.port);
     a6.sin6_addr = in6addr_any;
     g.s6 = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if ((g.s6 >= 0) && ((setsockopt(g.s6, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on) != 0) ||
+                        (setsockopt(g.s6, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &on, sizeof on) != 0) ||
                         (bind(g.s6, (struct sockaddr *)&a6, sizeof a6) != 0))) {
         (void)close(g.s6);
         g.s6 = -1;                                       /* IPv4 only */

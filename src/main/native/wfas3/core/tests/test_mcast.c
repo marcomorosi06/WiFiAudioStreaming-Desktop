@@ -44,6 +44,7 @@ typedef struct who_st {
     uint64_t   last_pos;
     uint8_t    seen[4096];       /* sample positions delivered, by packet index */
     uint32_t   mc_drop_pct;      /* loss of group datagrams to this device    */
+    uint32_t   first_epoch;      /* the epoch of its first group keys         */
     uint32_t   cut;              /* nothing reaches or leaves this device     */
 } who_st;
 
@@ -55,6 +56,8 @@ typedef struct world {
     uint64_t next_pos;
     uint32_t sent;
     uint32_t mc_bytes;
+    size_t   last_mc_len;        /* the latest datagram sent to the group     */
+    uint8_t  last_mc[WFAS3_MAX_DATAGRAM];
     who_st   w[NDEV];
 } world;
 
@@ -115,7 +118,7 @@ static wfas3_addr group_addr(void)
     a.ip[10] = 0xFFU;
     a.ip[11] = 0xFFU;
     a.ip[12] = 239U;
-    a.ip[13] = 1U;
+    a.ip[13] = 255U;                                 /* the range of 14.1 */
     a.ip[14] = 2U;
     a.ip[15] = 3U;
     a.port = 14115U;
@@ -205,6 +208,9 @@ static void handle_out(uint32_t who)
         w->joins += 1U;
         w->joined = 1U;
         w->group = g_out.addr;
+        if (g_out.session < WFAS3_MAX_SESSIONS) {
+            w->first_epoch = g_dev[who].sessions[g_out.session].mrx.epoch;
+        }
     }
     if ((ev & WFAS3_EV_GROUP_LEAVE) != 0U) {
         w->leaves += 1U;
@@ -243,6 +249,8 @@ static void handle_out(uint32_t who)
 
         if (wfas3_addr_eq(&g_out.to, &ga) == 1U) {
             g_w.sent += 1U;
+            memcpy(g_w.last_mc, g_out.dgram, g_out.len);
+            g_w.last_mc_len = g_out.len;
             for (d = 0U; d < NDEV; d++) {
                 if ((d != who) && (g_w.w[d].joined == 1U)) {
                     enqueue(d, who, g_out.dgram, g_out.len, 1U);
@@ -414,6 +422,110 @@ static uint32_t count_seen(uint32_t r, uint64_t from_pos, uint64_t to_pos)
 
 /* -- Tests ------------------------------------------------------------------- */
 
+/* The group addresses of 14.1, at the source and in GROUP_JOIN. */
+static void api_ranges(void)
+{
+    static const uint8_t v4[4][4] = { { 239U, 1U, 2U, 3U }, { 239U, 255U, 255U, 250U },
+                                      { 224U, 0U, 0U, 251U }, { 239U, 254U, 0U, 1U } };
+    wfas3_config c = cfg_group(1U);
+    wfas3_addr a;
+    uint8_t j[104];
+    uint32_t i;
+
+    for (i = 0U; i < 4U; i++) {
+        a = group_addr();
+        memcpy(&a.ip[12], v4[i], 4U);
+        check((wfas3_group_open(&g_dev[0], &c, &a) == WFAS3_E_ARG) ? 1U : 0U,
+              "api: an IPv4 group outside 239.255.0.0 - 239.255.254.255 is refused");
+    }
+    a = group_addr();
+    a.ip[13] = 255U;
+    a.ip[14] = 254U;
+    check((wfas3_group_open(&g_dev[0], &c, &a) == WFAS3_OK) ? 1U : 0U, "api: 239.255.254.x opens");
+    (void)wfas3_group_close(&g_dev[0]);
+    memset(&a, 0, sizeof a);
+    a.ip[0] = 0xFFU;
+    a.ip[1] = 0x02U;
+    a.ip[15] = 1U;
+    a.port = 14115U;
+    check((wfas3_group_open(&g_dev[0], &c, &a) == WFAS3_E_ARG) ? 1U : 0U, "api: ff02::1 is refused");
+    a.ip[1] = 0x0EU;
+    check((wfas3_group_open(&g_dev[0], &c, &a) == WFAS3_E_ARG) ? 1U : 0U, "api: a global scope is refused");
+    a.ip[1] = 0x12U;
+    a.ip[8] = 0x5AU;
+    check((wfas3_group_open(&g_dev[0], &c, &a) == WFAS3_OK) ? 1U : 0U, "api: ff12::/16 opens");
+    (void)wfas3_group_close(&g_dev[0]);
+    memset(j, 0, sizeof j);
+    j[16] = 0U;
+    memcpy(&j[20], a.ip, 16U);
+    wfas3_wr_be16(&j[36], 14115U);
+    check(wfas3_join_ok(j), "api: GROUP_JOIN with ff12::/16 is valid");
+    j[21] = 0x02U;
+    check(1U ^ wfas3_join_ok(j), "api: GROUP_JOIN with ff02::/16 is a protocol error");
+    a = group_addr();
+    a.ip[13] = 1U;
+    memcpy(&j[20], a.ip, 16U);
+    check(1U ^ wfas3_join_ok(j), "api: GROUP_JOIN with 239.1.2.3 is a protocol error");
+}
+
+/* A receiver that joins gets only an epoch that had sent nothing (14.2), and
+ * nothing from before its join through NACK (14.3). */
+static void test_join_epoch(void)
+{
+    uint8_t pre[WFAS3_MAX_DATAGRAM];
+    uint8_t used_key[32];
+    uint8_t c[12];
+    size_t pre_len;
+    uint32_t used;
+    uint32_t before;
+    uint32_t si = WFAS3_NONE;
+    uint32_t k;
+    uint32_t i;
+    const wfas3_member *m;
+    const wfas3_mrx *x;
+
+    setup(2U);
+    (void)open_group();
+    check(join(1U), "join epoch: receiver 1 joins");
+    g_w.sending = 1U;
+    run(1000U);
+    used = g_dev[0].grp.epoch;
+    memcpy(used_key, g_dev[0].grp.key, 32U);
+    pre_len = g_w.last_mc_len;
+    memcpy(pre, g_w.last_mc, pre_len);
+    check((pre_len > 0U) ? 1U : 0U, "join epoch: the group has sent");
+    check(join(2U), "join epoch: receiver 2 joins");
+    x = &g_dev[2].sessions[g_w.w[2].up_session].mrx;
+    check((g_w.w[2].first_epoch > used) ? 1U : 0U, "join epoch: the first epoch of the joiner had sent nothing");
+    check((wfas3_ct_eq(x->key, used_key, 32U) == 0U) &&
+          ((x->old_valid == 0U) || (wfas3_ct_eq(x->old_key, used_key, 32U) == 0U)) ? 1U : 0U,
+          "join epoch: the joiner never holds the key the group had sent with");
+    before = g_w.w[2].audio;
+    deliver(2U, 0U, pre, pre_len);
+    check((g_w.w[2].audio == before) ? 1U : 0U, "join epoch: a packet from before the join does not open");
+    run(3000U);
+    check((g_w.w[2].audio > before) ? 1U : 0U, "join epoch: then the joiner hears the group");
+    check((g_w.w[1].audio_bad == 0U) && (g_w.w[2].audio_bad == 0U) ? 1U : 0U, "join epoch: right content");
+    for (i = 0U; i < WFAS3_MAX_SESSIONS; i++) {
+        if ((g_dev[0].sessions[i].pair == 2U) && (g_dev[0].sessions[i].state == WFAS3_SES_UP)) {
+            si = i;
+        }
+    }
+    k = (si != WFAS3_NONE) ? wfas3_member_of(&g_dev[0], si) : WFAS3_NONE;
+    check((k != WFAS3_NONE) ? 1U : 0U, "join epoch: the source has the member");
+    if (k != WFAS3_NONE) {
+        m = &g_dev[0].grp.m[k];
+        wfas3_wr_be64(c, m->join_ctr - 4U);
+        wfas3_wr_be32(&c[8], 0xFFU);
+        wfas3_nack_in(&g_dev[0], si, c);
+        check(((m->resend_bits & 0x0FU) == 0U) && ((m->resend_bits & 0xF0U) == 0xF0U) ? 1U : 0U,
+              "join epoch: NACK is served only from the counter of the join");
+        wfas3_wr_be64(c, m->join_ctr - 40U);
+        wfas3_nack_in(&g_dev[0], si, c);
+        check((m->resend == 0U) ? 1U : 0U, "join epoch: a NACK all before the join asks nothing");
+    }
+}
+
 static void test_api(void)
 {
     wfas3_config c = cfg_group(1U);
@@ -438,6 +550,7 @@ static void test_api(void)
           "api: nobody to send to");
     check((wfas3_group_members(&g_dev[0]) == 0U) ? 1U : 0U, "api: no members");
     check((wfas3_group_close(&g_dev[0]) == WFAS3_OK) ? 1U : 0U, "api: group closes");
+    api_ranges();
     check((wfas3_group_close(&g_dev[0]) == WFAS3_E_STATE) ? 1U : 0U, "api: no group to close");
     c = cfg_group(1U);
     check((wfas3_connect(&g_dev[0], 1U, &u, &c, &g_out) == WFAS3_E_STATE) ? 1U : 0U,
@@ -722,6 +835,7 @@ int main(void)
     test_forgery();
     test_suggest();
     test_source_side();
+    test_join_epoch();
     (void)printf("%u checks, %u failed\n", g_run, g_fail);
     return (g_fail == 0U) ? 0 : 1;
 }

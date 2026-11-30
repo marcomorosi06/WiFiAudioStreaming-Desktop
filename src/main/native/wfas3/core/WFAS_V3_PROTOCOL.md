@@ -1,6 +1,6 @@
 # WFAS v3 protocol specification
 
-Draft 7, 21 November 2026. Status: EXPERIMENTAL.
+Draft 8, 24 November 2026. Status: EXPERIMENTAL.
 
 This document fixes every wire format of WFAS v3. It is derived from "WFAS v3 -
 progetto del protocollo" revision 4 and changes it where a review found a
@@ -74,10 +74,18 @@ except n:
 Deviations from the Noise specification, all deliberate:
 
 1. Nonces are big-endian (Noise uses little-endian for ChaChaPoly).
-2. In the KK pattern the token `e1` comes before `es`, not after it as the hfs
-   modifier prescribes. `e1` is still encrypted, because `psk0` and `e` have
-   already produced a key. This lets a responder test a psk with one AEAD
-   decryption and no public-key operation.
+2. In the KK pattern the token `e1` comes before `es`. The only source of the
+   hfs modifier, the draft "KEM-based Hybrid Forward Secrecy for Noise"
+   (revision 1, 17 November 2018, unofficial and unstable), says two things
+   for KK: its rule (`e1` right after the first `e`, or right after a DH in
+   the same message) gives `-> e, es, e1, ss`, while its table of patterns
+   writes KKhfs as `-> e, e1, es, ss`. v3 follows the table. `e1` is still
+   encrypted, because `psk0` and `e` have already produced a key. This lets a
+   responder test a psk with one AEAD decryption and no public-key
+   operation. The order is argued here, not proved: the symbolic model of
+   Appendix B, item 1, must prove it, with the order of the rule modelled
+   too (WFSS, which shares the order, has it as lemma M-1); if only the other
+   order holds, v3 moves to it.
 3. Output keys are derived with labels (section 6.3) instead of `Split()`.
 4. Message headers are added to the transcript with `MixHash`.
 5. `mac1`, `mac2`, pair tags and the `Resp` MAC are outside Noise.
@@ -148,7 +156,7 @@ Per pair, on both sides:
 | probe_seen | 8 | highest Probe counter seen from the peer |
 | report slots base, mine_c, resp_p, last | 4 x 24 | section 9.3: (fingerprint 16, seq 8) |
 | seq_hi | 8 | section 9.3 |
-| name, permissions, flags | 32 + 1 + 1 | declared name; receive, microphone; guest, suspect |
+| name, permissions, flags | 32 + 1 + 1 | declared name; receive, microphone; guest, suspect, used by another protocol (13.4, 19) |
 
 A guest pair has the same fields but lives only in RAM: its record is never
 written, exported or imported (section 13.6).
@@ -159,7 +167,9 @@ A device holds at most 64 pairs.
 ### 6.1 From K_fix
 
 For each direction d in {"LH", "HL"}, the direction being that of the request
-(CookieRequest, Init, Probe) the key protects or answers:
+(CookieRequest, Init, Probe) the key protects or answers (the labels of the
+other protocol of section 19 begin with "wfss1 "; no label of v3 is the
+beginning of one of them, nor the reverse):
 
 | Key | Derivation | Used for |
 | --- | --- | --- |
@@ -370,7 +380,8 @@ Responder, in order, dropping at the first failure unless stated:
    fails here;
 5. set `ectr_used = ectr_seen`: the cookie is consumed whatever follows;
 6. at most one handshake per pair every 2 s, and the global handshake cap;
-7. psk trial: for cur, mine, theirs in this order, run the transcript up to
+7. a suspect pair (9.6): send Reject reason 1, stop, without a psk trial.
+   psk trial: for cur, mine, theirs in this order, run the transcript up to
    `e1` and try to open it. None opens: send Reject reason 1, mark the pair
    suspect, alert the user, stop;
 8. check the encapsulation key, compute the two DH values, open the payload.
@@ -490,7 +501,8 @@ A Reject is sent only in answer to an Init that passed step 5. The initiator
 considers it only for its outstanding attempt; any reason marks the pair
 suspect and alerts the user. Between two honest devices no Reject is ever
 produced (section 9.5), so a Reject always means that a third party holds or
-has used the pair keys, or that one store was rolled back.
+has used the pair keys, or that one store was rolled back, here or on the
+side that marked the pair suspect before (9.6).
 
 ### 8.5 Completion
 
@@ -600,6 +612,14 @@ ENTRY_KEY carries the current entry key and is repeated in every control
 packet until ENTRY_KEY_ACK with the first 8 bytes of its SHA-256 arrives. The
 receiver of ENTRY_KEY stores its pair record with the new "peer entry key"
 before it sends ENTRY_KEY_ACK: a lost store would otherwise lock it out.
+It writes the record only when the key differs from the one it holds, and a
+session brings at most one new key: an ENTRY_KEY with yet another key in the
+same session closes it with BYE 3. Repeats of the same key are acknowledged
+again and write nothing. A key that changes twice during one session reaches
+the peer in its next session; until the ACK the old key still verifies, so
+nobody is locked out. Without the limit a paired device that changes the key
+in every control packet would make the peer write its record ten times a
+second.
 FORGET asks the peer to erase the pair; its application erases it, as a
 removal on its own side, unless its user decides to keep it.
 
@@ -622,6 +642,22 @@ The model covers only these state machines between two honest devices, with
 atomic steps. It does not cover cryptography, pairing, rekey, probes,
 restarts, storage roll-back or an adversary that holds keys. It is evidence,
 not a proof: Appendix B requires an unbounded model.
+
+### 9.6 Suspect pairs
+
+A pair becomes suspect by a stale notice (7.5), a Reject (8.4), a psk trial
+or a report check that fails (8.1, 8.2), or by the other protocol of section
+19; each of these needs the keys of the pair or a store rolled back, so
+nobody without the keys can make a pair suspect. A suspect pair opens no new
+session until a pairing replaces it (13.5): the device makes no attempt for
+it, answers every Init of it that passed step 5 with Reject reason 1 without
+a psk trial, drops a Resp for it, and the calls of section 19 that open
+something refuse it. When the pair becomes suspect its attempt ends, an
+unconfirmed session is erased and its session up closes with BYE 3, since
+it may be the session of the copy. The flag is stored, survives a restart
+and is removed only with the pair. Whoever holds a copy of K_fix can
+therefore stop the pair: that is intended, because the pair is no longer
+the user's alone.
 
 ## 10. Transport
 
@@ -1190,7 +1226,11 @@ if it asked and step 7 grants it.
 Nothing is stored before step 9 (server: before receiving step 8, and before
 step 9 leaves). A pair that completes no session handshake within 10 minutes
 of its creation, or of its import while it has never had one (seq_hi 0), is
-erased: removed as in 9.4.
+erased: removed as in 9.4. A session handshake of the other protocol of
+section 19 counts: the first one sets the flag "used by another protocol"
+in the record, which is stored, and a pair with the flag gets no 10 minutes
+at import. While a session of the other protocol is open the pair counts as
+having a session.
 
 ### 13.5 Replacing a pair
 
@@ -1213,7 +1253,8 @@ for this guest only, so that the device entry key is never given to a guest;
 no ENTRY_KEY frame is sent to a guest and ENTRY_KEY from a guest is
 ignored. The pair ends when either side sends BYE reason 4 (sent only in a
 guest session; for another pair it only closes the session), at restart, on a local command, or when it has had no
-session for 120 s; its end changes no entry key. Until then it may reopen
+session for 120 s, a session of the other protocol of section 19 counting
+while it is open; its end changes no entry key. Until then it may reopen
 its session through the entry like any pair.
 
 ### 13.7 Limits
@@ -1251,8 +1292,12 @@ code.
 
 Optional. One source, at most 16 receivers, each of which has a unicast
 session with the source and bit2 set. A source has one group at a time,
-with one configuration and one multicast address (IPv6 ff00::/8 or IPv4
-224.0.0.0/4) and port, chosen by its application.
+with one configuration and one multicast address and port, chosen by its
+application in the local scope: IPv4 239.255.0.0 to 239.255.254.255 (the
+local scope without 239.255.255.0/24, where SSDP lives), sent with TTL 1, or
+IPv6 ff12::/16 (link-local scope, transient flag) with a random group
+identifier, sent with hop limit 1. The core refuses any other address, at
+the source and in GROUP_JOIN.
 
 ### 14.1 Packet
 
@@ -1291,7 +1336,8 @@ address 16 | port u16 | 2 zero | group_key 32 | tag_key 32
 counter is the next counter of the group when the frame is built; slot is
 the receiver's slot, 0..15; address and port are the group's (an IPv4
 address is IPv4-mapped); tag_key is the key of that slot in that epoch. A
-GROUP_JOIN with any other value is a protocol error.
+GROUP_JOIN with any other value, an address outside the ranges of section 14
+included, is a protocol error.
 
 A receiver becomes a member when the source accepts its START in the
 session; the source then sends GROUP_JOIN, at most every 300 ms, until
@@ -1312,14 +1358,21 @@ stream, the receiver erases the keys and its application leaves the
 address.
 
 Epochs. A new epoch, with a new group key and new tag keys for every slot,
-is made every 10 minutes, at every leave and at every revocation. After a
-leave or every 10 minutes it is given out first: each member receives the
-current epoch, if it does not hold it yet, then the new one, and the source
-keeps sending under the current key until every member holds the new one,
-for 2 s at most. One new epoch is given out at a time: a second leave puts
-the one being given out in use. After a revocation the new epoch is in use
-at once. A revocation is the removal, on the source, of the pair of a
-member.
+is made every 10 minutes, at every leave and at every revocation, and when a
+member joins while no epoch is being given out. After a leave, a join or
+every 10 minutes it is given out first: each member receives the current
+epoch, if it does not hold it yet, then the new one, and the source keeps
+sending under the current key until every member holds the new one, for 2 s
+at most. One new epoch is given out at a time: a second leave puts the one
+being given out in use. After a revocation the new epoch is in use at once.
+A revocation is the removal, on the source, of the pair of a member.
+
+A member that joins receives only epochs whose key had sent nothing when it
+joined: the epoch being given out, or a new one, and never the current one;
+until that epoch is in use, 2 s at most, it hears nothing. So whoever joins
+cannot read the audio of the group recorded before. When no member may hold
+the current epoch (there is none, or only members that joined after it was
+made), the new epoch is in use at once.
 
 ### 14.3 Loss
 
@@ -1330,7 +1383,10 @@ accepted, or after the counter of its join; a NACK covers at most the 32
 counters from first_counter on. The source keeps at least the packets of the
 last 200 ms (64 by default) and resends each one asked for, while its
 capture_us plus latency_ms is still in the future, as an audio packet of
-that member's session with the same AUDIO frame. A receiver plays a
+that member's session with the same AUDIO frame. It keeps, for every member,
+the group counter when the member joined, and resends nothing below it:
+without this a member could ask in its own session for the audio of the
+last 200 ms before its join. A receiver plays a
 (stream epoch, sample_pos) once, whichever path it came by, and remembers
 the last 64.
 
@@ -1370,9 +1426,10 @@ Its other frames are those of section 10.
 | Step 1 | only with the Retry token of its address; one per second per address, 4 per second in total, 2 runs at a time, 16 addresses remembered; a run without step 3 gives way after 3 s |
 | Approval question | 60 s, then no; one at a time |
 | Unconfirmed session (responder) | discarded after 15 s |
-| Unused new pair | erased after 10 minutes |
+| Unused new pair | erased after 10 minutes, unless the other protocol of 19 had a session handshake with it |
+| New peer entry key | one per session; a second one closes it with BYE 3 |
 | Guest without session | erased after 120 s |
-| Group key | new every 10 minutes, at every leave and revocation; the previous one 2 s at most after a leave, none after a revocation |
+| Group key | new every 10 minutes, at every leave and revocation, and at a join unless one is being given out; the previous one 2 s at most after a leave, none after a revocation; a member that joins never gets the current one |
 | GROUP_JOIN | at most every 300 ms until GROUP_ACK |
 | GROUP_LEAVE | in three control packets |
 | Group history for NACK | at least 200 ms of packets (64 by default) |
@@ -1445,6 +1502,15 @@ What remains, by design:
 9. User errors, implementation bugs, side channels and flaws in the state
    machines are reduced by section 17 and Appendix B, not removed by this
    document.
+10. The other protocol of section 19 runs its own handshake with the same
+   static keys and with keys derived from K_fix. It obtains no key of v3:
+   only the derived keys of a closed list of labels, none of which is the
+   beginning of a label of v3 nor the reverse, X25519 with the static key on
+   points it chooses (which leaks nothing of the key: the scalar is a
+   multiple of 8, an all-zero output is refused and the twist of
+   Curve25519 has order 4 times a prime), and mac1 keys with its own label.
+   A defect in it cannot open a session of v3. That its handshake and the
+   one of v3 are separated is argued, not proved: Appendix B, item 1.
 
 ## 17. Implementation requirements
 
@@ -1466,7 +1532,20 @@ Core contract:
 - A rejected datagram changes no session or key state.
 - Every buffer holding a secret is erased with volatile writes on every path.
 - The caller completes every store the core asks for before its next call
-  into the core: a later call may release a datagram that relies on it.
+  into the core: a later call may release a datagram that relies on it
+  (ENTRY_KEY_ACK, for instance, leaves in a control packet built by a later
+  call to wfas3_poll). A store that fails is written again until it
+  succeeds, and no other call is made until then; an event of the output
+  that asked for it (19) is acted on only after it. A model of the archive
+  writer of WFSS shows that otherwise the ACK of a key that a crash then
+  loses can leave, and the peer would drop the key the device still uses.
+- With asynchronous stores (wfas3_store_async) the core itself keeps the
+  datagram of an output that asks for a store until wfas3_store_done says
+  that the store succeeded; while a store waits it refuses every call that
+  can ask for a store or build a datagram, allows the others (exports, the
+  reads of section 19, the time, entropy), and after a failure drops the
+  datagram, asks for the same stores again and keeps waiting. The writer model holds with this rule and
+  fails without it.
 - A record that the rules say is written "before" a message MUST be handed to
   storage and confirmed before that message is released.
 - Secret random values (ephemeral keys, ML-KEM randomness, cookie secrets)
@@ -1521,10 +1600,16 @@ the multicast suite (members, loss and resends, leave, revocation, consent,
 epochs, forgeries) run on the C core; `tests/peer_pair.py` and
 `tests/peer_mcast.py`, second implementations of sections 13 and 14 written
 from this document, interoperate with it in both roles; `tests/cli_test.py`
-runs two `wfascli` devices on one machine. `make mutate`
+runs two `wfascli` devices on one machine. Since draft 8 the handshake suite
+also covers the limit of 9.4, suspect pairs (9.6), the calls of section 19,
+the sessions of the other protocol (13.4, 13.6) and asynchronous stores, and
+the multicast suite the group addresses and the epochs given at a join; the
+interoperability test checks the derived keys of section 19 and the suspect
+rules against `tests/peer.py`. `make mutate`
 puts back, one at a time, every defect found so far in the core, removes rules
-C2, C3, C5, R2 and I2 and 32 rules of sections 7, 13 and 14, and alters the
-second implementations in 21 ways; the suites must fail every time.
+C2, C3, C5, R2 and I2 and 48 rules of sections 7, 9, 13, 14, 17 and 19, and
+alters the second implementations in 22 ways; the suites must fail every
+time.
 
 ## 18. Coexistence with v2
 
@@ -1532,6 +1617,43 @@ v2 is unchanged. v3 uses its own port and the marker 0xA3; v2 packets start
 with ASCII text or "WF". There is no negotiation and no automatic fallback: a
 device paired with v3 is never contacted with v2. Port 14114 is used for
 testing only until IANA assigns a port (RFC 6335, RFC 7605).
+
+## 19. Other protocols on the same pairs
+
+WFSS (screen sharing and remote control) uses the pairs of v3 and runs its
+own handshake. The core gives it, and nothing else may use these calls:
+
+1. KDF(K_fix, label || context), 32 bytes, for a closed list only:
+   "wfss1 tag hello", "wfss1 tag i", "wfss1 hint", "wfss1 hctr" and
+   "wfss1 mac r" without context, "wfss1 psk" with a context of 64 bytes.
+   Any other label, or another length of context, is refused, so the same
+   info cannot be asked for split in another way.
+2. X25519 of the static private key of the pair with a point, or with two
+   points in one call; an all-zero output is refused.
+3. The static public keys of the pair, and whether it is a guest or
+   suspect; its permissions (5), read only.
+4. For every entry key in use (the current one, the old ones that some pairs
+   still hold, those of guests, and the peer's of every pair) only
+   KDF(entry key, "wfss1 mac1"), with the pairs that are candidates for it
+   as in 7.1; the label differs from the "mac1" of v3.
+5. Marking a pair suspect, with the effects of 9.6; nothing turns the flag
+   off but the replacement of the pair.
+6. The events: a pair erased (removed, replaced, or a guest that ended) and
+   the keys of item 4 changed.
+7. Reports of its sessions: a session handshake completed (13.4), a session
+   open and a session ended (13.4, 13.6).
+8. ENTRY_KEY, ENTRY_KEY_ACK and FORGET received in its sessions, with the
+   rules of 9.4 but one: the limit of one new key per session is kept by
+   the other protocol, since only it knows its sessions (WFSS closes the
+   session at a second new key); and the current entry key of the device,
+   with the hash its ACK carries, to send in its ENTRY_KEY, and whether the
+   peer still lacks it. A guest has none of these.
+
+A suspect pair (9.6) gets no derived key and no X25519 (items 1 and 2), and
+no session handshake or open session can be reported for it (item 7). The
+calls of items 1 to 4 change nothing and are allowed while an asynchronous
+store waits (17). K_fix, the psk, the keys used for mac1 by v3 and the
+private keys never leave the core.
 
 ## Appendix A. Changes from design revision 4
 
@@ -1644,10 +1766,26 @@ implementation:
 | G6 | Declared names are cleaned of every default-ignorable character and U+2800 (13.2). | Hangul fillers, variation selectors, tags and blank Braille passed the cleaning and allowed names that look empty or like another name. |
 | G7 | The approval question names the source address of the client (13.4). | The user had no way to tell two clients with the same declared name apart. |
 
+Changes in draft 8, from the proposals of WFSS (P-1 to P-9) and their check
+of 24 November 2026; WFAS v3 stays one protocol, without sub-versions:
+
+| # | Change | Reason |
+| --- | --- | --- |
+| H1 | Section 19: what another protocol on the same pairs may obtain from the core, with a closed list of labels and context lengths (6.1, 16, 19). | WFSS needs derived keys and the static DH without holding K_fix or the private keys; a list open to any "wfss1 " label let a defect ask for keys nobody planned. |
+| H2 | A member that joins gets only an epoch that had sent nothing; the source keeps the counter of each join and resends nothing below it (14.2, 14.3, 15). | Whoever joined could decrypt the audio of the group recorded before, up to 10 minutes, and through NACK ask for the 200 ms before its join. |
+| H3 | Session handshakes and open sessions of the other protocol count for the 10 minutes and the 120 s; a stored flag keeps the first (5, 13.4, 13.6). | A pair used only by WFSS was erased 10 minutes after every start, and a WFSS guest ended at 120 s while it watched. |
+| H4 | Suspect pairs: no new session, the session up closes with BYE 3, an Init gets Reject 1 (8.1, 8.4, 9.6). | The flag was written and never read: a suspect pair still opened sessions. |
+| H5 | Deviation 2 cites both the rule and the table of the hfs draft, and says that the order is argued, not proved (2.1). | The draft says two things for KK; the cited lemma has not yet run. |
+| H6 | Group addresses only in the local scope, checked by the receiver too (14, 14.2). | Any multicast address was accepted, routed scopes and well-known groups included. |
+| H7 | One new peer entry key per session, a second closes with BYE 3; the record is written only for a new key (9.4, 15). | A peer changing the key in every control packet made the record be written ten times a second. Reason 4 of BYE is "guest ended" and is not used for this. |
+| H8 | A failed store is written again before any other call; asynchronous stores keep the datagram of their output, and a failure asks for the stores again (17). | Otherwise ENTRY_KEY_ACK could leave without its record, and after a crash the peer would drop the key still in use (trace 74 of the WFSS writer model). |
+
 ## Appendix B. Open before "stable"
 
 1. Symbolic model (Tamarin or ProVerif) of sections 7, 8, 11, 13, 14, and a
-   computational argument for the hybrid composition.
+   computational argument for the hybrid composition; the order of deviation
+   2 (2.1) in both forms, and the separation from the protocol of section 19,
+   which shares the static keys and K_fix.
 2. Unbounded model (TLA+ or equivalent) of section 9, including restarts and
    storage failures, and of rekey, path change, pairing windows and quotas.
 3. Versions and SHA-256 of the third-party files still missing (libopus) and

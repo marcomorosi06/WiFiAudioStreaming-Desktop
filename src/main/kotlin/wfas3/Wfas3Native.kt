@@ -61,6 +61,8 @@ internal object Wfas3Native {
     @JvmStatic external fun nGroupOpen(h: Long, cfg: IntArray, ip: ByteArray, port: Int): Int
     @JvmStatic external fun nGroupClose(h: Long): Int
     @JvmStatic external fun nGroupMembers(h: Long): Int
+    /** Asynchronous stores (specification 17): the records of the last output are written (1) or not (0). */
+    @JvmStatic external fun nStoreDone(h: Long, ok: Int, out: ByteArray): Int
 }
 
 /** Opus natives (glue/wfas3_opus.c): 48 kHz, hard CBR, exact packet length. */

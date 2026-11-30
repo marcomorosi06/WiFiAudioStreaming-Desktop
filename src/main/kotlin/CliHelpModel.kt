@@ -92,7 +92,9 @@ object CliHelpModel {
                         brief = "Open the desktop app.",
                         tokens = listOf("--gui"),
                         detail = "Can be combined with a mode to open the window and start straight " +
-                                "away, as in 'wfas --gui --mode server --multicast'."
+                                "away, as in 'wfas --gui --mode server --multicast'. The window opens " +
+                                "even when set to start in the tray; if the app is already running, " +
+                                "its window is shown instead and the command returns."
                     ),
                     HelpEntry(
                         syntax = "--cli",
@@ -574,9 +576,10 @@ object CliHelpModel {
                         detail = "Enable USB tethering on the Android phone: the phone becomes the " +
                                 "gateway and the app finds the link on its own. Lower and far " +
                                 "steadier jitter than Wi-Fi, which is what lets the buffer shrink. " +
-                                "Not available on macOS: there is no built-in RNDIS driver, so " +
-                                "Android USB tethering does not come up. Overrides the saved " +
-                                "net.usbMode for this run."
+                                "With WFAS v3 the cable is then the only way: v3 sends and takes " +
+                                "nothing over Wi-Fi, and waits for the cable if it is not up yet. " +
+                                "On macOS recent phones (NCM) work without drivers; older ones " +
+                                "(RNDIS) need one. Overrides the saved net.usbMode for this run."
                     ),
                     HelpEntry(
                         syntax = "--no-usb",

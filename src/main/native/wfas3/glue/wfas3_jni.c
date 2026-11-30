@@ -23,7 +23,18 @@
  *  - gives the core its clock (one that keeps running in suspend) and its
  *    entropy (the system generator), so that neither ever passes through Java;
  *  - copies arguments in and results out, with every length checked, and wipes
- *    every buffer that held a secret on every path.
+ *    every buffer that held a secret on every path;
+ *  - turns on the asynchronous stores of the core (specification 17) for every
+ *    device it creates: an output that asks for a store keeps its datagram in
+ *    the core until nStoreDone reports the store written, and while a store
+ *    waits the core refuses every call that could build a datagram. So
+ *    nothing that depends on a record can leave before the record is on disk,
+ *    whatever the Kotlin side does.
+ *
+ * The calls of specification 19 (wfas3_ext_*, for another protocol on the
+ * same pairs) are deliberately not bound: no protocol of this app uses them,
+ * and binding them would let Java code obtain keys derived from K_fix and an
+ * X25519 oracle on the static keys. They are added only with a user of them.
  *
  * Only JNI_OnLoad is exported: the methods are bound with RegisterNatives to
  * the class named by WFAS3_JNI_CLASS (set by the build).
@@ -72,6 +83,8 @@
 #define W3_SER_DGRAM    W3_SER_HEADER
 #define W3_SER_AUDIO    (W3_SER_DGRAM + WFAS3_MAX_DATAGRAM)
 #define W3_SER_LEN      (W3_SER_AUDIO + WFAS3_MAX_AUDIO_PAYLOAD)
+#define W3_SER_HELD     244   /* out.held, after the beacon (172..244) */
+#define W3_ABI          8     /* the draft of the core this glue serves */
 #define W3_BEACON_LEN   72
 #define W3_INFO_LONGS   40
 #define W3_PAIR_INFO    48
@@ -389,7 +402,10 @@ static jint w3_emit(JNIEnv *env, w3_ctx *c, wfas3_status st, jbyteArray outbuf)
     }
     memset(h, 0, W3_SER_HEADER);
     w3_put32(&h[0], (uint32_t)st);
-    if (st == WFAS3_OK) {
+    /* An output whose datagram the core keeps for a store is copied in full
+     * whatever the status: its stores must be done, or the core would wait
+     * for them for good. */
+    if ((st == WFAS3_OK) || (o->held == 1U)) {
         dl = (o->len <= WFAS3_MAX_DATAGRAM) ? o->len : 0U;
         al = ((o->events & WFAS3_EV_AUDIO) != 0U) && (o->audio_len <= WFAS3_MAX_AUDIO_PAYLOAD)
              ? o->audio_len : 0U;
@@ -414,6 +430,7 @@ static jint w3_emit(JNIEnv *env, w3_ctx *c, wfas3_status st, jbyteArray outbuf)
         w3_put_config(&h[120], &o->config);
         memcpy(&h[140], o->name, 32U);
         w3_put_beacon(&h[172], &o->beacon);
+        w3_put32(&h[W3_SER_HELD], o->held);
     }
     (*env)->SetByteArrayRegion(env, outbuf, 0, W3_SER_HEADER, (const jbyte *)h);
     if (dl > 0U) {
@@ -464,6 +481,8 @@ static jint JNICALL n_layout(JNIEnv *env, jclass cls, jint what)
     case 8: return W3_INFO_LONGS;
     case 9: return W3_PAIR_INFO;
     case 10: return WFAS3_UDP_PORT;
+    case 11: return W3_SER_HELD;
+    case 12: return W3_ABI;
     default: return -1;
     }
 }
@@ -513,6 +532,10 @@ static jlong JNICALL n_create(JNIEnv *env, jclass cls, jbyteArray record, jbyteA
     }
     st = wfas3_device_init(&c->dev, seed, rec, valid, w3_clock_us());
     w3_wipe(seed, sizeof seed);
+    if (st == WFAS3_OK) {
+        /* Every store is confirmed before its datagram leaves (17, H8). */
+        st = wfas3_store_async(&c->dev, 1U);
+    }
     if (st != WFAS3_OK) {
         w3_wipe(rec, sizeof rec);
         w3_secure_free(c, len);
@@ -686,7 +709,8 @@ static jint JNICALL n_pair_info(JNIEnv *env, jclass cls, jlong h, jint slot, jby
 }
 
 /* The common shape of a call that fills an output: enter, set the time,
- * call, retry once with fresh entropy if asked, emit, leave. */
+ * call, retry once with fresh entropy if asked (never over an output that
+ * keeps a datagram for a store: that one is emitted as it is), emit, leave. */
 #define W3_CALL(c, env, outbuf, expr)                                   \
     do {                                                                \
         wfas3_status st_;                                               \
@@ -697,7 +721,8 @@ static jint JNICALL n_pair_info(JNIEnv *env, jclass cls, jlong h, jint slot, jby
         w3_out_clear(c);                                                \
         w3_time(c);                                                     \
         st_ = (expr);                                                   \
-        if ((st_ == WFAS3_E_ENTROPY) && (w3_entropy(c) == 1)) {         \
+        if ((st_ == WFAS3_E_ENTROPY) && (c->out.held == 0U) &&          \
+            (w3_entropy(c) == 1)) {                                     \
             w3_out_clear(c);                                            \
             w3_time(c);                                                 \
             st_ = (expr);                                               \
@@ -1013,7 +1038,7 @@ static jint JNICALL n_window_open(JNIEnv *env, jclass cls, jlong h, jint kind, j
     w3_out_clear(c);
     w3_time(c);
     st = wfas3_window_open(&c->dev, &r, code, &c->out);
-    if ((st == WFAS3_E_ENTROPY) && (w3_entropy(c) == 1)) {
+    if ((st == WFAS3_E_ENTROPY) && (c->out.held == 0U) && (w3_entropy(c) == 1)) {
         w3_out_clear(c);
         w3_time(c);
         st = wfas3_window_open(&c->dev, &r, code, &c->out);
@@ -1040,6 +1065,30 @@ static jint JNICALL n_window_open(JNIEnv *env, jclass cls, jlong h, jint kind, j
     w3_wipe(text, sizeof text);
     w3_wipe(qr, sizeof qr);
     return res;
+}
+
+/* The stores asked by the last output: ok = 1, written, and outbuf receives
+ * the datagram the core kept; ok = 0, not written, the datagram is dropped
+ * and outbuf asks for the same stores again (out.held = 1). */
+static jint JNICALL n_store_done(JNIEnv *env, jclass cls, jlong h, jint ok, jbyteArray outbuf)
+{
+    w3_ctx *c = w3_get(h);
+    wfas3_status st;
+    jint r;
+
+    (void)cls;
+    if ((c == NULL) || (ok < 0) || (ok > 1)) {
+        return WFAS3_E_ARG;
+    }
+    if (w3_enter(c) == 0) {
+        return WFAS3_E_STATE;
+    }
+    w3_out_clear(c);
+    w3_time(c);
+    st = wfas3_store_done(&c->dev, (uint32_t)ok, &c->out);
+    r = w3_emit(env, c, st, outbuf);
+    w3_leave(c);
+    return r;
 }
 
 static jint JNICALL n_window_close(JNIEnv *env, jclass cls, jlong h, jbyteArray outbuf)
@@ -1183,7 +1232,7 @@ static jint JNICALL n_pair_start(JNIEnv *env, jclass cls, jlong h, jint kind, js
     w3_out_clear(c);
     w3_time(c);
     st = wfas3_pair_start(&c->dev, &r, &c->out);
-    if ((st == WFAS3_E_ENTROPY) && (w3_entropy(c) == 1)) {
+    if ((st == WFAS3_E_ENTROPY) && (c->out.held == 0U) && (w3_entropy(c) == 1)) {
         w3_out_clear(c);
         w3_time(c);
         st = wfas3_pair_start(&c->dev, &r, &c->out);
@@ -1320,6 +1369,7 @@ static const JNINativeMethod w3_methods[] = {
     { "nGroupOpen", "(J[I[BI)I", (void *)n_group_open },
     { "nGroupClose", "(J)I", (void *)n_group_close },
     { "nGroupMembers", "(J)I", (void *)n_group_members },
+    { "nStoreDone", "(JI[B)I", (void *)n_store_done },
 };
 
 W3_EXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)

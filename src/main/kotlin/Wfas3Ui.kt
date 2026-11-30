@@ -107,12 +107,25 @@ fun wfas3FormatText(c: Wfas3Config): String {
 
 fun wfas3ClientStateText(state: Wfas3ClientState, pairs: List<Wfas3PairInfo>): String {
     fun nm(p: Int) = pairs.firstOrNull { it.slot == p }?.name?.ifBlank { null } ?: "?"
+    // With USB on the cable is the only way: the words say where it looks.
+    val cable = Wfas3Desktop.cable.value
     return when (state) {
         is Wfas3ClientState.Idle -> Strings.get("status_inactive")
-        is Wfas3ClientState.Searching -> Strings.get("w3_state_searching", nm(state.pair))
+        is Wfas3ClientState.Searching -> when (cable) {
+            Wfas3Desktop.CableState.UP -> Strings.get("w3_state_searching_usb", nm(state.pair))
+            Wfas3Desktop.CableState.WAITING -> Strings.get("w3_state_waiting_cable", nm(state.pair))
+            else -> Strings.get("w3_state_searching", nm(state.pair))
+        }
         is Wfas3ClientState.Connecting -> Strings.get("w3_state_connecting", nm(state.pair))
-        is Wfas3ClientState.Connected -> Strings.get("w3_state_connected", nm(state.pair), wfas3FormatText(state.config))
-        is Wfas3ClientState.Waiting -> reasonText(state.reason, nm(state.pair))
+        is Wfas3ClientState.Connected -> Strings.get("w3_state_connected", nm(state.pair),
+            wfas3FormatText(state.config) + if (cable == Wfas3Desktop.CableState.UP) ", " + Strings.get("w3_fmt_usb") else "")
+        is Wfas3ClientState.Waiting -> when {
+            state.reason == Wfas3ClientState.Reason.NOT_FOUND && cable == Wfas3Desktop.CableState.WAITING ->
+                Strings.get("w3_state_waiting_cable", nm(state.pair))
+            state.reason == Wfas3ClientState.Reason.NOT_FOUND && cable == Wfas3Desktop.CableState.UP ->
+                Strings.get("w3_state_not_found_usb", nm(state.pair))
+            else -> reasonText(state.reason, nm(state.pair))
+        }
         is Wfas3ClientState.Stopped -> reasonText(state.reason, nm(state.pair))
     }
 }

@@ -2366,7 +2366,9 @@ fun rememberUsbLinkActive(isStreaming: Boolean): Boolean {
             return@LaunchedEffect
         }
         while (true) {
-            usbUp = UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()
+            // WFAS v3 with USB on is kept to the cable: its live session is on it.
+            usbUp = (UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()) ||
+                (Wfas3Desktop.sessionLive && Wfas3Desktop.cable.value == Wfas3Desktop.CableState.UP)
             kotlinx.coroutines.delay(700)
         }
     }
@@ -4169,7 +4171,8 @@ fun ServerStatusBar(
         }
         // Tipo di collegamento — solo a stream attivo, non nella schermata iniziale
         if (isStreaming) {
-            val usbUp = UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()
+            val usbUp = (UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()) ||
+                (Wfas3Desktop.sessionLive && Wfas3Desktop.cable.value == Wfas3Desktop.CableState.UP)
             Text(
                 stringResource(if (usbUp) "link_connected_usb" else "link_connected_wireless"),
                 style = MaterialTheme.typography.labelSmall,

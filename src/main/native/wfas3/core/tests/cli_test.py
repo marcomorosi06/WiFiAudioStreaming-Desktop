@@ -134,7 +134,7 @@ def main():
         dstm = os.path.join(root, "outm.raw")
         lis = b.start("listen", dstm, "6")
         wait_line(lis, r"^listening")
-        rc, out = a.run("multicast", "239.77.%d.%d:%d" % (base % 250, base % 7, base + 5), "2", "0")
+        rc, out = a.run("multicast", "239.255.%d.%d:%d" % (base % 250, base % 7, base + 5), "2", "0")
         lrc, lout = finish(lis)
         if "joining group" in lout and "received 0 packets" not in lout:
             ms = re.search(r"sent (\d+) packets", out)

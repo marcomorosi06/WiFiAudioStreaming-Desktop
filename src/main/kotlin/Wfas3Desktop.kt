@@ -642,7 +642,14 @@ object Wfas3Desktop : Wfas3Listener {
     /** Start the engine if needed. Returns null (and sets [failure]) if it cannot run. */
     fun ensure(app: AppSettings): Wfas3Engine? {
         synchronized(lock) {
-            engine?.let { if (it.isRunning) return it }
+            engine?.let {
+                if (it.isRunning) return it
+                // An engine stopped by a record it could not write refuses
+                // every call: close it, with its roles and its port, before a
+                // new one loads the records again from storage (what was
+                // written last, as after a crash). Never two on the same records.
+                shutdown()
+            }
             Wfas3NativeLoader.install()
             // --debug: the v3 trace (events, sessions, counters; never keys or codes).
             if ((AppDebug.enabled || traceToConsole) && wfas3.Wfas3Trace.sink == null) {
@@ -682,10 +689,33 @@ object Wfas3Desktop : Wfas3Listener {
     /** Follow the chosen network interface: broadcasts and multicast go there. */
     fun applyNetwork(app: AppSettings) { engine?.let { applyNetwork(it, app) } }
 
+    /**
+     * The USB cable as v3 sees it: [CableState.OFF] when the user did not ask
+     * for it, [CableState.WAITING] when asked for and not there (nothing goes
+     * over Wi-Fi meanwhile), [CableState.UP] when every v3 datagram goes
+     * through it. The screens and the CLI read it.
+     */
+    enum class CableState { OFF, WAITING, UP }
+    val cable = MutableStateFlow(CableState.OFF)
+
     private fun applyNetwork(e: Wfas3Engine, app: AppSettings) {
-        val ifc = runCatching { NetworkHandler_v1.getActiveNetworkInterface(app.networkInterface) }.getOrNull()
-        e.broadcastTargets = Wfas3Engine.broadcastsOf(ifc)
-        e.multicastInterface = ifc
+        // USB on: the cable is the only way, whatever interface is chosen in
+        // the settings, and without it nothing is sent (never Wi-Fi meanwhile).
+        val wantCable = UsbLink.enabled
+        val usb = if (wantCable) UsbLink.activeInterface() else null
+        val ifc = if (wantCable) usb else runCatching { NetworkHandler_v1.getActiveNetworkInterface(app.networkInterface) }.getOrNull()
+        val changed = e.keepToLink(wantCable, usb)
+        // USB off: a phone on the cable is still found, next to the chosen
+        // network, so that it works when only the phone has USB on.
+        val extra = if (wantCable) emptyList() else
+            UsbLink.detectedInterface()?.takeIf { it.index != ifc?.index }?.let { Wfas3Engine.broadcastsOf(it) }.orEmpty()
+        e.broadcastTargets = (Wfas3Engine.broadcastsOf(ifc) + extra).distinct()
+        if (e.multicastInterface?.index != ifc?.index || e.multicastInterface?.name != ifc?.name) e.multicastInterface = ifc
+        val now = when { !wantCable -> CableState.OFF; usb == null -> CableState.WAITING; else -> CableState.UP }
+        val before = cable.value
+        cable.value = now
+        // The way changed: a client waiting for its server looks again at once.
+        if (changed || before != now) client?.linkChanged()
     }
 
     // -- the port is open only while it is needed ---------------------------------
@@ -704,14 +734,17 @@ object Wfas3Desktop : Wfas3Listener {
     private val locateLock = java.util.concurrent.locks.ReentrantLock()
 
     /**
-     * While the port is wanted, look at the network every 10 s: a move between
+     * While the port is wanted, look at the network every 3 s: a move between
      * an IPv4 network and an IPv6-only one reopens the port for the new link
-     * (Wfas3Engine.multicastInterface). Nothing changes while the link stays.
+     * (Wfas3Engine.multicastInterface), and the USB cable is followed as it
+     * comes and goes. Nothing changes while the link stays.
      */
     @Volatile private var watcher: java.util.concurrent.ScheduledFuture<*>? = null
 
     private fun watchNetwork() {
         if (watcher != null) return
+        // Every 3 s: the cable comes and goes (tethering turned on or off on
+        // the phone) and v3 follows it within that time.
         watcher = closer.scheduleWithFixedDelay({
             val e = engine
             if (e == null || !wantsNetwork()) {
@@ -724,7 +757,7 @@ object Wfas3Desktop : Wfas3Listener {
                 // Not while locating: that adds the typed address to the targets for a moment.
                 runCatching { applyNetwork(e, appSettings) }
             }
-        }, 10, 10, java.util.concurrent.TimeUnit.SECONDS)
+        }, 3, 3, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     private fun wantsNetwork(): Boolean =

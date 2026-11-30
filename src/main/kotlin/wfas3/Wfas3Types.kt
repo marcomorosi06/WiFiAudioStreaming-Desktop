@@ -35,6 +35,8 @@ object W3 {
     const val PAIR_RECORD_LEN = 420
     const val NAME_LEN = 32
     const val NONE = -1                       // 0xFFFFFFFF as a signed Int
+    /** The draft of the core the glue serves: a library of another draft is not used. */
+    const val ABI = 8
 
     const val OK = 0
     const val E_ARG = 1
@@ -75,6 +77,8 @@ object W3 {
     const val EV_WINDOW_CLOSED = 0x4000000
     const val EV_GROUP_JOIN = 0x8000000
     const val EV_GROUP_LEAVE = 0x10000000
+    /** The mac1 keys of another protocol on the same pairs changed (19): nothing to do here. */
+    const val EV_ENTRY_KEYS = 0x20000000
 
     const val BYE_NORMAL = 0
     const val BYE_PREEMPTED = 1
@@ -88,11 +92,15 @@ object W3 {
     const val DOWN_REKEY = 0x13
     const val DOWN_REMOVED = 0x14
     const val DOWN_LIMIT = 0x15
+    /** The pair became suspect while the session was up: BYE 3 was sent (9.6). */
+    const val DOWN_SUSPECT = 0x16
 
     const val PERM_RECEIVE = 0x01
     const val PERM_MICROPHONE = 0x02
     const val PF_GUEST = 0x01
     const val PF_SUSPECT = 0x02
+    /** A session handshake of another protocol on this pair was reported (13.4, 19). */
+    const val PF_EXT = 0x04
 
     const val PAIR_CODE = 1
     const val PAIR_LABEL = 2
@@ -214,6 +222,20 @@ class Wfas3Addr(val ip: ByteArray, val port: Int) {
     fun v4(): ByteArray = ip.copyOfRange(12, 16)
     fun isZero(): Boolean = ip.all { it == 0.toByte() } && port == 0
 
+    /**
+     * A group address the core accepts (specification 14): IPv4 239.255.0.0
+     * to 239.255.254.255, or IPv6 ff12::/16, with a port. The same rule as
+     * the core, checked again before a socket joins anything.
+     */
+    fun isLocalGroup(): Boolean {
+        if (ip.size != 16 || port !in 1..65535) return false
+        return if (isV4Mapped()) {
+            ip[12] == 239.toByte() && ip[13] == 255.toByte() && ip[14] != 255.toByte()
+        } else {
+            ip[0] == 0xFF.toByte() && ip[1] == 0x12.toByte()
+        }
+    }
+
     override fun equals(other: Any?): Boolean = other is Wfas3Addr && other.port == port && other.ip.contentEquals(ip)
     override fun hashCode(): Int = ip.contentHashCode() * 31 + port
 
@@ -326,6 +348,8 @@ internal class Wfas3Out(private val buf: ByteArray) {
     val config: Wfas3Config get() = Wfas3Config.read(bb, 120)
     fun rawName(): ByteArray = buf.copyOfRange(140, 172)
     fun rawBeacon(): ByteArray = buf.copyOfRange(172, 172 + 72)
+    /** Asynchronous stores (17): the datagram of this output waits in the core for nStoreDone. */
+    val held: Boolean get() = bb.getInt(HELD) != 0
 
     val dgramOffset: Int = DGRAM
     val audioOffset: Int = AUDIO
@@ -335,6 +359,8 @@ internal class Wfas3Out(private val buf: ByteArray) {
 
     companion object {
         const val SIZE = 256 + 1400 + 1344
+        const val HEADER = 256
+        const val HELD = 244
         const val DGRAM = 256
         const val AUDIO = 256 + 1400
     }

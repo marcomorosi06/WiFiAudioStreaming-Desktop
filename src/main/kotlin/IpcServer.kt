@@ -303,6 +303,10 @@ object IpcServer {
                     "encrypted" to (NetworkHandler_v1.sessionEncryptedLive.value || Wfas3Desktop.sessionLive)
                 ) + external)
             }
+            is ControlCommand.Show -> {
+                val ok = GuiRaise.request()
+                buildResponse(if (ok) "ok" else "error", mapOf("shown" to ok))
+            }
             is ControlCommand.DeepLink -> {
                 val ok = QrPairingState.submitDeepLink(cmd.uri)
                 buildResponse(if (ok) "ok" else "error", mapOf("handled" to ok))
@@ -343,6 +347,7 @@ object IpcServer {
             "status" -> ControlCommand.Status
             "pair"   -> ControlCommand.PairInvite(Regex("\"rekey\"\\s*:\\s*true").containsMatchIn(json))
             "deeplink" -> extractString(json, "uri")?.let { ControlCommand.DeepLink(it) }
+            "show"   -> ControlCommand.Show
             else     -> null
         }
     }

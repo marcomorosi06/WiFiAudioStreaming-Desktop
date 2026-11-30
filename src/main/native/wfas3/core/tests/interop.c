@@ -311,6 +311,21 @@ static int dispatch_pair(char **a, int n)
         print_out(wfas3_session_close(&g_dev, (uint32_t)v[0], (uint32_t)v[1], &g_out));
     } else if ((n >= 2) && (strcmp(a[0], "remove") == 0)) {
         print_out(wfas3_pair_remove(&g_dev, (uint32_t)v[0], &g_out));
+    } else if ((n >= 2) && (strcmp(a[0], "suspect") == 0)) {
+        print_out(wfas3_ext_suspect(&g_dev, (uint32_t)v[0], &g_out));
+    } else if ((n >= 4) && (strcmp(a[0], "derive") == 0)) {
+        uint8_t lab[32];
+        uint8_t ctx[64];
+        uint8_t key[32];
+        long ll = unhex(a[2], lab, sizeof lab);
+        long cl = unhex(a[3], ctx, sizeof ctx);
+
+        if ((ll < 0) || (cl < 0) ||
+            (wfas3_ext_derive(&g_dev, (uint32_t)v[0], lab, (size_t)ll, ctx, (size_t)cl, key) != WFAS3_OK)) {
+            (void)printf("err derive\n");
+        } else {
+            ok_hex(key, sizeof key);
+        }
     } else if (strcmp(a[0], "label") == 0) {
         if ((wfas3_label_create(&g_dev, label) == WFAS3_OK) && (wfas3_label_load(&g_dev, label) == WFAS3_OK)) {
             ok_hex(label, sizeof label);

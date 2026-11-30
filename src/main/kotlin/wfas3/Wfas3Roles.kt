@@ -158,10 +158,14 @@ class Wfas3Server(
         synchronized(framerLock) {
             framer?.close()
             framer = Wfas3Framer(cfg) { pos, cap, payload, len -> send(pos, cap, payload, len) }
+            clock = Wfas3CaptureClock(s.captureRate)
         }
         if (groupOpen) { engine.groupClose(); groupOpen = false }
         if (s.multicast) {
-            groupOpen = engine.groupOpen(cfg, randomGroup()) == W3.OK
+            // The core takes only local-scope groups (14); randomGroup makes one.
+            val st = engine.groupOpen(cfg, randomGroup())
+            groupOpen = st == W3.OK
+            if (!groupOpen) Wfas3Trace.log { "server: group not opened, status $st" }
         }
         // Accept PCM and Opus with up to two channels: a different proposal is
         // accepted and moved to this configuration with PARAMS at once.
@@ -169,7 +173,7 @@ class Wfas3Server(
         if (initialStart) publish()
     }
 
-    private var nextCapUs = 0L
+    private var clock = Wfas3CaptureClock(initial.captureRate)
     private var paceChannels = 2
     private var silence = ShortArray(0)
 
@@ -177,10 +181,12 @@ class Wfas3Server(
     fun feed(pcm: ShortArray, off: Int, frames: Int, channels: Int, captureUs: Long) {
         if (!running || frames <= 0) return
         synchronized(framerLock) {
-            nextCapUs = captureUs + frames * 1_000_000L / settings.captureRate
+            // When the samples were taken, not when the busy capture thread
+            // got them to us (Wfas3CaptureClock).
+            val ts = clock.stamp(captureUs, frames)
             paceChannels = channels
             if (peers.isEmpty()) return
-            framer?.feed(pcm, off, frames, channels, captureUs)
+            framer?.feed(pcm, off, frames, channels, ts)
         }
     }
 
@@ -192,7 +198,8 @@ class Wfas3Server(
     fun pace(nowUs: Long) {
         if (!running) return
         synchronized(framerLock) {
-            if (nextCapUs == 0L) { nextCapUs = nowUs; return }
+            val nextCapUs = clock.next
+            if (nextCapUs == 0L) { clock.advanceTo(nowUs); return }
             val behind = nowUs - nextCapUs
             if (behind < 30_000L) return
             val rate = settings.captureRate
@@ -201,7 +208,7 @@ class Wfas3Server(
             if (frames <= 0) return
             if (silence.size < frames * paceChannels) silence = ShortArray(frames * paceChannels)
             val start = nextCapUs
-            nextCapUs = start + frames * 1_000_000L / rate
+            clock.advanceTo(start + frames * 1_000_000L / rate)
             if (peers.isEmpty()) return
             framer?.feed(silence, 0, frames, paceChannels, start)
         }
@@ -334,7 +341,10 @@ class Wfas3Server(
             if ((12 until 16).all { ip[it] == 0.toByte() }) ip[15] = 1
             return Wfas3Addr(ip, W3.GROUP_PORT)
         }
-        // An administratively scoped IPv4 group (239.255.0.0/16), new at every opening.
+        // An administratively scoped IPv4 group, new at every opening: the
+        // local scope 239.255.1.1 to 239.255.254.254, the only range the core
+        // takes (14), without 239.255.255.0/24 (SSDP) and 239.255.0.0/24 (the
+        // WFAS v2 discovery group lives there).
         ip[10] = 0xFF.toByte(); ip[11] = 0xFF.toByte()
         ip[12] = 239.toByte(); ip[13] = 255.toByte()
         ip[14] = (1 + r.nextInt(254)).toByte(); ip[15] = (1 + r.nextInt(254)).toByte()
@@ -449,11 +459,37 @@ class Wfas3Client(
             micBlocked = false
             manualAddr = at != null
             addr = at
+            // A suspect pair opens no session until it is paired again (9.6):
+            // say so at once instead of searching for nothing.
+            if (engine.pair(pair)?.suspect == true) { stopSuspect(pair); return }
             if (at != null) open(at) else search()
         }
     }
 
+    /** The pair is suspect (lock held): no more attempts, the user must pair again. */
+    private fun stopSuspect(pair: Int) {
+        wanted = false
+        retry?.cancel(false); retry = null
+        if (target >= 0) engine.find(target, false)
+        setState(Wfas3ClientState.Stopped(pair, Wfas3ClientState.Reason.SUSPECT))
+    }
+
     fun disconnect() = synchronized(lock) { disconnectLocked(silent = false) }
+
+    /**
+     * The way to the server changed (the cable came up or went): while no
+     * session is up, look again now instead of at the next retry, up to 5 s
+     * later. Nothing changes for a session that is up or opening.
+     */
+    fun linkChanged() {
+        synchronized(lock) {
+            if (!wanted || target < 0 || session >= 0) return
+            if (state is Wfas3ClientState.Connecting) return
+            retry?.cancel(false); retry = null
+            val a = addr
+            if (manualAddr && a != null) open(a) else search()
+        }
+    }
 
     private fun disconnectLocked(silent: Boolean) {
         wanted = false
@@ -525,6 +561,7 @@ class Wfas3Client(
         lastProposal = p
         setState(Wfas3ClientState.Connecting(t))
         val st = engine.connect(t, a, p)
+        if (st == W3.E_STATE && engine.pair(t)?.suspect == true) { stopSuspect(t); return }
         if (st != W3.OK) later(2_000) { if (manualAddr) open(a) else search() }
     }
 
@@ -654,6 +691,8 @@ class Wfas3Client(
                 W3.BYE_GUEST_ENDED -> {
                     setState(Wfas3ClientState.Stopped(pair, Wfas3ClientState.Reason.GUEST_ENDED)); wanted = false
                 }
+                // This side found the pair suspect and closed the session (9.6).
+                W3.DOWN_SUSPECT -> stopSuspect(pair)
                 W3.DOWN_LOCAL -> { }
                 else -> {
                     setState(Wfas3ClientState.Waiting(pair, Wfas3ClientState.Reason.LOST))
@@ -666,9 +705,7 @@ class Wfas3Client(
     override fun onSuspect(pair: Int) {
         synchronized(lock) {
             if (pair != target) return
-            wanted = false
-            retry?.cancel(false)
-            setState(Wfas3ClientState.Stopped(pair, Wfas3ClientState.Reason.SUSPECT))
+            stopSuspect(pair)
         }
     }
 

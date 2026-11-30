@@ -1,5 +1,8 @@
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.util.concurrent.TimeUnit
 
 object UsbLink {
 
@@ -9,6 +12,26 @@ object UsbLink {
 
     private val IFACE_TOKENS = listOf("rndis", "ncm", "usb")
     private val TETHER_SUBNETS = listOf("192.168.42.", "192.168.112.")
+
+    /**
+     * Linux drivers of the network side of a phone on USB: RNDIS and NCM
+     * (Android), ECM/EEM (some phones and gadgets), ipheth (iPhone). A USB
+     * Ethernet adapter (r8152, ax88179...) is not one of them.
+     */
+    private val USB_NET_DRIVERS = setOf("rndis_host", "cdc_ncm", "cdc_ether", "cdc_eem", "ipheth")
+
+    /** Words of a macOS hardware port that name a phone or a USB gadget. */
+    private val PHONE_PORT_TOKENS = listOf(
+        "android", "rndis", "ncm", "gadget", "iphone", "phone", "pixel", "samsung", "galaxy",
+        "xiaomi", "redmi", "poco", "oneplus", "motorola", "moto ", "nokia", "oppo", "vivo", "realme",
+        "huawei", "honor", "sony", "xperia", "nothing", "fairphone", "asus", "lenovo", "zte", "tcl"
+    )
+
+    /** Name prefixes of virtual links (containers, VMs, VPNs, Apple's own): never the cable. */
+    private val VIRTUAL_PREFIXES = listOf(
+        "docker", "veth", "br-", "virbr", "vmnet", "vboxnet", "utun", "tun", "tap", "wg", "zt",
+        "tailscale", "awdl", "llw", "bridge", "anpi", "ham", "lxc", "lxd", "cni", "flannel", "cali", "kube"
+    )
 
     enum class Stage { DISABLED, NOT_FOUND, FOUND_NO_IP, READY }
 
@@ -70,11 +93,19 @@ object UsbLink {
         if (!on) {
             cachedInterface = null
             state = State()
+            followV3(unchanged)
             return
         }
         if (unchanged && cachedInterface != null) return
         NetAddr.invalidateScan()
         refresh(force = true)
+        followV3(unchanged)
+    }
+
+    /** WFAS v3 keeps to the cable (or leaves it) at once, not at its next look. */
+    private fun followV3(unchanged: Boolean) {
+        if (unchanged) return
+        runCatching { Wfas3Desktop.applyNetwork(Wfas3Desktop.appSettings) }
     }
 
     private const val SCAN_THROTTLE_MS = 1000L
@@ -230,6 +261,28 @@ object UsbLink {
         if (IFACE_TOKENS.any { name.startsWith(it) }) s += 70
         if (platform == Platform.LINUX && Regex("^en.*u[0-9]+").containsMatchIn(name)) s += 70
         if (ipv4List(iface).any { host -> TETHER_SUBNETS.any { host.startsWith(it) } }) s += 90
+        // What the system knows beats what the name suggests: the driver on
+        // Linux (an "enx..." name says nothing), the hardware port on macOS
+        // (there the display name is just "en7").
+        if (linuxDriver(iface.name) in USB_NET_DRIVERS) s += 150
+        val port = macHardwarePort(iface.name)?.lowercase()
+        if (port != null && PHONE_PORT_TOKENS.any { port.contains(it) }) s += 150
+        // A phone hands out a link with a random, locally administered MAC
+        // address; a real network card has the one of its maker. Counted only
+        // where the system says more: on Linux a device on the USB bus, on
+        // macOS a hardware port already read (a private Wi-Fi address is
+        // locally administered too). Windows names the adapters well enough.
+        val laaCounts = when (platform) {
+            Platform.LINUX -> linuxOnUsb(iface.name)
+            Platform.MACOS -> port != null
+            Platform.WINDOWS -> false
+        }
+        if (laaCounts && locallyAdministered(iface) && ipv4List(iface).any { isPrivate4(it) }) s += 50
+        if (VIRTUAL_PREFIXES.any { name.startsWith(it) }) s -= 300
+        if (display.contains("wintun") || display.contains("wireguard") || display.contains("zerotier") ||
+            display.contains("openvpn") || display.contains("npcap") || display.contains("bluetooth")
+        ) s -= 300
+        if (port != null && (port.contains("wi-fi") || port.contains("thunderbolt") || port.contains("bluetooth"))) s -= 300
         if (display.contains("virtual") || display.contains("vmware") ||
             display.contains("hyper-v") || display.contains("wsl") ||
             display.contains("loopback") || display.contains("tap") ||
@@ -250,6 +303,76 @@ object UsbLink {
 
     private fun firstIpv4(iface: NetworkInterface): String? = ipv4List(iface).firstOrNull()
 
+    private fun isPrivate4(host: String): Boolean =
+        host.startsWith("10.") || host.startsWith("192.168.") ||
+            Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(host)
+
+    private fun locallyAdministered(iface: NetworkInterface): Boolean = runCatching {
+        val mac = iface.hardwareAddress
+        mac != null && mac.size == 6 && (mac[0].toInt() and 0x02) != 0
+    }.getOrDefault(false)
+
+    /** Linux: the driver of [name] (/sys/class/net/<name>/device/driver), or null. */
+    private fun linuxDriver(name: String?): String? {
+        if (platform != Platform.LINUX || name == null) return null
+        // A plain interface name only: it becomes a path component.
+        if (!Regex("^[A-Za-z0-9_.:-]{1,15}$").matches(name) || name == "." || name == "..") return null
+        return runCatching {
+            val p = Paths.get("/sys/class/net", name, "device", "driver")
+            if (!Files.exists(p)) null else p.toRealPath().fileName?.toString()
+        }.getOrNull()
+    }
+
+    /** Linux: whether the device of [name] sits on the USB bus. */
+    private fun linuxOnUsb(name: String?): Boolean {
+        if (platform != Platform.LINUX || name == null) return false
+        if (!Regex("^[A-Za-z0-9_.:-]{1,15}$").matches(name) || name == "." || name == "..") return false
+        return runCatching {
+            val p = Paths.get("/sys/class/net", name, "device")
+            Files.exists(p) && p.toRealPath().toString().contains("/usb")
+        }.getOrDefault(false)
+    }
+
+    @Volatile private var macPorts: Map<String, String> = emptyMap()
+    @Volatile private var macPortsAt = 0L
+    @Volatile private var macPortsBusy = false
+
+    /**
+     * macOS: the hardware port of [name] ("Pixel 8", "Wi-Fi"...), from
+     * networksetup, read again at most every 10 s on a thread of its own so
+     * that no caller waits for it; null until the first answer.
+     */
+    private fun macHardwarePort(name: String?): String? {
+        if (platform != Platform.MACOS || name == null) return null
+        val now = System.currentTimeMillis()
+        if (!macPortsBusy && now - macPortsAt > 10_000L) {
+            macPortsBusy = true
+            macPortsAt = now
+            Thread({
+                try { macPorts = readMacPorts() } finally { macPortsBusy = false }
+            }, "usb-ports").apply { isDaemon = true; start() }
+        }
+        return macPorts[name]
+    }
+
+    private fun readMacPorts(): Map<String, String> = runCatching {
+        val p = ProcessBuilder("/usr/sbin/networksetup", "-listallhardwareports")
+            .redirectErrorStream(true).start()
+        if (!p.waitFor(3, TimeUnit.SECONDS)) { p.destroyForcibly(); return@runCatching emptyMap<String, String>() }
+        val out = HashMap<String, String>()
+        var port: String? = null
+        p.inputStream.bufferedReader().useLines { lines ->
+            for (line in lines) {
+                val t = line.trim()
+                when {
+                    t.startsWith("Hardware Port:") -> port = t.removePrefix("Hardware Port:").trim()
+                    t.startsWith("Device:") -> { val d = t.removePrefix("Device:").trim(); port?.let { if (d.isNotEmpty()) out[d] = it }; port = null }
+                }
+            }
+        }
+        out
+    }.getOrDefault(emptyMap())
+
     fun inspect(): List<String> {
         val all = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull()
             ?: return listOf("enumeration failed: NetworkInterface.getNetworkInterfaces() returned nothing")
@@ -268,7 +391,10 @@ object UsbLink {
                 val up = runCatching { iface.isUp }.getOrDefault(false)
                 val virt = runCatching { iface.isVirtual }.getOrDefault(false)
                 val mcast = runCatching { iface.supportsMulticast() }.getOrDefault(false)
-                "$name | $display | v4=$v4 | v6=$v6 | up=$up virtual=$virt mcast=$mcast | score=${score(iface)}"
+                val driver = linuxDriver(iface.name) ?: "-"
+                val port = macHardwarePort(iface.name) ?: "-"
+                val laa = locallyAdministered(iface)
+                "$name | $display | v4=$v4 | v6=$v6 | up=$up virtual=$virt mcast=$mcast | driver=$driver port=$port laa=$laa | score=${score(iface)}"
             }.getOrElse { "interface unreadable: ${it.javaClass.simpleName}: ${it.message}" }
         }
     }

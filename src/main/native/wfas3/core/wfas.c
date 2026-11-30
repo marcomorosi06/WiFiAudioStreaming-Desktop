@@ -948,6 +948,7 @@ static void wfas3_out_clear(wfas3_out *out)
     out->code = 0U;
     out->ask = 0U;
     out->pflags = 0U;
+    out->held = 0U;
     memset(out->name, 0, sizeof out->name);
     memset(&out->beacon, 0, sizeof out->beacon);
 }
@@ -1024,12 +1025,8 @@ static void wfas3_store_pair(wfas3_device *dev, uint32_t pair, wfas3_out *out)
     p->next_store_ms = dev->now_ms + (uint64_t)WFAS3_STORE_GAP_MS;
 }
 
-static void wfas3_suspect(wfas3_device *dev, uint32_t pair, wfas3_out *out)
-{
-    dev->pairs[pair].flags |= WFAS3_PF_SUSPECT;
-    out->events |= WFAS3_EV_SUSPECT;
-    wfas3_store_pair(dev, pair, out);
-}
+static uint32_t wfas3_store_waiting(const wfas3_device *dev);
+static void wfas3_out_hold(wfas3_device *dev, wfas3_out *out);
 
 /* -- Attempts and sessions --------------------------------------------------- */
 
@@ -1194,6 +1191,31 @@ static void wfas3_ses_drop_pair(wfas3_device *dev, uint32_t pair, uint32_t mode,
             }
         }
     }
+}
+
+/* The keys of the pair were used by someone else, or a store was rolled
+ * back (5, 7.5, 8.1, 8.4). The pair opens no new session until a pairing
+ * replaces it (9.6, 13.5): its attempt ends, an unconfirmed session is
+ * erased, and its session up closes at the next poll with BYE 3. */
+static void wfas3_suspect(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+{
+    uint32_t ai = wfas3_att_find_pair(dev, pair);
+    uint32_t i;
+
+    dev->pairs[pair].flags |= WFAS3_PF_SUSPECT;
+    out->events |= WFAS3_EV_SUSPECT;
+    out->pair = pair;
+    if (ai != WFAS3_NONE) {
+        wfas3_att_free(&dev->attempts[ai]);
+        out->events |= WFAS3_EV_ATTEMPT_FAILED;
+    }
+    wfas3_ses_drop_pair(dev, pair, WFAS3_DROP_UNCONFIRMED, WFAS3_NONE);
+    for (i = 0U; i < WFAS3_MAX_SESSIONS; i++) {
+        if ((dev->sessions[i].pair == pair) && (dev->sessions[i].state == WFAS3_SES_UP)) {
+            dev->sessions[i].suspect_close = 1U;
+        }
+    }
+    wfas3_store_pair(dev, pair, out);
 }
 
 /* -- Anti-replay window (specification 10.1) --------------------------------- */
@@ -1439,7 +1461,7 @@ static wfas3_status wfas3_pair_setup(wfas3_device *dev, wfas3_pair *p)
     return st;
 }
 
-wfas3_status wfas3_pair_import(wfas3_device *dev, uint32_t pair, const uint8_t *record)
+static wfas3_status wfas3_pair_import_now(wfas3_device *dev, uint32_t pair, const uint8_t *record)
 {
     wfas3_status st = WFAS3_E_ARG;
     wfas3_pair *p;
@@ -1447,7 +1469,7 @@ wfas3_status wfas3_pair_import(wfas3_device *dev, uint32_t pair, const uint8_t *
 
     if ((dev != NULL) && (record != NULL) && (dev->started == 1U) &&
         (pair < WFAS3_MAX_PAIRS) && (record[0] == WFAS3_REC_VERSION) &&
-        ((record[1] & ~WFAS3_PF_SUSPECT) == 0U) &&      /* a guest is never stored (13.6) */
+        ((record[1] & ~(WFAS3_PF_SUSPECT | WFAS3_PF_EXT)) == 0U) &&  /* a guest is never stored (13.6) */
         ((record[3] & 0xF0U) == 0U)) {
         p = &dev->pairs[pair];
         ai = wfas3_att_find_pair(dev, pair);
@@ -1459,9 +1481,19 @@ wfas3_status wfas3_pair_import(wfas3_device *dev, uint32_t pair, const uint8_t *
         wfas3_wipe((uint8_t *)p, sizeof *p);
         wfas3_pair_parse(p, record);
         st = wfas3_pair_setup(dev, p);
-        if ((st == WFAS3_OK) && (p->seq_hi == 0U)) {
+        if ((st == WFAS3_OK) && (p->seq_hi == 0U) && ((p->flags & WFAS3_PF_EXT) == 0U)) {
             p->unused_until_ms = dev->now_ms + (uint64_t)WFAS3_UNUSED_MS;  /* 13.4 */
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_pair_import(wfas3_device *dev, uint32_t pair, const uint8_t *record)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_pair_import_now(dev, pair, record);
     }
     return st;
 }
@@ -2546,8 +2578,13 @@ static wfas3_status wfas3_init_run(wfas3_device *dev, uint32_t pair, const uint8
     uint32_t cls;
     wfas3_status st = WFAS3_E_DROP;
 
-    c.slot = wfas3_init_psk_trial(p, d, &c);
-    if (c.slot == WFAS3_NONE) {
+    c.slot = WFAS3_NONE;
+    if ((p->flags & WFAS3_PF_SUSPECT) == 0U) {
+        c.slot = wfas3_init_psk_trial(p, d, &c);
+    }
+    if ((p->flags & WFAS3_PF_SUSPECT) != 0U) {
+        st = wfas3_reject_build(dev, pair, d, from, 1U, out);   /* a suspect pair opens nothing (9.6) */
+    } else if (c.slot == WFAS3_NONE) {
         st = wfas3_reject_build(dev, pair, d, from, 1U, out);
         wfas3_suspect(dev, pair, out);
     } else if (wfas3_init_tokens(p, d, &c, &peer_seq_hi) != WFAS3_OK) {
@@ -2771,7 +2808,11 @@ static wfas3_status wfas3_resp_handle(wfas3_device *dev, const uint8_t *d, wfas3
             (wfas3_resp_open(a, p, d, &s, payload) == WFAS3_OK) &&
             (wfas3_hs_keys_derive(&k, &s) == WFAS3_OK)) {
             st = WFAS3_OK;
-            if (wfas3_rep_class(p, payload, wfas3_rd_be64(&payload[16])) != WFAS3_CLS_OK) {
+            if ((p->flags & WFAS3_PF_SUSPECT) != 0U) {
+                out->pair = a->pair;                     /* a suspect pair opens nothing (9.6) */
+                out->events |= WFAS3_EV_ATTEMPT_FAILED;
+                wfas3_att_free(a);
+            } else if (wfas3_rep_class(p, payload, wfas3_rd_be64(&payload[16])) != WFAS3_CLS_OK) {
                 wfas3_suspect(dev, a->pair, out);
                 out->events |= WFAS3_EV_ATTEMPT_FAILED;
                 wfas3_att_free(a);
@@ -3536,17 +3577,23 @@ static wfas3_status wfas3_audio_seal(wfas3_device *dev, uint32_t si, uint32_t ep
 #define WFAS3_GNEED_NONE       0U
 #define WFAS3_GNEED_LEAVE      1U
 #define WFAS3_GNEED_REVOKE     2U
+#define WFAS3_GNEED_JOIN       3U
+#define WFAS3_EXT_LABELS       6U       /* the closed list of 19               */
 
 typedef char wfas3_assert_mcast[(WFAS3_MAX_MCAST_PAYLOAD + WFAS3_MCAST_OVERHEAD <= WFAS3_MAX_DATAGRAM)
                                 ? 1 : -1];
 
 /* An IPv6 multicast address (ff00::/8), or IPv4-mapped 224.0.0.0/4. */
+/* A group address (14.1): IPv4 239.255.0.0 to 239.255.254.255, the local
+ * scope without 239.255.255.0/24, or IPv6 ff12::/16, link-local scope with
+ * the transient flag; the port is not 0. */
 static uint32_t wfas3_is_mcast(const wfas3_addr *a)
 {
     uint32_t v4 = (wfas3_all_zero(a->ip, 10U) == 1U) && (a->ip[10] == 0xFFU) && (a->ip[11] == 0xFFU)
                   ? 1U : 0U;
-    uint32_t ok = (v4 == 1U) ? (((a->ip[12] & 0xF0U) == 0xE0U) ? 1U : 0U)
-                             : ((a->ip[0] == 0xFFU) ? 1U : 0U);
+    uint32_t ok = (v4 == 1U) ? (((a->ip[12] == 239U) && (a->ip[13] == 255U) && (a->ip[14] != 255U))
+                                ? 1U : 0U)
+                             : (((a->ip[0] == 0xFFU) && (a->ip[1] == 0x12U)) ? 1U : 0U);
 
     return ok & ((a->port != 0U) ? 1U : 0U);
 }
@@ -3576,12 +3623,16 @@ static uint32_t wfas3_member_of(const wfas3_device *dev, uint32_t si)
 }
 
 /* The epoch a member is told about next: the current one until it holds
- * it, then the one being given out. */
+ * it, then the one being given out. A member that joined while an epoch was
+ * being given out is told only about epochs that had sent nothing when it
+ * joined: the one being given out, or the current one once that is in use
+ * (14.2). */
 static uint32_t wfas3_member_target(const wfas3_group *g, const wfas3_member *m)
 {
     uint32_t t = g->epoch;
 
-    if ((g->pend == 1U) && (m->acked == 1U) && (m->acked_epoch == g->epoch)) {
+    if ((g->pend == 1U) &&
+        (((m->acked == 1U) && (m->acked_epoch == g->epoch)) || (m->fresh == 1U))) {
         t = g->pend_epoch;
     }
     return t;
@@ -3623,9 +3674,28 @@ static uint32_t wfas3_grp_count(const wfas3_device *dev)
     return n;
 }
 
+/* Members that may hold the current epoch: all but those that joined after
+ * it was made and have not acknowledged it since. */
+static uint32_t wfas3_grp_holders(const wfas3_device *dev)
+{
+    const wfas3_group *g = &dev->grp;
+    uint32_t n = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < WFAS3_GROUP_SLOTS; i++) {
+        const wfas3_member *m = &g->m[i];
+        uint32_t holds = ((m->fresh == 0U) || ((m->acked == 1U) && (m->acked_epoch == g->epoch))) ? 1U : 0U;
+
+        n += wfas3_member_live(dev, m) & holds;
+    }
+    return n;
+}
+
 /* A new epoch, as needed (14.2): after a revocation it is in use at once;
  * after a leave or every 10 minutes it is given out first, and the old key
- * stays in use until every member holds the new one, 2 s at most. */
+ * stays in use until every member holds the new one, 2 s at most. A join
+ * needs an epoch that has sent nothing: the one being given out, or a new
+ * one; with no member that may hold the current epoch it is in use at once. */
 static wfas3_status wfas3_grp_rotate(wfas3_device *dev, uint32_t need)
 {
     wfas3_group *g = &dev->grp;
@@ -3647,10 +3717,17 @@ static wfas3_status wfas3_grp_rotate(wfas3_device *dev, uint32_t need)
             g->pend = 1U;
             g->pend_ms = dev->now_ms;
         }
+    } else if ((need == WFAS3_GNEED_JOIN) && (g->pend == 0U)) {
+        st = wfas3_grp_keys(dev, g->pend_key, g->pend_tag_keys);
+        if (st == WFAS3_OK) {
+            g->pend_epoch = g->epoch + 1U;
+            g->pend = 1U;
+            g->pend_ms = dev->now_ms;
+        }
     } else {
-        /* nothing needed */
+        /* nothing needed, or an epoch that has sent nothing is being given out */
     }
-    if ((st == WFAS3_OK) && (g->pend == 1U) && (wfas3_grp_count(dev) == 0U)) {
+    if ((st == WFAS3_OK) && (g->pend == 1U) && (wfas3_grp_holders(dev) == 0U)) {
         wfas3_grp_switch(g, dev->now_ms);                /* nobody to wait for */
     }
     return st;
@@ -3717,7 +3794,12 @@ static void wfas3_member_add(wfas3_device *dev, uint32_t si)
             m->seq = s->seq;
             m->pair = s->pair;
             m->join_next_ms = dev->now_ms;
+            m->fresh = 1U;
+            m->join_ctr = dev->grp.counter;              /* NACK only from here (14.3) */
             dev->sessions[si].mrx.leave_left = 0U;
+            if (wfas3_grp_rotate(dev, WFAS3_GNEED_JOIN) != WFAS3_OK) {
+                memset(m, 0, sizeof *m);                 /* no fresh epoch: not a member yet */
+            }
         }
     }
 }
@@ -3903,9 +3985,18 @@ static void wfas3_nack_in(wfas3_device *dev, uint32_t si, const uint8_t *c)
     uint32_t k = wfas3_member_of(dev, si);
 
     if ((k != WFAS3_NONE) && (dev->grp.m[k].acked == 1U)) {
-        dev->grp.m[k].resend = (wfas3_rd_be32(&c[8]) != 0U) ? 1U : 0U;
-        dev->grp.m[k].resend_first = wfas3_rd_be64(c);
-        dev->grp.m[k].resend_bits = wfas3_rd_be32(&c[8]);
+        wfas3_member *m = &dev->grp.m[k];
+        uint64_t first = wfas3_rd_be64(c);
+        uint32_t bits = wfas3_rd_be32(&c[8]);
+
+        if (first < m->join_ctr) {                       /* nothing from before its join */
+            uint64_t d = m->join_ctr - first;
+
+            bits = (d >= 32U) ? 0U : (bits & ~((1U << (uint32_t)d) - 1U));
+        }
+        m->resend = (bits != 0U) ? 1U : 0U;
+        m->resend_first = first;
+        m->resend_bits = bits;
     }
 }
 
@@ -4005,7 +4096,7 @@ static wfas3_status wfas3_mcast_handle(wfas3_device *dev, const uint8_t *d, size
 
 /* -- Multicast: the source ---------------------------------------------------- */
 
-wfas3_status wfas3_group_open(wfas3_device *dev, const wfas3_config *config,
+static wfas3_status wfas3_group_open_now(wfas3_device *dev, const wfas3_config *config,
                               const wfas3_addr *group_addr)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -4043,7 +4134,18 @@ wfas3_status wfas3_group_open(wfas3_device *dev, const wfas3_config *config,
     return st;
 }
 
-wfas3_status wfas3_group_close(wfas3_device *dev)
+wfas3_status wfas3_group_open(wfas3_device *dev, const wfas3_config *config,
+                              const wfas3_addr *group_addr)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_group_open_now(dev, config, group_addr);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_group_close_now(wfas3_device *dev)
 {
     wfas3_status st = WFAS3_E_ARG;
     uint32_t i;
@@ -4063,6 +4165,16 @@ wfas3_status wfas3_group_close(wfas3_device *dev)
             dev->grp.open = 0U;
             st = WFAS3_OK;
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_group_close(wfas3_device *dev)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_group_close_now(dev);
     }
     return st;
 }
@@ -4087,7 +4199,7 @@ static uint32_t wfas3_member_ready(const wfas3_device *dev, uint32_t k)
     return ok;
 }
 
-wfas3_status wfas3_group_send(wfas3_device *dev, uint64_t sample_pos, uint64_t capture_us,
+static wfas3_status wfas3_group_send_now(wfas3_device *dev, uint64_t sample_pos, uint64_t capture_us,
                               const uint8_t *data, size_t len, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -4150,6 +4262,18 @@ wfas3_status wfas3_group_send(wfas3_device *dev, uint64_t sample_pos, uint64_t c
     return st;
 }
 
+wfas3_status wfas3_group_send(wfas3_device *dev, uint64_t sample_pos, uint64_t capture_us,
+                              const uint8_t *data, size_t len, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_group_send_now(dev, sample_pos, capture_us, data, len, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
 /* One packet asked for with NACK, resent in the member's session while it
  * can still be played (14.3). 1 when out holds it. */
 static uint32_t wfas3_grp_resend(wfas3_device *dev, wfas3_out *out)
@@ -4170,6 +4294,7 @@ static uint32_t wfas3_grp_resend(wfas3_device *dev, wfas3_out *out)
                 uint64_t want = m->resend_first + (uint64_t)b;
 
                 m->resend_bits &= ~(1U << b);
+                want = (want < m->join_ctr) ? UINT64_MAX : want;  /* never from before its join */
                 for (j = 0U; (j < WFAS3_MCAST_HISTORY) && (did == 0U); j++) {
                     const wfas3_hist *h = &g->h[j];
 
@@ -4282,26 +4407,40 @@ static void wfas3_entry_ack_in(wfas3_device *dev, const wfas3_session *s, const 
         (void)wfas3_kdf(p->k_mac1_held, WFAS3_KEY_LEN, p->own_entry_held, WFAS3_LBL("mac1"), NULL, 0U);
         wfas3_pair_groups(dev);
         wfas3_store_pair(dev, s->pair, out);
+        out->events |= WFAS3_EV_ENTRY_KEYS;
     }
 }
 
-static void wfas3_entry_key_in(wfas3_device *dev, wfas3_session *s, const uint8_t *c,
-                               wfas3_out *out)
+/* ENTRY_KEY (9.4). The record is written only when the key is new, and a
+ * session brings at most one new key: 0, or 1 when a second new key asks
+ * for the session to close with BYE 3. */
+static uint32_t wfas3_entry_key_in(wfas3_device *dev, wfas3_session *s, const uint8_t *c,
+                                   wfas3_out *out)
 {
     uint8_t h[WFAS3_HASH_LEN];
+    uint32_t close = 0U;
 
     if ((s->pair < WFAS3_MAX_PAIRS) && (dev->pairs[s->pair].used == 1U) &&
         ((dev->pairs[s->pair].flags & WFAS3_PF_GUEST) == 0U)) {     /* ignored from a guest */
         wfas3_pair *p = &dev->pairs[s->pair];
 
-        if (wfas3_ct_eq(p->peer_entry, c, WFAS3_KEY_LEN) == 0U) {
+        if (wfas3_ct_eq(p->peer_entry, c, WFAS3_KEY_LEN) == 1U) {
+            /* the key held: a repeat, or one already written */
+        } else if (s->ek_new == 1U) {
+            close = 1U;                                  /* a second new key in one session */
+        } else {
+            s->ek_new = 1U;
             memcpy(p->peer_entry, c, WFAS3_KEY_LEN);
             wfas3_store_pair(dev, s->pair, out);         /* stored before the ACK leaves */
+            out->events |= WFAS3_EV_ENTRY_KEYS;
         }
-        wfas_tp_sha256(h, c, WFAS3_KEY_LEN);
-        memcpy(s->ekack_hash, h, 8U);
-        s->ekack = 1U;
+        if (close == 0U) {
+            wfas_tp_sha256(h, c, WFAS3_KEY_LEN);
+            memcpy(s->ekack_hash, h, 8U);
+            s->ekack = 1U;
+        }
     }
+    return close;
 }
 
 static void wfas3_rk_chunk_store(wfas3_rekey *rk, const uint8_t *c, uint32_t chunks)
@@ -4469,7 +4608,10 @@ static uint32_t wfas3_fr_apply(wfas3_device *dev, uint32_t si, uint8_t t, const 
         ended = 1U;
         break;
     case WFAS3_F_ENTRY_KEY:
-        wfas3_entry_key_in(dev, s, c, out);
+        if (wfas3_entry_key_in(dev, s, c, out) == 1U) {
+            wfas3_ses_close(dev, si, WFAS3_BYE_PROTOCOL, 0U, WFAS3_DOWN_PROTOCOL, out);
+            ended = 1U;
+        }
         break;
     case WFAS3_F_ENTRY_KEY_ACK:
         wfas3_entry_ack_in(dev, s, c, out);
@@ -4956,7 +5098,7 @@ static wfas3_status wfas3_audio_seal(wfas3_device *dev, uint32_t si, uint32_t ep
     return st;
 }
 
-wfas3_status wfas3_send_audio(wfas3_device *dev, uint32_t session, uint64_t sample_pos,
+static wfas3_status wfas3_send_audio_now(wfas3_device *dev, uint32_t session, uint64_t sample_pos,
                               uint64_t capture_us, const uint8_t *data, size_t len,
                               wfas3_out *out)
 {
@@ -4984,6 +5126,19 @@ wfas3_status wfas3_send_audio(wfas3_device *dev, uint32_t session, uint64_t samp
     return st;
 }
 
+wfas3_status wfas3_send_audio(wfas3_device *dev, uint32_t session, uint64_t sample_pos,
+                              uint64_t capture_us, const uint8_t *data, size_t len,
+                              wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_send_audio_now(dev, session, sample_pos, capture_us, data, len, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
 static wfas3_session *wfas3_ses_up(wfas3_device *dev, uint32_t session)
 {
     wfas3_session *s = NULL;
@@ -4995,7 +5150,7 @@ static wfas3_session *wfas3_ses_up(wfas3_device *dev, uint32_t session)
     return s;
 }
 
-wfas3_status wfas3_stream_want(wfas3_device *dev, uint32_t session, uint32_t want)
+static wfas3_status wfas3_stream_want_now(wfas3_device *dev, uint32_t session, uint32_t want)
 {
     wfas3_session *s = wfas3_ses_up(dev, session);
     wfas3_status st = WFAS3_E_STATE;
@@ -5019,7 +5174,17 @@ wfas3_status wfas3_stream_want(wfas3_device *dev, uint32_t session, uint32_t wan
     return st;
 }
 
-wfas3_status wfas3_stream_params(wfas3_device *dev, uint32_t session, const wfas3_config *config)
+wfas3_status wfas3_stream_want(wfas3_device *dev, uint32_t session, uint32_t want)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_stream_want_now(dev, session, want);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_stream_params_now(wfas3_device *dev, uint32_t session, const wfas3_config *config)
 {
     wfas3_session *s = wfas3_ses_up(dev, session);
     wfas3_status st = WFAS3_E_STATE;
@@ -5051,7 +5216,17 @@ wfas3_status wfas3_stream_params(wfas3_device *dev, uint32_t session, const wfas
     return st;
 }
 
-wfas3_status wfas3_mic_off(wfas3_device *dev, uint32_t session)
+wfas3_status wfas3_stream_params(wfas3_device *dev, uint32_t session, const wfas3_config *config)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_stream_params_now(dev, session, config);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_mic_off_now(wfas3_device *dev, uint32_t session)
 {
     wfas3_session *s = wfas3_ses_up(dev, session);
     wfas3_status st = WFAS3_E_STATE;
@@ -5068,7 +5243,17 @@ wfas3_status wfas3_mic_off(wfas3_device *dev, uint32_t session)
     return st;
 }
 
-wfas3_status wfas3_audio_late(wfas3_device *dev, uint32_t session, uint64_t late_us)
+wfas3_status wfas3_mic_off(wfas3_device *dev, uint32_t session)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_mic_off_now(dev, session);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_audio_late_now(wfas3_device *dev, uint32_t session, uint64_t late_us)
 {
     wfas3_session *s = wfas3_ses_up(dev, session);
     wfas3_status st = WFAS3_E_STATE;
@@ -5080,7 +5265,17 @@ wfas3_status wfas3_audio_late(wfas3_device *dev, uint32_t session, uint64_t late
     return st;
 }
 
-wfas3_status wfas3_set_buffer_ms(wfas3_device *dev, uint32_t session, uint32_t ms)
+wfas3_status wfas3_audio_late(wfas3_device *dev, uint32_t session, uint64_t late_us)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_audio_late_now(dev, session, late_us);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_set_buffer_ms_now(wfas3_device *dev, uint32_t session, uint32_t ms)
 {
     wfas3_session *s = wfas3_ses_up(dev, session);
     wfas3_status st = WFAS3_E_STATE;
@@ -5092,7 +5287,17 @@ wfas3_status wfas3_set_buffer_ms(wfas3_device *dev, uint32_t session, uint32_t m
     return st;
 }
 
-wfas3_status wfas3_session_close(wfas3_device *dev, uint32_t session, uint32_t reason,
+wfas3_status wfas3_set_buffer_ms(wfas3_device *dev, uint32_t session, uint32_t ms)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_set_buffer_ms_now(dev, session, ms);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_session_close_now(wfas3_device *dev, uint32_t session, uint32_t reason,
                                  wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -5118,6 +5323,18 @@ wfas3_status wfas3_session_close(wfas3_device *dev, uint32_t session, uint32_t r
         } else {
             /* not up */
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_session_close(wfas3_device *dev, uint32_t session, uint32_t reason,
+                                 wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_session_close_now(dev, session, reason, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }
@@ -5236,7 +5453,7 @@ static wfas3_status wfas3_pair_drop(wfas3_device *dev, uint32_t pair, wfas3_out 
         } else {
             wfas3_pair_groups(dev);
         }
-        out->events |= WFAS3_EV_PAIR_ERASED;
+        out->events |= WFAS3_EV_PAIR_ERASED | WFAS3_EV_ENTRY_KEYS;
         out->pair = pair;
         if (dev->replace_pending == pair) {
             dev->replace_pending = WFAS3_NONE;
@@ -5246,7 +5463,7 @@ static wfas3_status wfas3_pair_drop(wfas3_device *dev, uint32_t pair, wfas3_out 
     return st;
 }
 
-wfas3_status wfas3_pair_remove(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+static wfas3_status wfas3_pair_remove_now(wfas3_device *dev, uint32_t pair, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -5254,6 +5471,17 @@ wfas3_status wfas3_pair_remove(wfas3_device *dev, uint32_t pair, wfas3_out *out)
         (dev->pairs[pair].used == 1U)) {
         wfas3_out_clear(out);
         st = wfas3_pair_drop(dev, pair, out);
+    }
+    return st;
+}
+
+wfas3_status wfas3_pair_remove(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_pair_remove_now(dev, pair, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }
@@ -5474,7 +5702,7 @@ static wfas3_status wfas3_preply_handle(wfas3_device *dev, const uint8_t *d, con
     return st;
 }
 
-wfas3_status wfas3_find(wfas3_device *dev, uint32_t pair, uint32_t on, wfas3_out *out)
+static wfas3_status wfas3_find_now(wfas3_device *dev, uint32_t pair, uint32_t on, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -5515,6 +5743,17 @@ wfas3_status wfas3_find(wfas3_device *dev, uint32_t pair, uint32_t on, wfas3_out
                 }
             }
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_find(wfas3_device *dev, uint32_t pair, uint32_t on, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_find_now(dev, pair, on, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }
@@ -5882,7 +6121,7 @@ void wfas3_name_clean(const uint8_t *name, char *text)
 
 /* -- Labels of headless devices (5, 13.1) -------------------------------------- */
 
-wfas3_status wfas3_label_create(wfas3_device *dev, uint8_t *record)
+static wfas3_status wfas3_label_create_now(wfas3_device *dev, uint8_t *record)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -5898,7 +6137,17 @@ wfas3_status wfas3_label_create(wfas3_device *dev, uint8_t *record)
     return st;
 }
 
-wfas3_status wfas3_label_load(wfas3_device *dev, const uint8_t *record)
+wfas3_status wfas3_label_create(wfas3_device *dev, uint8_t *record)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_label_create_now(dev, record);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_label_load_now(wfas3_device *dev, const uint8_t *record)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -5907,6 +6156,16 @@ wfas3_status wfas3_label_load(wfas3_device *dev, const uint8_t *record)
         memcpy(dev->label_secret, &record[32], 16U);
         dev->label_ok = 1U;
         st = WFAS3_OK;
+    }
+    return st;
+}
+
+wfas3_status wfas3_label_load(wfas3_device *dev, const uint8_t *record)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_label_load_now(dev, record);
     }
     return st;
 }
@@ -6144,7 +6403,7 @@ static wfas3_status wfas3_pair_create(wfas3_device *dev, uint32_t slot, const wf
         p->unused_until_ms = dev->now_ms + (uint64_t)WFAS3_UNUSED_MS;
         p->guest_seen_ms = dev->now_ms;
         wfas3_store_pair(dev, slot, out);                /* not for a guest */
-        out->events |= WFAS3_EV_PAIRED;
+        out->events |= WFAS3_EV_PAIRED | WFAS3_EV_ENTRY_KEYS;
         out->pair = slot;
         memcpy(out->name, n->name, 32U);
         out->pflags = ((n->guest == 1U) ? WFAS3_PAIR_GUEST : 0U) |
@@ -6257,7 +6516,7 @@ static wfas3_status wfas3_win_keys(wfas3_device *dev, uint32_t kind, uint8_t *co
     return st;
 }
 
-wfas3_status wfas3_window_open(wfas3_device *dev, const wfas3_window_req *req, uint8_t *code,
+static wfas3_status wfas3_window_open_now(wfas3_device *dev, const wfas3_window_req *req, uint8_t *code,
                                wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -6299,6 +6558,18 @@ wfas3_status wfas3_window_open(wfas3_device *dev, const wfas3_window_req *req, u
     return st;
 }
 
+wfas3_status wfas3_window_open(wfas3_device *dev, const wfas3_window_req *req, uint8_t *code,
+                               wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_window_open_now(dev, req, code, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
 /* The window ends: every context is erased with it. */
 static void wfas3_win_end(wfas3_device *dev, wfas3_out *out)
 {
@@ -6313,7 +6584,7 @@ static void wfas3_win_end(wfas3_device *dev, wfas3_out *out)
     out->events |= WFAS3_EV_WINDOW_CLOSED;
 }
 
-wfas3_status wfas3_window_close(wfas3_device *dev, wfas3_out *out)
+static wfas3_status wfas3_window_close_now(wfas3_device *dev, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -6324,6 +6595,17 @@ wfas3_status wfas3_window_close(wfas3_device *dev, wfas3_out *out)
             wfas3_win_end(dev, out);
             st = WFAS3_OK;
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_window_close(wfas3_device *dev, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_window_close_now(dev, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }
@@ -6803,7 +7085,7 @@ static wfas3_status wfas3_ps_step7(wfas3_device *dev, wfas3_pctx *c, wfas3_out *
     return st;
 }
 
-wfas3_status wfas3_pair_answer(wfas3_device *dev, uint32_t ask, uint32_t yes, uint32_t perms,
+static wfas3_status wfas3_pair_answer_now(wfas3_device *dev, uint32_t ask, uint32_t yes, uint32_t perms,
                                uint32_t guest, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -6825,6 +7107,18 @@ wfas3_status wfas3_pair_answer(wfas3_device *dev, uint32_t ask, uint32_t yes, ui
                 st = wfas3_ps_step7(dev, c, out);
             }
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_pair_answer(wfas3_device *dev, uint32_t ask, uint32_t yes, uint32_t perms,
+                               uint32_t guest, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_pair_answer_now(dev, ask, yes, perms, guest, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }
@@ -7115,7 +7409,7 @@ static wfas3_status wfas3_pc_step1(wfas3_device *dev, wfas3_out *out)
     return st;
 }
 
-wfas3_status wfas3_pair_start(wfas3_device *dev, const wfas3_pair_req *req, wfas3_out *out)
+static wfas3_status wfas3_pair_start_now(wfas3_device *dev, const wfas3_pair_req *req, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
     uint32_t bad = 0U;
@@ -7181,7 +7475,18 @@ wfas3_status wfas3_pair_start(wfas3_device *dev, const wfas3_pair_req *req, wfas
     return st;
 }
 
-wfas3_status wfas3_pair_cancel(wfas3_device *dev)
+wfas3_status wfas3_pair_start(wfas3_device *dev, const wfas3_pair_req *req, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_pair_start_now(dev, req, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_pair_cancel_now(wfas3_device *dev)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -7192,13 +7497,33 @@ wfas3_status wfas3_pair_cancel(wfas3_device *dev)
     return st;
 }
 
-wfas3_status wfas3_beacons(wfas3_device *dev, uint32_t on)
+wfas3_status wfas3_pair_cancel(wfas3_device *dev)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_pair_cancel_now(dev);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_beacons_now(wfas3_device *dev, uint32_t on)
 {
     wfas3_status st = WFAS3_E_ARG;
 
     if ((dev != NULL) && (dev->started == 1U) && (on <= 1U)) {
         dev->beacons_on = on;
         st = WFAS3_OK;
+    }
+    return st;
+}
+
+wfas3_status wfas3_beacons(wfas3_device *dev, uint32_t on)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_beacons_now(dev, on);
     }
     return st;
 }
@@ -7508,7 +7833,7 @@ static wfas3_status wfas3_pc_step9(wfas3_device *dev, const uint8_t *d, wfas3_ou
     return st;
 }
 
-wfas3_status wfas3_pair_confirm(wfas3_device *dev, uint32_t yes, wfas3_out *out)
+static wfas3_status wfas3_pair_confirm_now(wfas3_device *dev, uint32_t yes, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
 
@@ -7531,6 +7856,17 @@ wfas3_status wfas3_pair_confirm(wfas3_device *dev, uint32_t yes, wfas3_out *out)
                 c->confirmed = 1U;                       /* step 8 leaves with step 7 */
             }
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_pair_confirm(wfas3_device *dev, uint32_t yes, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_pair_confirm_now(dev, yes, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }
@@ -7693,6 +8029,9 @@ static uint32_t wfas3_pair_has_session(const wfas3_device *dev, uint32_t pair)
             has = 1U;
         }
     }
+    if ((pair < WFAS3_MAX_PAIRS) && (dev->pairs[pair].ext_open > 0U)) {
+        has = 1U;                                        /* a session of another protocol (19) */
+    }
     return has;
 }
 
@@ -7750,6 +8089,433 @@ static uint64_t wfas3_pair_deadline(const wfas3_device *dev)
         }
     }
     return t;
+}
+
+/* -- Asynchronous stores (17, P-9) -------------------------------------------- */
+
+/* 1 while a store asked by an output waits for wfas3_store_done(). */
+static uint32_t wfas3_store_waiting(const wfas3_device *dev)
+{
+    return ((dev != NULL) && (dev->st_wait == 1U)) ? 1U : 0U;
+}
+
+/* With asynchronous stores, an output that asks for a store keeps its
+ * datagram in the core until wfas3_store_done(): nothing that depends on the
+ * stores leaves before they are done (D-1). */
+static void wfas3_out_hold(wfas3_device *dev, wfas3_out *out)
+{
+    const uint32_t ask = WFAS3_EV_STORE_PAIR | WFAS3_EV_STORE_DEVICE;
+
+    if ((dev != NULL) && (out != NULL) && (dev->st_async == 1U) && ((out->events & ask) != 0U)) {
+        dev->st_wait = 1U;
+        dev->st_events = out->events & ask;
+        dev->st_pair = out->pair;
+        dev->st_len = out->len;
+        if (out->len > 0U) {
+            memcpy(dev->st_dgram, out->dgram, out->len);
+            dev->st_to = out->to;
+            dev->st_broadcast = out->broadcast;
+            wfas3_wipe(out->dgram, out->len);
+        }
+        out->len = 0U;
+        out->held = 1U;
+    }
+}
+
+wfas3_status wfas3_store_async(wfas3_device *dev, uint32_t on)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((dev != NULL) && (dev->started == 1U) && (on <= 1U)) {
+        if (dev->st_wait == 1U) {
+            st = WFAS3_E_STATE;
+        } else {
+            dev->st_async = on;
+            st = WFAS3_OK;
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_store_done(wfas3_device *dev, uint32_t ok, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((dev != NULL) && (out != NULL) && (dev->started == 1U) && (ok <= 1U)) {
+        if (dev->st_wait == 0U) {
+            st = WFAS3_E_STATE;
+        } else {
+            wfas3_out_clear(out);
+            if (ok == 1U) {
+                if (dev->st_len > 0U) {
+                    memcpy(out->dgram, dev->st_dgram, dev->st_len);
+                    out->len = dev->st_len;
+                    out->to = dev->st_to;
+                    out->broadcast = dev->st_broadcast;
+                }
+                dev->st_wait = 0U;
+            } else {
+                out->events = dev->st_events;            /* the same stores, asked again */
+                out->pair = dev->st_pair;
+                out->held = 1U;
+            }
+            wfas3_wipe(dev->st_dgram, sizeof dev->st_dgram);  /* sent, or dropped with the failure */
+            dev->st_len = 0U;
+            st = WFAS3_OK;
+        }
+    }
+    return st;
+}
+
+/* -- Another protocol on the same pairs (specification 19) ------------------- */
+
+/* The closed list of 19: each label with the length of its context. */
+typedef struct wfas3_ext_label {
+    const char *label;
+    size_t      len;
+    size_t      ctx_len;
+} wfas3_ext_label;
+
+static const wfas3_ext_label wfas3_ext_labels[WFAS3_EXT_LABELS] = {
+    { WFAS3_LBL("wfss1 tag hello"), 0U },
+    { WFAS3_LBL("wfss1 tag i"), 0U },
+    { WFAS3_LBL("wfss1 hint"), 0U },
+    { WFAS3_LBL("wfss1 hctr"), 0U },
+    { WFAS3_LBL("wfss1 mac r"), 0U },
+    { WFAS3_LBL("wfss1 psk"), 64U }
+};
+
+/* 1 if pair is a pair in use. */
+static uint32_t wfas3_ext_pair(const wfas3_device *dev, uint32_t pair)
+{
+    return ((dev != NULL) && (dev->started == 1U) && (pair < WFAS3_MAX_PAIRS) &&
+            (dev->pairs[pair].used == 1U)) ? 1U : 0U;
+}
+
+static uint32_t wfas3_ext_suspect_of(const wfas3_device *dev, uint32_t pair)
+{
+    return ((dev->pairs[pair].flags & WFAS3_PF_SUSPECT) != 0U) ? 1U : 0U;
+}
+
+static uint32_t wfas3_ext_guest_of(const wfas3_device *dev, uint32_t pair)
+{
+    return ((dev->pairs[pair].flags & WFAS3_PF_GUEST) != 0U) ? 1U : 0U;
+}
+
+/* 1 if (label, ctx_len) is in the closed list. Labels are public: the
+ * comparison need not be constant time. */
+static uint32_t wfas3_ext_listed(const uint8_t *label, size_t label_len, size_t ctx_len)
+{
+    uint32_t found = 0U;
+    uint32_t i;
+    size_t j;
+
+    for (i = 0U; i < WFAS3_EXT_LABELS; i++) {
+        const wfas3_ext_label *e = &wfas3_ext_labels[i];
+        uint32_t same = ((e->len == label_len) && (e->ctx_len == ctx_len)) ? 1U : 0U;
+
+        for (j = 0U; (j < e->len) && (same == 1U); j++) {
+            same = (label[j] == (uint8_t)e->label[j]) ? 1U : 0U;
+        }
+        found |= same;
+    }
+    return found;
+}
+
+wfas3_status wfas3_ext_derive(const wfas3_device *dev, uint32_t pair, const uint8_t *label,
+                              size_t label_len, const uint8_t *ctx, size_t ctx_len, uint8_t *key)
+{
+    static const uint8_t prefix[6] = { 0x57U, 0x46U, 0x41U, 0x53U, 0x33U, 0x20U };
+    uint8_t info[6U + 16U + 64U];
+    wfas3_status st = WFAS3_E_ARG;
+
+    memset(info, 0, sizeof info);
+    if ((label != NULL) && (key != NULL) && ((ctx != NULL) || (ctx_len == 0U)) &&
+        (wfas3_ext_pair(dev, pair) == 1U) && (label_len <= 16U) && (ctx_len <= 64U) &&
+        (wfas3_ext_listed(label, label_len, ctx_len) == 1U)) {
+        if (wfas3_ext_suspect_of(dev, pair) == 1U) {
+            st = WFAS3_E_STATE;                          /* a suspect pair opens nothing (9.6) */
+        } else {
+            memcpy(info, prefix, sizeof prefix);
+            memcpy(&info[sizeof prefix], label, label_len);
+            if (ctx_len > 0U) {
+                memcpy(&info[sizeof prefix + label_len], ctx, ctx_len);
+            }
+            wfas_tp_hkdf_expand(key, WFAS3_KEY_LEN, dev->pairs[pair].k_fix, info,
+                                (uint32_t)(sizeof prefix + label_len + ctx_len));
+            st = WFAS3_OK;
+        }
+    }
+    wfas3_wipe(info, sizeof info);
+    return st;
+}
+
+wfas3_status wfas3_ext_dh(const wfas3_device *dev, uint32_t pair, const uint8_t *point,
+                          const uint8_t *point2, uint8_t *out, uint8_t *out2)
+{
+    wfas3_status st = WFAS3_E_ARG;
+    uint32_t ok;
+
+    if ((point != NULL) && (out != NULL) && (((point2 == NULL) ? 1U : 0U) == ((out2 == NULL) ? 1U : 0U)) &&
+        (wfas3_ext_pair(dev, pair) == 1U)) {
+        if (wfas3_ext_suspect_of(dev, pair) == 1U) {
+            st = WFAS3_E_STATE;
+        } else {
+            ok = wfas_tp_x25519(out, dev->pairs[pair].s_priv, point);
+            if (point2 != NULL) {
+                ok &= wfas_tp_x25519(out2, dev->pairs[pair].s_priv, point2);
+            }
+            if (ok == 1U) {
+                st = WFAS3_OK;
+            } else {
+                wfas3_wipe(out, WFAS3_KEY_LEN);          /* an all-zero output aborts (2) */
+                if (out2 != NULL) {
+                    wfas3_wipe(out2, WFAS3_KEY_LEN);
+                }
+                st = WFAS3_E_AUTH;
+            }
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_pair_info(const wfas3_device *dev, uint32_t pair, wfas3_ext_info *info)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((info != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        const wfas3_pair *p = &dev->pairs[pair];
+
+        memcpy(info->s_pub, p->s_pub, 32U);
+        memcpy(info->peer_pub, p->peer_pub, 32U);
+        info->guest = wfas3_ext_guest_of(dev, pair);
+        info->suspect = wfas3_ext_suspect_of(dev, pair);
+        info->perms = p->perms & (WFAS3_PERM_RECEIVE | WFAS3_PERM_MICROPHONE);
+        st = WFAS3_OK;
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_mac1_in(const wfas3_device *dev, uint32_t index, uint8_t *key, uint64_t *pairs)
+{
+    wfas3_status st = WFAS3_E_ARG;
+    uint32_t n = 0U;
+    uint32_t i;
+    uint32_t j;
+
+    if ((dev != NULL) && (key != NULL) && (pairs != NULL) && (dev->started == 1U)) {
+        *pairs = 0U;
+        if (index == 0U) {
+            for (i = 0U; i < WFAS3_MAX_PAIRS; i++) {
+                *pairs |= (dev->pairs[i].used == 1U) ? ((uint64_t)1U << i) : 0U;
+            }
+            st = wfas3_kdf(key, WFAS3_KEY_LEN, dev->entry_key, WFAS3_LBL("wfss1 mac1"), NULL, 0U);
+        }
+        for (i = 0U; (i < WFAS3_MAX_PAIRS) && (index > 0U) && (st == WFAS3_E_ARG); i++) {
+            const wfas3_pair *p = &dev->pairs[i];
+
+            if ((p->used == 1U) && (p->held_current == 0U) && (p->held_group == i)) {
+                n += 1U;
+                if (n == index) {
+                    for (j = 0U; j < WFAS3_MAX_PAIRS; j++) {
+                        *pairs |= ((dev->pairs[j].used == 1U) && (dev->pairs[j].held_group == i))
+                                  ? ((uint64_t)1U << j) : 0U;
+                    }
+                    st = wfas3_kdf(key, WFAS3_KEY_LEN, p->own_entry_held, WFAS3_LBL("wfss1 mac1"), NULL, 0U);
+                }
+            }
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_mac1_out(const wfas3_device *dev, uint32_t pair, uint8_t *key)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((key != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        st = wfas3_kdf(key, WFAS3_KEY_LEN, dev->pairs[pair].peer_entry, WFAS3_LBL("wfss1 mac1"), NULL, 0U);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_ext_suspect_now(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((out != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        wfas3_out_clear(out);
+        if (wfas3_ext_suspect_of(dev, pair) == 0U) {
+            wfas3_suspect(dev, pair, out);               /* only on: a replacement ends it (13.5) */
+        }
+        st = WFAS3_OK;
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_suspect(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_ext_suspect_now(dev, pair, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_ext_session_now(wfas3_device *dev, uint32_t pair, uint32_t what, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((out != NULL) && (wfas3_ext_pair(dev, pair) == 1U) &&
+        ((what == WFAS3_EXT_HANDSHAKE) || (what == WFAS3_EXT_OPEN) || (what == WFAS3_EXT_CLOSED))) {
+        wfas3_pair *p = &dev->pairs[pair];
+
+        wfas3_out_clear(out);
+        if ((what != WFAS3_EXT_CLOSED) && (wfas3_ext_suspect_of(dev, pair) == 1U)) {
+            st = WFAS3_E_STATE;                          /* a suspect pair opens nothing (9.6) */
+        } else {
+            p->guest_seen_ms = dev->now_ms;              /* 13.6 */
+            if (what == WFAS3_EXT_HANDSHAKE) {
+                p->unused_until_ms = 0U;                 /* 13.4: the pair is used */
+                if ((wfas3_ext_guest_of(dev, pair) == 0U) && ((p->flags & WFAS3_PF_EXT) == 0U)) {
+                    p->flags |= WFAS3_PF_EXT;            /* kept across starts */
+                    wfas3_store_pair(dev, pair, out);
+                }
+            } else if (what == WFAS3_EXT_OPEN) {
+                p->ext_open += (p->ext_open < 255U) ? 1U : 0U;
+            } else {
+                p->ext_open -= (p->ext_open > 0U) ? 1U : 0U;
+            }
+            st = WFAS3_OK;
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_session(wfas3_device *dev, uint32_t pair, uint32_t what, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_ext_session_now(dev, pair, what, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_ext_entry_key_in_now(wfas3_device *dev, uint32_t pair, const uint8_t *key, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((key != NULL) && (out != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        wfas3_pair *p = &dev->pairs[pair];
+
+        wfas3_out_clear(out);
+        if (wfas3_ext_guest_of(dev, pair) == 1U) {
+            st = WFAS3_E_STATE;                          /* a guest holds no entry key (13.6) */
+        } else {
+            if (wfas3_ct_eq(p->peer_entry, key, WFAS3_KEY_LEN) == 0U) {
+                memcpy(p->peer_entry, key, WFAS3_KEY_LEN);
+                wfas3_store_pair(dev, pair, out);        /* stored before the ACK leaves (9.4) */
+                out->events |= WFAS3_EV_ENTRY_KEYS;
+            }
+            st = WFAS3_OK;
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_entry_key_in(wfas3_device *dev, uint32_t pair, const uint8_t *key, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_ext_entry_key_in_now(dev, pair, key, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_ext_entry_ack_in_now(wfas3_device *dev, uint32_t pair, const uint8_t *hash, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((hash != NULL) && (out != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        wfas3_pair *p = &dev->pairs[pair];
+
+        wfas3_out_clear(out);
+        if (wfas3_ext_guest_of(dev, pair) == 1U) {
+            st = WFAS3_E_STATE;
+        } else if ((p->held_current == 0U) && (wfas3_ct_eq(hash, dev->entry_hash, 8U) == 1U)) {
+            memcpy(p->own_entry_held, dev->entry_key, WFAS3_KEY_LEN);
+            st = wfas3_kdf(p->k_mac1_held, WFAS3_KEY_LEN, p->own_entry_held, WFAS3_LBL("mac1"), NULL, 0U);
+            wfas3_pair_groups(dev);
+            wfas3_store_pair(dev, pair, out);
+            out->events |= WFAS3_EV_ENTRY_KEYS;
+        } else {
+            st = WFAS3_E_DROP;                           /* not the current key, or held already */
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_entry_ack_in(wfas3_device *dev, uint32_t pair, const uint8_t *hash, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_ext_entry_ack_in_now(dev, pair, hash, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_ext_forget_in_now(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((out != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        wfas3_out_clear(out);
+        if (wfas3_ext_guest_of(dev, pair) == 1U) {
+            st = WFAS3_E_STATE;
+        } else {
+            out->events |= WFAS3_EV_FORGET_ASKED;
+            out->pair = pair;
+            st = WFAS3_OK;
+        }
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_forget_in(wfas3_device *dev, uint32_t pair, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_ext_forget_in_now(dev, pair, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+wfas3_status wfas3_ext_entry_key_out(const wfas3_device *dev, uint32_t pair, uint8_t *key, uint8_t *hash,
+                                     uint32_t *due)
+{
+    wfas3_status st = WFAS3_E_ARG;
+
+    if ((key != NULL) && (hash != NULL) && (due != NULL) && (wfas3_ext_pair(dev, pair) == 1U)) {
+        if (wfas3_ext_guest_of(dev, pair) == 1U) {
+            st = WFAS3_E_STATE;
+        } else {
+            memcpy(key, dev->entry_key, WFAS3_KEY_LEN);
+            memcpy(hash, dev->entry_hash, 8U);
+            *due = 1U ^ dev->pairs[pair].held_current;
+            st = WFAS3_OK;
+        }
+    }
+    return st;
 }
 
 /* -- Public entry points ----------------------------------------------------- */
@@ -7860,6 +8626,9 @@ static uint64_t wfas3_ses_deadline(const wfas3_device *dev, const wfas3_session 
     } else if (s->state == WFAS3_SES_UP) {
         t = wfas3_min64(s->next_ctl_ms,
                         s->last_rx_ms + ((s->silent == 1U) ? WFAS3_DEAD_MS : WFAS3_SILENT_MS));
+        if (s->suspect_close == 1U) {
+            t = dev->now_ms;
+        }
         if (s->rk.state != WFAS3_RK_IDLE) {
             t = wfas3_min64(t, s->rk.started_ms + (uint64_t)WFAS3_REKEY_LIMIT_MS);
         }
@@ -7930,7 +8699,7 @@ uint64_t wfas3_next_deadline(const wfas3_device *dev)
     return t;
 }
 
-wfas3_status wfas3_set_policy(wfas3_device *dev, const wfas3_policy *policy)
+static wfas3_status wfas3_set_policy_now(wfas3_device *dev, const wfas3_policy *policy)
 {
     wfas3_status st = WFAS3_E_ARG;
     uint8_t enc[16];
@@ -7946,7 +8715,17 @@ wfas3_status wfas3_set_policy(wfas3_device *dev, const wfas3_policy *policy)
     return st;
 }
 
-wfas3_status wfas3_connect(wfas3_device *dev, uint32_t pair, const wfas3_addr *to,
+wfas3_status wfas3_set_policy(wfas3_device *dev, const wfas3_policy *policy)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_set_policy_now(dev, policy);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_connect_now(wfas3_device *dev, uint32_t pair, const wfas3_addr *to,
                            const wfas3_config *config, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -7962,6 +8741,8 @@ wfas3_status wfas3_connect(wfas3_device *dev, uint32_t pair, const wfas3_addr *t
         ai = wfas3_att_alloc(dev);
         if (wfas3_config_valid(cfg, 0U) == 0U) {
             st = WFAS3_E_ARG;
+        } else if ((p->flags & WFAS3_PF_SUSPECT) != 0U) {
+            st = WFAS3_E_STATE;                          /* a suspect pair opens nothing (9.6) */
         } else if (((cfg[0] & (WFAS3_CF_MULTICAST | WFAS3_CF_SOURCE)) ==
                     (WFAS3_CF_MULTICAST | WFAS3_CF_SOURCE)) &&
                    ((wfas3_grp_fits(dev, cfg) == 0U) || (wfas3_grp_sessions(dev) >= WFAS3_GROUP_SLOTS))) {
@@ -7995,6 +8776,18 @@ wfas3_status wfas3_connect(wfas3_device *dev, uint32_t pair, const wfas3_addr *t
     return st;
 }
 
+wfas3_status wfas3_connect(wfas3_device *dev, uint32_t pair, const wfas3_addr *to,
+                           const wfas3_config *config, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_connect_now(dev, pair, to, config, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
 /* Timers of one session (10.3 to 10.6, 11). 1 when out holds a result. */
 static uint32_t wfas3_ses_poll(wfas3_device *dev, uint32_t si, wfas3_out *out)
 {
@@ -8021,7 +8814,10 @@ static uint32_t wfas3_ses_poll(wfas3_device *dev, uint32_t si, wfas3_out *out)
             wfas3_wipe(s->mrx.old_tag_key, sizeof s->mrx.old_tag_key);
             s->mrx.old_valid = 0U;                       /* the previous group epoch ends */
         }
-        if ((now - s->last_rx_ms) >= (uint64_t)WFAS3_DEAD_MS) {
+        if (s->suspect_close == 1U) {
+            wfas3_ses_close(dev, si, WFAS3_BYE_PROTOCOL, 0U, WFAS3_DOWN_SUSPECT, out);
+            did = 1U;                                    /* the pair became suspect (9.6) */
+        } else if ((now - s->last_rx_ms) >= (uint64_t)WFAS3_DEAD_MS) {
             wfas3_ses_down(dev, si, WFAS3_DOWN_TIMEOUT, out);
             did = 1U;
         } else if ((s->rk.state != WFAS3_RK_IDLE) &&
@@ -8107,7 +8903,7 @@ static uint32_t wfas3_rk_poll(wfas3_device *dev, wfas3_out *out, wfas3_status *s
     return did;
 }
 
-wfas3_status wfas3_poll(wfas3_device *dev, wfas3_out *out)
+static wfas3_status wfas3_poll_now(wfas3_device *dev, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
     uint32_t done = 0U;
@@ -8190,7 +8986,18 @@ wfas3_status wfas3_poll(wfas3_device *dev, wfas3_out *out)
     return st;
 }
 
-wfas3_status wfas3_receive(wfas3_device *dev, const uint8_t *dgram, size_t len,
+wfas3_status wfas3_poll(wfas3_device *dev, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_poll_now(dev, out);
+        wfas3_out_hold(dev, out);
+    }
+    return st;
+}
+
+static wfas3_status wfas3_receive_now(wfas3_device *dev, const uint8_t *dgram, size_t len,
                            const wfas3_addr *from, wfas3_out *out)
 {
     wfas3_status st = WFAS3_E_ARG;
@@ -8247,6 +9054,18 @@ wfas3_status wfas3_receive(wfas3_device *dev, const uint8_t *dgram, size_t len,
             out->len = 0U;
             out->events = 0U;
         }
+    }
+    return st;
+}
+
+wfas3_status wfas3_receive(wfas3_device *dev, const uint8_t *dgram, size_t len,
+                           const wfas3_addr *from, wfas3_out *out)
+{
+    wfas3_status st = WFAS3_E_STATE;
+
+    if (wfas3_store_waiting(dev) == 0U) {
+        st = wfas3_receive_now(dev, dgram, len, from, out);
+        wfas3_out_hold(dev, out);
     }
     return st;
 }

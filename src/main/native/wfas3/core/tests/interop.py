@@ -612,10 +612,50 @@ def test_discovery(path):
     w.c.close()
 
 
+def test_suspect_and_ext(path):
+    """9.6 and 19 against the second implementation."""
+    w = World(path)
+    labels = ((b"wfss1 tag hello", 0), (b"wfss1 tag i", 0), (b"wfss1 hint", 0), (b"wfss1 hctr", 0),
+              (b"wfss1 mac r", 0), (b"wfss1 psk", 64))
+    for lab, n in labels:
+        ctx = os.urandom(n)
+        got = bytes.fromhex(w.c.cmd("derive 0 %s %s" % (lab.hex(), ctx.hex() if n else "-"))[1])
+        expect(got == peer.kdf(w.py.k_fix, lab, ctx), "19: derive %s is KDF(K_fix, label || context)" % lab)
+    for lab, ctx in ((b"wfss1 tag", b" hello"), (b"replace", b""), (b"pair tag LH", b""), (b"wfss1 psk", bytes(32))):
+        f = w.c.p
+        f.stdin.write("derive 0 %s %s\n" % (lab.hex(), ctx.hex() if ctx else "-"))
+        f.stdin.flush()
+        expect(f.stdout.readline().split()[0] == "err", "19: derive refuses %s with %d bytes" % (lab, len(ctx)))
+    o = w.c.out("suspect 0")
+    expect(o.has(EV_SUSPECT | EV_STORE_PAIR), "9.6: C marks the pair suspect")
+    expect(w.c.export()["flags"] & 2 != 0, "9.6: and stores it")
+    expect(w.c.connect().status == ST_STATE, "9.6: C opens nothing for a suspect pair")
+    w.advance()
+    o = w.c.recv(w.py.cookie_request())
+    w.py.on_cookie_reply(o.dgram)
+    o = w.c.recv(w.py.init(CFG))
+    expect(len(o.dgram) == 48 and not o.has(EV_UP), "9.6: C answers the Init of a suspect pair with Reject")
+    expect(w.py.on_reject(o.dgram) == ("rejected", 1) and w.py.suspect,
+           "9.6: reason 1, and the peer marks the pair suspect")
+    w.c.close()
+
+    w = World(path)
+    w.py.suspect = True
+    w.advance()
+    o = w.c.connect()
+    r = w.py.on_cookie_request(o.dgram, C_SRC)
+    o = w.c.recv(r[1])
+    r = w.py.on_init(o.dgram, C_SRC)
+    expect(r[0] == "reject" and r[2] == 1, "9.6: the suspect peer answers C's Init with Reject 1")
+    o = w.c.recv(r[1])
+    expect(o.has(EV_SUSPECT) and not o.has(EV_UP), "9.6: C marks the pair suspect, no session")
+    w.c.close()
+
+
 def main():
     path = sys.argv[1]
     for scenario in (test_rounds, test_c_responder_negative, test_c_initiator_negative,
-                     test_crossing, test_transport_and_strangers, test_discovery):
+                     test_crossing, test_transport_and_strangers, test_discovery, test_suspect_and_ext):
         try:
             scenario(path)
         except Exception as exc:    # a broken step must fail the test, not stop it

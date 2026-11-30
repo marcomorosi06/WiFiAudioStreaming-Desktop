@@ -223,6 +223,7 @@ object IpcClient {
         is ControlCommand.Status -> "{\"cmd\": \"status\"}"
         is ControlCommand.PairInvite -> "{\"cmd\": \"pair\", \"rekey\": ${cmd.forceNewKey}}"
         is ControlCommand.DeepLink   -> "{\"cmd\": \"deeplink\", \"uri\": \"${cmd.uri.replace("\"", "\\\"")}\"}"
+        is ControlCommand.Show       -> "{\"cmd\": \"show\"}"
     }
 
     private fun prettyPrint(cmd: ControlCommand, response: String, pid: String, args: CliArgs) {
@@ -249,6 +250,7 @@ object IpcClient {
             is ControlCommand.Status -> printStatus(response, pid)
             is ControlCommand.PairInvite -> println(response)
             is ControlCommand.DeepLink   -> println(response)
+            is ControlCommand.Show       -> println(response)
         }
     }
 

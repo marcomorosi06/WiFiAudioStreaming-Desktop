@@ -112,6 +112,53 @@ class Wfas3Framer(
 }
 
 /**
+ * The capture time of each block, from the sample count rather than from
+ * when the block reached the app. A capture thread woken late (a busy
+ * machine: a game under Proton) stamps its block late and the next ones,
+ * read at once from what queued meanwhile, overlap it: the client hears a
+ * gap and then a cut. A block can never have been taken later than its
+ * stamp, so the lowest stamps are the truth: a stamp below the count is
+ * followed at once, one above is held to the count. A small steady excess
+ * is the drift of the capture clock and is followed slowly; an excess that
+ * lasts [PERSIST_US] (audio really skipped, a long stall) is taken as it is.
+ */
+class Wfas3CaptureClock(private val rate: Int) {
+    private var nextUs = 0L
+    private var lateSinceUs = 0L
+
+    /** The capture time to use for a block of [frames] stamped [measuredUs]. */
+    fun stamp(measuredUs: Long, frames: Int): Long {
+        val expected = nextUs
+        val err = measuredUs - expected
+        val ts = when {
+            expected == 0L -> measuredUs
+            err <= 0L -> { lateSinceUs = 0L; measuredUs }
+            err <= DRIFT_US -> { lateSinceUs = 0L; expected + err / DRIFT_GAIN }
+            err > JUMP_US -> { lateSinceUs = 0L; measuredUs }
+            else -> {
+                if (lateSinceUs == 0L) lateSinceUs = measuredUs
+                if (measuredUs - lateSinceUs >= PERSIST_US) { lateSinceUs = 0L; measuredUs } else expected
+            }
+        }
+        nextUs = ts + frames * 1_000_000L / rate
+        return ts
+    }
+
+    /** The time of the sample after the last one stamped, 0 before the first. */
+    val next: Long get() = nextUs
+
+    /** Silence was put in up to [us] (see Wfas3Server.pace). */
+    fun advanceTo(us: Long) { nextUs = us; lateSinceUs = 0L }
+
+    companion object {
+        const val DRIFT_US = 2_000L
+        const val DRIFT_GAIN = 16
+        const val PERSIST_US = 250_000L
+        const val JUMP_US = 300_000L
+    }
+}
+
+/**
  * Decodes the payload of a stream into 16-bit interleaved PCM with at most
  * two channels. Packets missing in the sample sequence become Opus
  * concealment (up to [MAX_CONCEAL] frames) or silence in the playout.
@@ -225,6 +272,12 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     private val histSpread = LongArray(HISTORY)
     private var histN = 0
     private var histPos = 0
+    // The jitter in use goes up at once and down only after SPREAD_HOLD
+    // windows in a row below it: each change moves every target, a gap or a
+    // cut, so a busy server that is late now and then must not make it
+    // swing every second.
+    private var lowRun = 0
+    private var lowMax = 0L
 
     /** Most audio kept ahead (protects memory if the player stalls). */
     private val maxQueuedUs = 2_000_000L
@@ -269,7 +322,10 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     private fun closeWindow(nowUs: Long) {
         java.util.Arrays.sort(win, 0, winN)
         val low = win[winN / 10]
-        val high = win[minOf(winN - 1, (winN * 95) / 100)]
+        // The top of the delays, not a percentile: on a busy server the late
+        // blocks are a few percent of the total, and each one left above the
+        // jitter is audio dropped (a click).
+        val high = win[winN - 1]
         histLow[histPos] = low
         histSpread[histPos] = high - low
         histPos = (histPos + 1) % HISTORY
@@ -286,7 +342,14 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
         // Small moves are left to the slip of pull(): each re-anchoring
         // costs a short gap or a short drop, so it happens only when worth it.
         if (kotlin.math.abs(lo - base) > MOVE_US) base = lo
-        if (sp > spread || spread - sp > MOVE_US) spread = sp
+        if (sp > spread) {
+            spread = sp; lowRun = 0; lowMax = 0L
+        } else if (spread - sp > MOVE_US) {
+            lowMax = maxOf(lowMax, sp)
+            if (++lowRun >= SPREAD_HOLD) { spread = lowMax; lowRun = 0; lowMax = 0L }
+        } else {
+            lowRun = 0; lowMax = 0L
+        }
         winN = 0
         winStartUs = nowUs
     }
@@ -302,11 +365,14 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     fun clear() {
         synchronized(lock) {
             queue.clear()
+            java.util.Arrays.fill(prev, 0); ramp = 0; playing = false; broken = false
             base = Long.MIN_VALUE
             spread = 0L
             winN = 0
             histN = 0
             histPos = 0
+            lowRun = 0
+            lowMax = 0L
         }
     }
 
@@ -317,19 +383,49 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
         f * 1_000_000L / rate
     }
 
+    // De-click (player thread, lock held): every jump in the signal (late
+    // audio dropped, a gap of silence, the end of an underrun) glides from the
+    // last sample written to the new one over GLIDE samples instead of
+    // stepping, which is what is heard as a click.
+    private val prev = IntArray(channels)
+    private val from = IntArray(channels)
+    private var ramp = 0
+    private var playing = false
+    private var broken = false
+    private val glide = maxOf(1, rate / 500)          // 2 ms
+
+    private fun startGlide() { for (c in 0 until channels) from[c] = prev[c]; ramp = glide }
+
+    private fun put(dst: ShortArray, o: Int, src: ShortArray?, si: Int) {
+        val di = o * channels
+        for (c in 0 until channels) {
+            val x = if (src == null) 0 else src[si + c].toInt()
+            val v = if (ramp > 0) (from[c] * ramp + x * (glide - ramp)) / glide else x
+            dst[di + c] = v.toShort()
+            prev[c] = v
+        }
+        if (ramp > 0) ramp--
+    }
+
+    private fun toSilence() { if (playing) { startGlide(); playing = false } }
+
     /**
      * Fill [dst] with [frames] samples per channel to be heard at [playUs].
      * Returns true if any audio (not only silence) was written.
      */
     fun pull(dst: ShortArray, frames: Int, playUs: Long): Boolean {
-        java.util.Arrays.fill(dst, 0, frames * channels, 0)
         var any = false
         var report = 0L
         synchronized(lock) {
             var o = 0
             var lateUs = 0L
             while (o < frames) {
-                val head = queue.peekFirst() ?: break
+                val head = queue.peekFirst()
+                if (head == null) {
+                    toSilence()
+                    while (o < frames) put(dst, o++, null, 0)
+                    break
+                }
                 val tNow = playUs + o * 1_000_000L / rate
                 val expected = head.targetUs + head.read * 1_000_000L / rate
                 val err = tNow - expected                     // > 0: this audio is late
@@ -340,16 +436,19 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
                     stLate += drop
                     if (head.read >= head.frames) queue.removeFirst()
                     lateUs = maxOf(lateUs, err)
+                    broken = true
                     continue
                 }
                 if (err < -EARLY_US) {
                     // Too early: silence until it is due.
-                    val wait = ((-err) * rate / 1_000_000L).toInt().coerceAtLeast(1)
-                    stEarly += minOf(wait, frames - o)
-                    o += minOf(wait, frames - o)
+                    val wait = minOf(((-err) * rate / 1_000_000L).toInt().coerceAtLeast(1), frames - o)
+                    stEarly += wait
+                    toSilence()
+                    repeat(wait) { put(dst, o++, null, 0) }
                     continue
                 }
                 // Within tolerance: copy, with one slip or repeat when the error is steady.
+                if (!playing || broken) { startGlide(); playing = true; broken = false }
                 var step = 1
                 var repeat = false
                 if (++slipCounter >= SLIP_EVERY) {
@@ -357,9 +456,7 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
                     if (err > FINE_US && head.frames - head.read > 1) step = 2
                     else if (err < -FINE_US) repeat = true
                 }
-                val si = head.read * channels
-                val di = o * channels
-                for (c in 0 until channels) dst[di + c] = head.pcm[si + c]
+                put(dst, o, head.pcm, head.read * channels)
                 stPlayed++
                 any = true
                 o++
@@ -391,6 +488,8 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
         private const val LOW_WINDOWS = 2
         /** Below this, floor and jitter are not moved. */
         private const val MOVE_US = 5_000L
+        /** Windows in a row (seconds) below the jitter in use before it comes down. */
+        private const val SPREAD_HOLD = 20
         /** Kept beyond jitter and output, against the delays above the 95th percentile. */
         private const val MARGIN_US = 10_000L
         const val FINE_US = 1_000L

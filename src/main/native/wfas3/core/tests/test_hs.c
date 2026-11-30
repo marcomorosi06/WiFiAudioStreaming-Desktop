@@ -41,6 +41,7 @@ typedef struct world {
     uint32_t last_session[NDEV];
     uint32_t last_status[NDEV];
     uint32_t check_invariants;
+    uint32_t async_auto;         /* asynchronous stores: done at once (17)     */
     uint8_t  stored[NDEV][WFAS3_PAIR_RECORD_LEN];
 } world;
 
@@ -245,6 +246,10 @@ static void handle_out(uint32_t who, uint32_t peer)
         g_w.up[who] += 1U;
         g_w.last_session[who] = ses;
         g_w.cfg[who] = g_out.config;
+    }
+    if ((g_out.held == 1U) && (g_w.async_auto == 1U) &&
+        (wfas3_store_done(&g_dev[who], 1U, &g_out) == WFAS3_OK)) {
+        handle_out(who, peer);                           /* the store is written: what it held */
     }
 }
 
@@ -1200,6 +1205,309 @@ static void test_strangers(void)
     check((g_dev[1].tag_count == 0U) ? 1U : 0U, "a stranger never reaches the pair tag check");
 }
 
+/* -- Proposals of WFSS (draft 8): 9.4, 9.6, 13.4, 13.6, 17, 19 --------------- */
+
+static uint32_t up_of(uint32_t d)
+{
+    uint32_t i;
+    uint32_t si = WFAS3_NONE;
+
+    for (i = 0U; i < WFAS3_MAX_SESSIONS; i++) {
+        if ((g_dev[d].sessions[i].pair == 0U) && (g_dev[d].sessions[i].state == WFAS3_SES_UP)) {
+            si = i;
+        }
+    }
+    return si;
+}
+
+/* 9.4: one new peer entry key per session; a second one closes with BYE 3. */
+static void test_entry_key_limit(void)
+{
+    wfas3_addr from = addr_of(0U);
+    uint8_t k1[32];
+    uint8_t k2[32];
+    uint32_t si;
+
+    setup(31U);
+    check((do_connect(0U, 1U) == WFAS3_OK) ? 1U : 0U, "9.4: connect");
+    run(300U);
+    si = up_of(1U);
+    check((si != WFAS3_NONE) ? 1U : 0U, "9.4: a session");
+    if (si != WFAS3_NONE) {
+        fill_rnd(k1, 32U);
+        fill_rnd(k2, 32U);
+        wfas3_out_clear(&g_out);
+        check((wfas3_fr_apply(&g_dev[1], si, WFAS3_F_ENTRY_KEY, k1, 32U, 1U, &from, &g_out) == 0U) &&
+              ((g_out.events & WFAS3_EV_STORE_PAIR) != 0U) &&
+              (wfas3_ct_eq(g_dev[1].pairs[0].peer_entry, k1, 32U) == 1U) ? 1U : 0U,
+              "9.4: a first new key is written");
+        wfas3_out_clear(&g_out);
+        check((wfas3_fr_apply(&g_dev[1], si, WFAS3_F_ENTRY_KEY, k1, 32U, 1U, &from, &g_out) == 0U) &&
+              ((g_out.events & WFAS3_EV_STORE_PAIR) == 0U) && (g_dev[1].sessions[si].ekack == 1U) ? 1U : 0U,
+              "9.4: the same key again writes nothing and is acknowledged");
+        wfas3_out_clear(&g_out);
+        check((wfas3_fr_apply(&g_dev[1], si, WFAS3_F_ENTRY_KEY, k2, 32U, 1U, &from, &g_out) == 1U) &&
+              ((g_out.events & WFAS3_EV_SESSION_DOWN) != 0U) && (g_out.status == WFAS3_DOWN_PROTOCOL) &&
+              (g_dev[1].sessions[si].bye_reason == WFAS3_BYE_PROTOCOL) ? 1U : 0U,
+              "9.4: a second new key in the session closes it with BYE 3");
+        check(wfas3_ct_eq(g_dev[1].pairs[0].peer_entry, k1, 32U), "9.4: the second key is not written");
+    }
+}
+
+/* 9.6: a suspect pair opens no new session, and its session closes. */
+static void test_suspect_pair(void)
+{
+    uint8_t key[32];
+    uint8_t pt[32];
+    uint32_t sa;
+    uint32_t sus_b;
+    uint32_t up_b;
+
+    setup(32U);
+    check((do_connect(0U, 1U) == WFAS3_OK) ? 1U : 0U, "9.6: connect");
+    run(300U);
+    sa = up_of(0U);
+    check(((sa != WFAS3_NONE) && (up_of(1U) != WFAS3_NONE)) ? 1U : 0U, "9.6: a session up");
+    wfas3_out_clear(&g_out);
+    check((wfas3_ext_suspect(&g_dev[0], 0U, &g_out) == WFAS3_OK) &&
+          ((g_out.events & (WFAS3_EV_SUSPECT | WFAS3_EV_STORE_PAIR)) == (WFAS3_EV_SUSPECT | WFAS3_EV_STORE_PAIR))
+          ? 1U : 0U, "9.6: marked suspect, and stored");
+    handle_out(0U, 1U);
+    check(((g_w.stored[0][1] & WFAS3_PF_SUSPECT) != 0U) ? 1U : 0U, "9.6: the record says so");
+    run(300U);
+    check(((up_of(0U) == WFAS3_NONE) && (up_of(1U) == WFAS3_NONE)) ? 1U : 0U,
+          "9.6: the session in course closes on both sides");
+    check((do_connect(0U, 1U) == WFAS3_E_STATE) ? 1U : 0U, "9.6: the suspect side opens nothing");
+    run(3000U);
+    sus_b = g_w.suspect[1];
+    up_b = g_w.up[1];
+    check((do_connect(1U, 0U) == WFAS3_OK) ? 1U : 0U, "9.6: the peer tries");
+    run(500U);
+    check(((g_w.suspect[1] > sus_b) && (g_w.up[1] == up_b)) ? 1U : 0U,
+          "9.6: it gets a Reject, no session, and marks the pair suspect too");
+    memset(pt, 9, sizeof pt);
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"wfss1 hint", 10U, NULL, 0U, key) == WFAS3_E_STATE)
+          ? 1U : 0U, "9.6: derive refuses a suspect pair");
+    check((wfas3_ext_dh(&g_dev[0], 0U, pt, NULL, key, NULL) == WFAS3_E_STATE) ? 1U : 0U,
+          "9.6: dh refuses a suspect pair");
+    check((wfas3_ext_session(&g_dev[0], 0U, WFAS3_EXT_HANDSHAKE, &g_out) == WFAS3_E_STATE) ? 1U : 0U,
+          "9.6: no session of another protocol either");
+    check((wfas3_ext_session(&g_dev[0], 0U, WFAS3_EXT_CLOSED, &g_out) == WFAS3_OK) ? 1U : 0U,
+          "9.6: one may still end");
+    check((wfas3_pair_import(&g_dev[0], 0U, g_w.stored[0]) == WFAS3_OK) &&
+          ((g_dev[0].pairs[0].flags & WFAS3_PF_SUSPECT) != 0U) &&
+          (do_connect(0U, 1U) == WFAS3_E_STATE) ? 1U : 0U, "9.6: still suspect after a restart");
+}
+
+/* 19: the calls for another protocol on the same pairs. */
+static void test_ext_interface(void)
+{
+    static const char *const lab[6] = { "wfss1 tag hello", "wfss1 tag i", "wfss1 hint", "wfss1 hctr",
+                                        "wfss1 mac r", "wfss1 psk" };
+    static const size_t llen[6] = { 15U, 11U, 10U, 10U, 11U, 9U };
+    static const size_t clen[6] = { 0U, 0U, 0U, 0U, 0U, 64U };
+    uint8_t ctx[64];
+    uint8_t ka[32];
+    uint8_t kb[32];
+    uint8_t ref[32];
+    uint8_t o2[32];
+    uint8_t info[96];
+    uint8_t nk[32];
+    uint8_t h8[8];
+    uint64_t mask;
+    uint32_t due;
+    uint32_t ok = 1U;
+    uint32_t i;
+    wfas3_ext_info ia;
+    wfas3_ext_info ib;
+
+    setup(33U);
+    fill_rnd(ctx, sizeof ctx);
+    for (i = 0U; i < 6U; i++) {
+        memcpy(info, "WFAS3 ", 6U);
+        memcpy(&info[6], lab[i], llen[i]);
+        memcpy(&info[6U + llen[i]], ctx, clen[i]);
+        wfas_tp_hkdf_expand(ref, 32U, g_dev[0].pairs[0].k_fix, info, (uint32_t)(6U + llen[i] + clen[i]));
+        ok &= (wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)lab[i], llen[i], ctx, clen[i], ka) == WFAS3_OK)
+              ? 1U : 0U;
+        ok &= (wfas3_ext_derive(&g_dev[1], 0U, (const uint8_t *)lab[i], llen[i], ctx, clen[i], kb) == WFAS3_OK)
+              ? 1U : 0U;
+        ok &= wfas3_ct_eq(ka, ref, 32U) & wfas3_ct_eq(kb, ref, 32U);
+    }
+    check(ok, "19: every label of the list, both sides, KDF(K_fix, label || context)");
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"wfss1 tag", 9U, (const uint8_t *)" hello", 6U, ka)
+           == WFAS3_E_ARG) ? 1U : 0U, "19: the same info split another way is refused");
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"wfss1 psk", 9U, ctx, 32U, ka) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: wfss1 psk with another context length is refused");
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"wfss1 hint", 10U, ctx, 1U, ka) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: a context where none is due is refused");
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"replace", 7U, NULL, 0U, ka) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: a label of WFAS v3 (replace) is refused");
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"pair tag LH", 11U, NULL, 0U, ka) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: a label of WFAS v3 (pair tag) is refused");
+    check((wfas3_ext_derive(&g_dev[0], 0U, (const uint8_t *)"wfss1 mac1", 10U, NULL, 0U, ka) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: wfss1 mac1 is not a label of K_fix");
+    check((wfas3_ext_derive(&g_dev[0], 5U, (const uint8_t *)"wfss1 hint", 10U, NULL, 0U, ka) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: a free slot is refused");
+    check((wfas3_ext_pair_info(&g_dev[0], 0U, &ia) == WFAS3_OK) &&
+          (wfas3_ext_pair_info(&g_dev[1], 0U, &ib) == WFAS3_OK) &&
+          (wfas3_ct_eq(ia.s_pub, ib.peer_pub, 32U) == 1U) && (wfas3_ct_eq(ib.s_pub, ia.peer_pub, 32U) == 1U) &&
+          (ia.guest == 0U) && (ia.suspect == 0U) && (ia.perms == WFAS3_PERM_RECEIVE) ? 1U : 0U,
+          "19: static public keys, guest, suspect and permissions");
+    check((wfas3_ext_dh(&g_dev[0], 0U, ib.s_pub, NULL, ka, NULL) == WFAS3_OK) &&
+          (wfas3_ext_dh(&g_dev[1], 0U, ia.s_pub, NULL, kb, NULL) == WFAS3_OK) &&
+          (wfas3_ct_eq(ka, kb, 32U) == 1U) ? 1U : 0U, "19: dh gives the same static-static secret on both sides");
+    check((wfas3_ext_dh(&g_dev[0], 0U, ib.s_pub, ia.s_pub, ref, o2) == WFAS3_OK) &&
+          (wfas3_ct_eq(ref, ka, 32U) == 1U) ? 1U : 0U, "19: two DH in one call");
+    memset(nk, 0, sizeof nk);
+    memset(ka, 7, sizeof ka);
+    check((wfas3_ext_dh(&g_dev[0], 0U, nk, NULL, ka, NULL) == WFAS3_E_AUTH) &&
+          (wfas3_ct_eq(ka, nk, 32U) == 1U) ? 1U : 0U, "19: a point of small order: all zero, refused");
+    check((wfas3_ext_dh(&g_dev[0], 0U, ib.s_pub, ia.s_pub, ka, NULL) == WFAS3_E_ARG) ? 1U : 0U,
+          "19: two points need two outputs");
+    check((wfas3_ext_mac1_in(&g_dev[1], 0U, ka, &mask) == WFAS3_OK) && (mask == 7U) &&
+          (wfas3_kdf(ref, 32U, g_dev[1].entry_key, WFAS3_LBL("wfss1 mac1"), NULL, 0U) == WFAS3_OK) &&
+          (wfas3_ct_eq(ka, ref, 32U) == 1U) && (wfas3_ct_eq(ka, g_dev[1].k_mac1, 32U) == 0U) ? 1U : 0U,
+          "19: mac1 key of the current entry key, every pair a candidate, not the key of WFAS v3");
+    check((wfas3_ext_mac1_out(&g_dev[0], 0U, kb) == WFAS3_OK) && (wfas3_ct_eq(ka, kb, 32U) == 1U) ? 1U : 0U,
+          "19: the peer computes the same mac1 key from what it holds");
+    check((wfas3_ext_mac1_in(&g_dev[1], 1U, ka, &mask) == WFAS3_E_ARG) ? 1U : 0U,
+          "19: no old key while every pair holds the current one");
+    fill_rnd(nk, 32U);
+    memcpy(g_dev[1].pairs[2].own_entry_held, nk, 32U);
+    wfas3_pair_groups(&g_dev[1]);
+    check((wfas3_ext_mac1_in(&g_dev[1], 1U, ka, &mask) == WFAS3_OK) && (mask == 4U) &&
+          (wfas3_kdf(ref, 32U, nk, WFAS3_LBL("wfss1 mac1"), NULL, 0U) == WFAS3_OK) &&
+          (wfas3_ct_eq(ka, ref, 32U) == 1U) && (wfas3_ext_mac1_in(&g_dev[1], 2U, ka, &mask) == WFAS3_E_ARG)
+          ? 1U : 0U, "19: an old key held by one pair, with that pair only");
+    check((wfas3_ext_entry_key_out(&g_dev[0], 0U, ka, h8, &due) == WFAS3_OK) &&
+          (wfas3_ct_eq(ka, g_dev[0].entry_key, 32U) == 1U) && (wfas3_ct_eq(h8, g_dev[0].entry_hash, 8U) == 1U) &&
+          (due == 0U) ? 1U : 0U, "19: the entry key to send, held already");
+    fill_rnd(nk, 32U);
+    (void)wfas3_entry_key_set(&g_dev[0], nk);
+    check((wfas3_ext_entry_key_out(&g_dev[0], 0U, ka, h8, &due) == WFAS3_OK) && (due == 1U) ? 1U : 0U,
+          "19: a new entry key is due");
+    memset(h8, 0, sizeof h8);
+    check((wfas3_ext_entry_ack_in(&g_dev[0], 0U, h8, &g_out) == WFAS3_E_DROP) ? 1U : 0U,
+          "19: an ACK for another key changes nothing");
+    check((wfas3_ext_entry_ack_in(&g_dev[0], 0U, g_dev[0].entry_hash, &g_out) == WFAS3_OK) &&
+          ((g_out.events & (WFAS3_EV_STORE_PAIR | WFAS3_EV_ENTRY_KEYS)) ==
+           (WFAS3_EV_STORE_PAIR | WFAS3_EV_ENTRY_KEYS)) &&
+          (g_dev[0].pairs[0].held_current == 1U) ? 1U : 0U, "19: the ACK of the current key is stored");
+    check((wfas3_ext_mac1_in(&g_dev[0], 1U, ka, &mask) == WFAS3_OK) && (mask == 6U) ? 1U : 0U,
+          "19: the pairs not yet updated keep the old key");
+    fill_rnd(nk, 32U);
+    check((wfas3_ext_entry_key_in(&g_dev[1], 0U, nk, &g_out) == WFAS3_OK) &&
+          ((g_out.events & (WFAS3_EV_STORE_PAIR | WFAS3_EV_ENTRY_KEYS)) ==
+           (WFAS3_EV_STORE_PAIR | WFAS3_EV_ENTRY_KEYS)) &&
+          (wfas3_ct_eq(g_dev[1].pairs[0].peer_entry, nk, 32U) == 1U) ? 1U : 0U,
+          "19: ENTRY_KEY from a session of another protocol is written");
+    check((wfas3_ext_entry_key_in(&g_dev[1], 0U, nk, &g_out) == WFAS3_OK) && (g_out.events == 0U) ? 1U : 0U,
+          "19: the same key again writes nothing");
+    check((wfas3_ext_forget_in(&g_dev[1], 0U, &g_out) == WFAS3_OK) &&
+          ((g_out.events & WFAS3_EV_FORGET_ASKED) != 0U) && (g_out.pair == 0U) ? 1U : 0U,
+          "19: FORGET is told to the application");
+    g_dev[1].pairs[1].flags |= WFAS3_PF_GUEST;
+    check((wfas3_ext_entry_key_in(&g_dev[1], 1U, nk, &g_out) == WFAS3_E_STATE) &&
+          (wfas3_ext_entry_ack_in(&g_dev[1], 1U, h8, &g_out) == WFAS3_E_STATE) &&
+          (wfas3_ext_forget_in(&g_dev[1], 1U, &g_out) == WFAS3_E_STATE) &&
+          (wfas3_ext_entry_key_out(&g_dev[1], 1U, ka, h8, &due) == WFAS3_E_STATE) &&
+          (wfas3_ext_pair_info(&g_dev[1], 1U, &ib) == WFAS3_OK) && (ib.guest == 1U) ? 1U : 0U,
+          "19: a guest holds no entry key");
+    check((wfas3_ext_suspect(&g_dev[1], 2U, &g_out) == WFAS3_OK) &&
+          ((g_out.events & WFAS3_EV_SUSPECT) != 0U) &&
+          (wfas3_ext_suspect(&g_dev[1], 2U, &g_out) == WFAS3_OK) && (g_out.events == 0U) &&
+          ((g_dev[1].pairs[2].flags & WFAS3_PF_SUSPECT) != 0U) ? 1U : 0U,
+          "19: suspect only turns on, once, and stays on");
+}
+
+/* 13.4 and 13.6: sessions of another protocol count. */
+static void test_ext_sessions(void)
+{
+    setup(34U);
+    check(((g_dev[0].pairs[0].seq_hi == 0U) && (g_dev[0].pairs[0].unused_until_ms != 0U)) ? 1U : 0U,
+          "13.4: an imported pair never used has the 10 minutes");
+    wfas3_out_clear(&g_out);
+    check((wfas3_ext_session(&g_dev[0], 0U, WFAS3_EXT_HANDSHAKE, &g_out) == WFAS3_OK) &&
+          ((g_out.events & WFAS3_EV_STORE_PAIR) != 0U) && ((g_dev[0].pairs[0].flags & WFAS3_PF_EXT) != 0U) &&
+          (g_dev[0].pairs[0].unused_until_ms == 0U) ? 1U : 0U,
+          "13.4: a handshake of another protocol uses the pair, and it is stored");
+    handle_out(0U, 1U);
+    check(((g_w.stored[0][1] & WFAS3_PF_EXT) != 0U) ? 1U : 0U, "13.4: the record keeps it");
+    check((wfas3_ext_session(&g_dev[0], 0U, WFAS3_EXT_HANDSHAKE, &g_out) == WFAS3_OK) && (g_out.events == 0U)
+          ? 1U : 0U, "13.4: written once");
+    check((wfas3_pair_import(&g_dev[0], 0U, g_w.stored[0]) == WFAS3_OK) &&
+          (g_dev[0].pairs[0].unused_until_ms == 0U) ? 1U : 0U, "13.4: no 10 minutes after a restart");
+    g_dev[0].pairs[2].flags |= WFAS3_PF_GUEST;
+    g_dev[0].pairs[2].guest_seen_ms = g_dev[0].now_ms;
+    check((wfas3_ext_session(&g_dev[0], 2U, WFAS3_EXT_OPEN, &g_out) == WFAS3_OK) ? 1U : 0U,
+          "13.6: a guest watches through another protocol");
+    run(200000U);
+    check((g_dev[0].pairs[2].used == 1U) ? 1U : 0U, "13.6: the guest stays while its session is open");
+    check((wfas3_ext_session(&g_dev[0], 2U, WFAS3_EXT_CLOSED, &g_out) == WFAS3_OK) ? 1U : 0U,
+          "13.6: the session ends");
+    run(125000U);
+    check((g_dev[0].pairs[2].used == 0U) ? 1U : 0U, "13.6: 120 s later the guest ends");
+    run(300000U);
+    check(((g_dev[0].pairs[0].used == 1U) && (g_dev[0].pairs[1].used == 0U)) ? 1U : 0U,
+          "13.4: after 10 minutes the pair used by another protocol stays, the unused one is erased");
+}
+
+/* 17: asynchronous stores; nothing that depends on a store leaves first (D-1). */
+static void test_async_stores(void)
+{
+    wfas3_addr from = addr_of(0U);
+    uint8_t key[32];
+    uint8_t rec[WFAS3_PAIR_RECORD_LEN];
+    size_t held;
+    uint32_t si;
+
+    setup(35U);
+    check((wfas3_store_async(&g_dev[1], 1U) == WFAS3_OK) ? 1U : 0U, "17: asynchronous stores on");
+    check((do_connect(0U, 1U) == WFAS3_OK) ? 1U : 0U, "17: connect");
+    run(200U);
+    check((g_dev[1].st_wait == 1U) && (g_w.up[0] == 0U) ? 1U : 0U, "17: the answer waits for its store");
+    check((wfas3_poll(&g_dev[1], &g_out) == WFAS3_E_STATE) ? 1U : 0U, "17: no call that changes the core");
+    check((wfas3_receive(&g_dev[1], key, 32U, &from, &g_out) == WFAS3_E_STATE) ? 1U : 0U,
+          "17: not even a datagram");
+    check((wfas3_store_async(&g_dev[1], 0U) == WFAS3_E_STATE) ? 1U : 0U, "17: the mode stays while waiting");
+    check((wfas3_ext_derive(&g_dev[1], 0U, (const uint8_t *)"wfss1 hint", 10U, NULL, 0U, key) == WFAS3_OK) &&
+          (wfas3_pair_export(&g_dev[1], 0U, rec) == WFAS3_OK) ? 1U : 0U,
+          "17: the reads that change nothing are allowed");
+    check((wfas3_store_done(&g_dev[1], 0U, &g_out) == WFAS3_OK) && (g_out.held == 1U) && (g_out.len == 0U) &&
+          ((g_out.events & WFAS3_EV_STORE_PAIR) != 0U) && (g_dev[1].st_wait == 1U) ? 1U : 0U,
+          "17: a failed store is asked again, and the core waits");
+    check((wfas3_poll(&g_dev[1], &g_out) == WFAS3_E_STATE) ? 1U : 0U, "17: still nothing after the failure");
+    held = g_dev[1].st_len;
+    check((wfas3_store_done(&g_dev[1], 1U, &g_out) == WFAS3_OK) && (g_out.len == held) &&
+          (g_dev[1].st_wait == 0U) ? 1U : 0U, "17: what the output held leaves once the store is done");
+    handle_out(1U, 0U);
+    g_w.async_auto = 1U;
+    run(1000U);
+    if (g_w.up[0] == 0U) {
+        run(3000U);                                      /* what came while it waited was refused */
+        (void)do_connect(0U, 1U);
+        run(1000U);
+    }
+    check(((g_w.up[0] == 1U) && (g_w.up[1] == 1U)) ? 1U : 0U, "17: the session opens");
+    si = up_of(1U);
+    g_w.async_auto = 0U;
+    if (si != WFAS3_NONE) {
+        fill_rnd(key, 32U);
+        wfas3_out_clear(&g_out);
+        (void)wfas3_fr_apply(&g_dev[1], si, WFAS3_F_ENTRY_KEY, key, 32U, 1U, &from, &g_out);
+        wfas3_out_hold(&g_dev[1], &g_out);
+        check((g_dev[1].st_wait == 1U) && (g_dev[1].sessions[si].ekack == 1U) ? 1U : 0U,
+              "17: ENTRY_KEY asks a store; its ACK is due");
+        (void)wfas3_store_done(&g_dev[1], 0U, &g_out);
+        g_dev[1].sessions[si].next_ctl_ms = 0U;
+        check((wfas3_poll(&g_dev[1], &g_out) == WFAS3_E_STATE) && (g_dev[1].sessions[si].ekack == 1U) ? 1U : 0U,
+              "17: after a failed store the ACK does not leave (D-1)");
+        (void)wfas3_store_done(&g_dev[1], 1U, &g_out);
+        check(ctl_now(1U, si) & (1U ^ g_dev[1].sessions[si].ekack), "17: it leaves once the store is done");
+    }
+}
+
 int main(void)
 {
     check((wfas3_selftest() == WFAS3_OK) ? 1U : 0U, "self-test");
@@ -1219,6 +1527,11 @@ int main(void)
     test_refusals();
     test_transport_and_restart();
     test_strangers();
+    test_entry_key_limit();
+    test_suspect_pair();
+    test_ext_interface();
+    test_ext_sessions();
+    test_async_stores();
     (void)printf("%u checks, %u failed\n", (unsigned)g_run, (unsigned)g_fail);
     return (g_fail == 0U) ? 0 : 1;
 }

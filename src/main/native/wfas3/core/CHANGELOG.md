@@ -1,5 +1,66 @@
 # Changelog - WFAS v3
 
+## 2026-11-24 - proposals of WFSS applied; specification draft 8
+
+WFAS v3 is not published yet: these changes are part of the same protocol,
+without sub-versions. Draft 8 is the number of the document. A device of
+draft 8 and one of draft 7 differ only where a rule below changed.
+
+Changed
+- Groups (14.2, 14.3, H2): a member that joins gets only an epoch whose key
+  had sent nothing (the one being given out, or a new one made at the
+  join), never the current one; the source keeps the group counter of the
+  join and resends nothing below it after a NACK.
+- Group addresses (14, H6): only IPv4 239.255.0.0 to 239.255.254.255 and
+  IPv6 ff12::/16, at the source (`wfas3_group_open`) and in GROUP_JOIN;
+  any other address is `WFAS3_E_ARG` or a protocol error. `wfascli` sends
+  with multicast TTL 1 and hop limit 1.
+- Suspect pairs (8.1, 8.4, 9.6, H4): no attempt for them
+  (`wfas3_connect` returns `WFAS3_E_STATE`), Reject reason 1 to their Init
+  without a psk trial, their Resp dropped; when a pair becomes suspect its
+  attempt ends, an unconfirmed session is erased and the session up closes
+  with BYE 3 and the new reason `WFAS3_DOWN_SUSPECT`.
+- Peer entry keys (9.4, 15, H7): the record is written only for a key that
+  differs from the one held, and at most one new key per session; a second
+  one closes the session with BYE 3.
+- Pair record (5, 13.4, H3): flag bit 0x04 `WFAS3_PF_EXT`, "used by another
+  protocol"; `wfas3_pair_import` accepts it and gives no 10 minutes to a
+  pair that has it. Records of draft 7 import unchanged.
+- Stores (17, H8): `wfas3_store_async` and `wfas3_store_done`. With
+  asynchronous stores the core keeps the datagram of an output that asks for
+  a store, refuses with `WFAS3_E_STATE` every call that can ask for a store
+  or build a datagram while one waits, and after a failed store drops the
+  datagram and asks for the same stores again. With synchronous stores the caller writes a failed
+  store again before any other call.
+- `WFAS3_EV_ENTRY_KEYS` (new event): the keys of 19 item 4 changed; also
+  raised with `WFAS3_EV_PAIRED` and `WFAS3_EV_PAIR_ERASED`.
+- `WFAS_V3_PROTOCOL.md`: draft 8, sections 2.1 (deviation 2 cites the rule
+  and the table of the hfs draft and is argued, not proved), 5, 6.1, 8.1,
+  8.4, 9.4, 9.6 (new), 13.4, 13.6, 14, 14.2, 14.3, 15, 16, 17, 19 (new),
+  Appendix A (table H) and B.
+
+Added
+- `wfas.h`, `wfas.c`: section 19, the calls for another protocol on the same
+  pairs (WFSS): `wfas3_ext_derive` (closed list of six "wfss1 " labels),
+  `wfas3_ext_dh`, `wfas3_ext_pair_info`, `wfas3_ext_mac1_in`,
+  `wfas3_ext_mac1_out`, `wfas3_ext_suspect`, `wfas3_ext_session`,
+  `wfas3_ext_entry_key_in`, `wfas3_ext_entry_ack_in`, `wfas3_ext_forget_in`,
+  `wfas3_ext_entry_key_out`.
+- `tests/test_hs.c`: the entry key limit, suspect pairs, the calls of 19,
+  sessions of the other protocol, asynchronous stores (and the handshake
+  suite runs every output through them once).
+- `tests/test_mcast.c`: group address ranges, epochs at a join, NACK below
+  the join counter. `tests/cli_test.py`, `tests/interop_mcast.py`: group
+  addresses in 239.255.0.0/16.
+- `tests/interop.c`, `tests/interop.py`, `tests/peer.py`: commands
+  "suspect" and "derive"; the derived keys of 19 checked against Python and
+  the suspect rules in both roles.
+- `tests/mutate.py`: 16 mutations of `wfas.c` for sections 9, 13, 14, 17 and
+  19, and 1 of `tests/peer.py`.
+
+No third-party file was added or changed; `NOTICE` and
+`third_party/MANIFEST.sha256` are unchanged. WFAS v2 is not touched.
+
 ## 2026-11-21 - security fixes; specification draft 7
 
 Changed (wire format: draft 7 does not interoperate with draft 6 for pairing)

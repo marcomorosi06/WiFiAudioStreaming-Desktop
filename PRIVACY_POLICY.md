@@ -40,6 +40,22 @@ tethering link), and only while you use the related feature.
   local link, and the v3 port accepts only devices on that same link
   (link-local addresses or the network's own prefixes): nothing from the
   Internet reaches it, even with a public IPv6 address.
+- **WFAS v3 multicast** (server with multicast on): the audio goes to a
+  random group of the local network only (239.255.1.1 to 239.255.254.254,
+  sent with TTL 1, or a link-scope IPv6 group ff12::), encrypted with a group
+  key that only paired clients in a session receive. A device that joins the
+  group cannot decrypt audio sent before it joined, nor ask for it again,
+  and the app joins no group outside those ranges.
+- **WFAS v3 over the USB cable** (USB on): every v3 datagram goes through the
+  cable only, nothing over Wi-Fi; while the cable is not up, v3 sends nothing
+  at all. To recognise a phone on the cable the app reads the names, drivers
+  (on Linux, from `/sys/class/net`) and hardware ports (on macOS, with
+  `networksetup`) of this computer's network adapters; nothing of it is
+  stored or sent. With USB off, probes also go to a phone found on the cable.
+- **Pairings that look copied**: if the keys of a pairing turn out to be used
+  by another device (or the saved data was restored from an older copy), the
+  app marks the pairing "to be renewed", closes its session and opens no
+  new one until you pair again. Nothing about this is sent anywhere else.
 - **Discovery beacon** (WFAS v2, legacy, server mode): every few seconds the
   app sends a UDP multicast message to `239.255.0.1:9091` with this computer's **host name**,
   the streaming port and mode, the protocols offered, the audio format and the
@@ -98,9 +114,14 @@ The app makes no other connection to the internet.
   (`%APPDATA%\wfas` on Windows, `~/Library/Application Support/wfas` on macOS,
   `$XDG_CONFIG_HOME/wfas` or `~/.config/wfas` on Linux). Secrets are never
   written there.
-- **WFAS v3 keys and pairings**: in the `wfas3` folder inside the
-  configuration folder, this device's keys and one file per paired device,
-  each encrypted with AES-256-GCM. The key that opens them is kept in the
+- **WFAS v3 keys and pairings**: in the `wfas3` folder of the app's local
+  state folder (`%LOCALAPPDATA%` on Windows, `~/Library/Application Support`
+  on macOS, excluded from Time Machine, `$XDG_STATE_HOME` or `~/.local/state`
+  on Linux; next to the settings file when you choose one with `--config`),
+  never in a roaming or synchronised folder: this device's keys and one file
+  per paired device, each encrypted with AES-256-GCM. Every change is written
+  before anything that depends on it is sent; if it cannot be written, WFAS
+  v3 stops instead of going on. The key that opens them is kept in the
   system credential store (below); without one, in a file in the same folder
   readable only by your account. Guest pairings are kept in memory only. The
   name other devices see is the one set in the settings (by default the

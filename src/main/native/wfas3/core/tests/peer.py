@@ -372,6 +372,8 @@ class Pair:
                         d[1352:1368]) for sec in self.cookie_secret):
             return ("drop",)
         self.ectr_used = self.ectr_seen                         # step 5
+        if self.suspect:                                        # a suspect pair opens nothing (9.6)
+            return ("reject", self.reject(d, 1), 1)
         base = ref_sym()
         base.mix_hash(self.peer_pub)
         base.mix_hash(self.own_pub)

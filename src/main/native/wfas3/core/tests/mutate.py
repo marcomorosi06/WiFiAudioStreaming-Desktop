@@ -53,8 +53,8 @@ CORE = [
      "            st = wfas3_reject_build(dev, pair, d, from, 2U, out);\n            wfas3_suspect(dev, pair, out);",
      "            st = wfas3_reject_build(dev, pair, d, from, 2U, out);"),
     ("report check of the Resp skipped",
-     "            if (wfas3_rep_class(p, payload, wfas3_rd_be64(&payload[16])) != WFAS3_CLS_OK) {",
-     "            if (0) {"),
+     "            } else if (wfas3_rep_class(p, payload, wfas3_rd_be64(&payload[16])) != WFAS3_CLS_OK) {",
+     "            } else if (0) {"),
     ("mac2 not checked",
      "            (wfas3_init_mac2_ok(dev, p, d, from) == 1U)) {", "            (1U == 1U)) {"),
     ("cookie not consumed",
@@ -68,6 +68,45 @@ CORE = [
      "            (void)s;"),
     ("busy when no slot is free, even if one would be replaced",
      "(wfas3_ses_available(dev, p) == 0U)", "(wfas3_ses_alloc(dev) == WFAS3_NONE)"),
+    # draft 8
+    ("9.4: a second new entry key in a session is taken",
+     "            close = 1U;                                  /* a second new key in one session */",
+     "            close = 0U;"),
+    ("9.6: a suspect pair still opens a session as responder",
+     "    if ((p->flags & WFAS3_PF_SUSPECT) == 0U) {\n        c.slot = wfas3_init_psk_trial(p, d, &c);\n    }\n"
+     "    if ((p->flags & WFAS3_PF_SUSPECT) != 0U) {",
+     "    c.slot = wfas3_init_psk_trial(p, d, &c);\n    if (0) {"),
+    ("9.6: a suspect pair still connects",
+     "        } else if ((p->flags & WFAS3_PF_SUSPECT) != 0U) {\n            st = WFAS3_E_STATE;"
+     "                          /* a suspect pair opens nothing (9.6) */\n        } else if (((cfg[0]",
+     "        } else if (((cfg[0]"),
+    ("9.6: the session in course of a suspect pair goes on",
+     "            dev->sessions[i].suspect_close = 1U;", "            dev->sessions[i].suspect_close = 0U;"),
+    ("19: derive takes any label and context",
+     "        found |= same;", "        found |= 1U;"),
+    ("19: derive answers for a suspect pair",
+     "        if (wfas3_ext_suspect_of(dev, pair) == 1U) {\n            st = WFAS3_E_STATE;"
+     "                          /* a suspect pair opens nothing (9.6) */\n        } else {\n"
+     "            memcpy(info, prefix, sizeof prefix);",
+     "        if (0) {\n        } else {\n            memcpy(info, prefix, sizeof prefix);"),
+    ("19: the suspect state can be turned off",
+     "        if (wfas3_ext_suspect_of(dev, pair) == 0U) {\n            wfas3_suspect(dev, pair, out);",
+     "        if (wfas3_ext_suspect_of(dev, pair) == 1U) {\n            dev->pairs[pair].flags &= ~WFAS3_PF_SUSPECT;\n"
+     "        } else {\n            wfas3_suspect(dev, pair, out);"),
+    ("19: mac1 keys with the label of WFAS v3",
+     "            st = wfas3_kdf(key, WFAS3_KEY_LEN, dev->entry_key, WFAS3_LBL(\"wfss1 mac1\"), NULL, 0U);",
+     "            st = wfas3_kdf(key, WFAS3_KEY_LEN, dev->entry_key, WFAS3_LBL(\"mac1\"), NULL, 0U);"),
+    ("13.4: the bit of another protocol is not read at import",
+     "        if ((st == WFAS3_OK) && (p->seq_hi == 0U) && ((p->flags & WFAS3_PF_EXT) == 0U)) {",
+     "        if ((st == WFAS3_OK) && (p->seq_hi == 0U)) {"),
+    ("13.6: a session of another protocol does not keep a guest",
+     "        has = 1U;                                        /* a session of another protocol (19) */",
+     "        has |= 0U;"),
+    ("17: a failed store lets the calls go on",
+     "                out->events = dev->st_events;            /* the same stores, asked again */",
+     "                dev->st_wait = 0U;"),
+    ("17: calls are not refused while a store waits",
+     "    return ((dev != NULL) && (dev->st_wait == 1U)) ? 1U : 0U;", "    return 0U;"),
     ("the high side reports a failure instead of yielding",
      "out->events |= WFAS3_EV_ATTEMPT_YIELDED;", "out->events |= WFAS3_EV_ATTEMPT_FAILED;"),
 ]
@@ -170,8 +209,21 @@ MCAST = [
      "        ok &= ((ctr >= x->floor) && (wfas3_win_check(&x->win, ctr) == 1U)) ? 1U : 0U;",
      "        ok &= 1U;"),
     ("NACK is ignored",
-     "        dev->grp.m[k].resend = (wfas3_rd_be32(&c[8]) != 0U) ? 1U : 0U;",
-     "        dev->grp.m[k].resend = 0U;"),
+     "        m->resend = (bits != 0U) ? 1U : 0U;",
+     "        m->resend = 0U;"),
+    # draft 8
+    ("14.2: a member that joins gets the current epoch",
+     "        (((m->acked == 1U) && (m->acked_epoch == g->epoch)) || (m->fresh == 1U))) {",
+     "        (((m->acked == 1U) && (m->acked_epoch == g->epoch)) || (m->fresh == 2U))) {"),
+    ("14.3: NACK served from before the join",
+     "        if (first < m->join_ctr) {                       /* nothing from before its join */",
+     "        if (0) {"),
+    ("14.1: any IPv4 multicast address is a group address",
+     "    uint32_t ok = (v4 == 1U) ? (((a->ip[12] == 239U) && (a->ip[13] == 255U) && (a->ip[14] != 255U))",
+     "    uint32_t ok = (v4 == 1U) ? (((a->ip[12] >= 224U) && (a->ip[12] <= 239U) && (1U == 1U))"),
+    ("14.1: any IPv6 multicast scope is a group address",
+     "                             : (((a->ip[0] == 0xFFU) && (a->ip[1] == 0x12U)) ? 1U : 0U);",
+     "                             : ((a->ip[0] == 0xFFU) ? 1U : 0U);"),
 ]
 
 PEER = [
@@ -203,6 +255,9 @@ PEER = [
     ("transport associated data empty",
      "d += ref.seal(sess.k_send, sess.send_ctr, d, bytes(128))",
      "d += ref.seal(sess.k_send, sess.send_ctr, b\"\", bytes(128))"),
+    ("9.6: the suspect Python peer still answers an Init",
+     "        if self.suspect:                                        # a suspect pair opens nothing (9.6)\n"
+     "            return (\"reject\", self.reject(d, 1), 1)\n", ""),
 ]
 
 # Second implementations of 13 and 14: (description, file, old, new).

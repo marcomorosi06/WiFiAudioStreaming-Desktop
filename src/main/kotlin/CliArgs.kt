@@ -77,6 +77,8 @@ sealed class ControlCommand {
     object Status : ControlCommand()
     data class PairInvite(val forceNewKey: Boolean) : ControlCommand()
     data class DeepLink(val uri: String) : ControlCommand()
+    /** Show and raise the window of the GUI already running (wfas --gui). */
+    object Show : ControlCommand()
 }
 
 data class CliArgs(
@@ -162,6 +164,8 @@ data class CliArgs(
     val latency:         Int?            = null,
     val usbIface:        String?         = null,
     val noTray:          Boolean         = false,
+    /** --gui was typed: the window opens even if set to start in the tray. */
+    val guiExplicit:     Boolean         = false,
     val trayMode:        String?         = null,
     val askTimeoutSec:   Int             = 60,
     val wfasMode:        String?         = null,
@@ -224,6 +228,7 @@ data class CliArgs(
 
             var runMode         = RunMode.CLI_SERVER
             var modeExplicit    = false
+            var guiExplicit     = false
             var guiSubMode: String?         = null
             var port            = 9090
             var micPort         = 9092
@@ -326,7 +331,7 @@ data class CliArgs(
             while (i < args.size) {
                 when (val token = args[i]) {
 
-                    "--gui"    -> { runMode = RunMode.GUI;           modeExplicit = true }
+                    "--gui"    -> { runMode = RunMode.GUI;           modeExplicit = true; guiExplicit = true }
                     "--cli"    -> { if (!modeExplicit) runMode = RunMode.CLI_SERVER; modeExplicit = true }
                     "--server" -> { runMode = RunMode.CLI_SERVER;    modeExplicit = true }
                     "--client" -> { runMode = RunMode.CLI_CLIENT;    modeExplicit = true }
@@ -1107,6 +1112,7 @@ data class CliArgs(
             return CliArgs(
                 runMode         = runMode,
                 guiInitMode     = if (runMode == RunMode.GUI) guiSubMode else null,
+                guiExplicit     = guiExplicit && runMode == RunMode.GUI,
                 port            = port,
                 micPort         = micPort,
                 multicast       = multicast,

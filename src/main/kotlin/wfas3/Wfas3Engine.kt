@@ -40,7 +40,10 @@ import kotlin.concurrent.withLock
  * Persistence of the v3 records. Implementations encrypt at rest, keep the
  * files out of backups and write atomically. [saveDevice] and [savePair]
  * must have completed (or thrown) when they return: the engine releases the
- * datagram of the same output only after that. The engine wipes every array
+ * datagram of the same output only after that (the core itself keeps it until
+ * then: asynchronous stores, specification 17). A store that throws is
+ * written again a few times; if it still fails the engine stops and the core
+ * refuses every call that could send something. The engine wipes every array
  * it passes or receives once it is done with it.
  */
 interface Wfas3Store {
@@ -159,6 +162,14 @@ class Wfas3Engine(
     private var h = 0L
     private val outBuf = ByteArray(Wfas3Out.SIZE)
     private val out = Wfas3Out(outBuf)
+    /** The header of an output whose datagram the core kept, while it is released (lock held). */
+    private val heldHdr = ByteArray(Wfas3Out.HEADER)
+    /**
+     * Set when a record could not be written: from then on no call reaches the
+     * core but the closing ones of [stop] (specification 17: a failed store is
+     * written again before any other call, and here it could not be).
+     */
+    @Volatile private var failed = false
     private val name = nameBytes(deviceName)
 
     private var channel: DatagramChannel? = null
@@ -240,6 +251,69 @@ class Wfas3Engine(
     /** Whether the port is open on an IPv6-only link (multicast groups are then IPv6 too). */
     val ipv6Link: Boolean get() = v6Link
 
+    // -- the cable --------------------------------------------------------------
+    //
+    // While the user asks for the USB cable (USB tethering) the port is kept to
+    // that link alone: datagrams are taken only from its IPv4 subnets, and the
+    // datagrams of the core go only there ("the local broadcast address" is the
+    // broadcast address of the cable, local-scope groups leave through it).
+    // Without the cable nothing is sent and nothing is taken: the device waits
+    // for it instead of falling back to Wi-Fi without saying so.
+
+    @Volatile private var cableOnly = false
+    @Volatile private var cable: NetworkInterface? = null
+    @Volatile private var cablePrefixes: List<Pair<ByteArray, Int>> = emptyList()
+    @Volatile private var cableBroadcasts: List<InetAddress> = emptyList()
+    @Volatile private var cableAtMs = 0L
+
+    /** Whether the port is kept to the cable now: asked for, and the cable is there. */
+    val onCable: Boolean get() = cableOnly && cable != null
+
+    /** Whether the port waits for the cable: asked for, and the cable is not there. */
+    val waitingForCable: Boolean get() = cableOnly && cable == null
+
+    /**
+     * Keep the port to [link] ([on]), or serve every link again (not [on]).
+     * [link] null with [on]: the cable was asked for and is not there, so the
+     * port sends and takes nothing. Returns true if anything changed.
+     */
+    fun keepToLink(on: Boolean, link: NetworkInterface?): Boolean {
+        val want = if (on) link else null
+        val same = on == cableOnly && want?.index == cable?.index && want?.name == cable?.name
+        if (same) {
+            if (want != null) refreshCable(want, force = false)
+            return false
+        }
+        if (want != null) refreshCable(want, force = true) else { cablePrefixes = emptyList(); cableBroadcasts = emptyList() }
+        cable = want
+        cableOnly = on
+        Wfas3Trace.log { if (!on) "cable: off, every link served" else if (want == null) "cable: asked for, not there: nothing sent" else "cable: kept to ${want.name}, ${cablePrefixes.size} subnets" }
+        return true
+    }
+
+    /** The subnets and broadcast addresses of the cable, read again at most every 5 s. */
+    private fun refreshCable(link: NetworkInterface, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - cableAtMs < 5_000L) return
+        cableAtMs = now
+        val n = fresh(link) ?: link
+        val list = try { n.interfaceAddresses.map { it.address to it.networkPrefixLength.toInt() } } catch (_: Exception) { emptyList() }
+        // Every IPv4 subnet of the link, /8 to /32 (loopback too: a link chosen
+        // by hand is served as it is).
+        cablePrefixes = list.mapNotNull { (ad, len) -> if (ad is Inet4Address && !ad.isAnyLocalAddress && len in 8..32) ad.address to len else null }
+        cableBroadcasts = broadcastsOf4(n, cablePrefixes)
+    }
+
+    /** Whether a datagram from [a] came over the cable (lock not needed). */
+    private fun fromCable(a: InetAddress): Boolean {
+        val link = cable ?: return false
+        if (v6Link) return link6?.index == link.index
+        if (a !is Inet4Address) return false
+        if (inPrefixes4(a.address, cablePrefixes)) return true
+        refreshCable(link, force = false)
+        return inPrefixes4(a.address, cablePrefixes)
+    }
+
     val isRunning: Boolean get() = running
 
     // -- life cycle -----------------------------------------------------------
@@ -280,6 +354,7 @@ class Wfas3Engine(
             try { Wfas3Library.ensure() } catch (t: Throwable) {
                 throw Wfas3Exception(Wfas3Failure.LIBRARY, "native library not available")
             }
+            if (!layoutMatches()) throw Wfas3Exception(Wfas3Failure.LIBRARY, "native library of another version")
             if (Wfas3Native.nSelftest() != W3.OK) throw Wfas3Exception(Wfas3Failure.SELFTEST, "self-test failed")
             val stored = try { store.loadDevice() } catch (e: Wfas3Exception) {
                 throw e
@@ -313,6 +388,7 @@ class Wfas3Engine(
             }
             rec.fill(0)
             h = handle
+            failed = false
             // Until a role sets its own policy, every handshake is answered
             // "busy": a device that is not serving must not look connected.
             Wfas3Native.nSetPolicy(h, 1, 0, 0, Wfas3Config.pcm(W3.CF_SOURCE, 48000, 2, 16, 60).toArray())
@@ -349,12 +425,12 @@ class Wfas3Engine(
         lock.withLock {
             if (h == 0L) return
             for (s in 0 until W3.MAX_SESSIONS) {
-                if (Wfas3Native.nSessionClose(h, s, W3.BYE_NORMAL, outBuf) == W3.OK) handleOut()
+                if (done(Wfas3Native.nSessionClose(h, s, W3.BYE_NORMAL, outBuf))) handleOut()
             }
             for (slot in 0 until W3.MAX_PAIRS) {
-                if (Wfas3Native.nFind(h, slot, 0, outBuf) == W3.OK) handleOut()
+                if (done(Wfas3Native.nFind(h, slot, 0, outBuf))) handleOut()
             }
-            if (Wfas3Native.nWindowClose(h, outBuf) == W3.OK) handleOut()
+            if (done(Wfas3Native.nWindowClose(h, outBuf))) handleOut()
             Wfas3Native.nPairCancel(h)
             // The BYE of each session goes at once and in its next two control
             // packets, 100 ms apart: let them out before the state is wiped.
@@ -479,10 +555,10 @@ class Wfas3Engine(
      * window without asking. Returns the code to show, or null.
      */
     fun openWindow(kind: Int, ask: Boolean, perms: Int): Wfas3WindowCode? = lock.withLock {
-        if (h == 0L) return null
+        if (h == 0L || failed) return null
         val texts = arrayOfNulls<String>(2)
         val st = Wfas3Native.nWindowOpen(h, kind, name, if (ask) 1 else 0, perms, texts, outBuf)
-        if (st != W3.OK) return null
+        if (st != W3.OK) { if (out.held) handleOut(); return null }
         if (!handleOut()) return null
         pollAll()
         selector?.wakeup()
@@ -536,16 +612,16 @@ class Wfas3Engine(
     // -- internals: calls -----------------------------------------------------
 
     private inline fun call(f: () -> Int): Int = lock.withLock {
-        if (h == 0L) return W3.E_STATE
+        if (h == 0L || failed) return W3.E_STATE
         val st = f()
         selector?.wakeup()
         st
     }
 
     private inline fun callOut(f: () -> Int): Int = lock.withLock {
-        if (h == 0L) return W3.E_STATE
+        if (h == 0L || failed) return W3.E_STATE
         val st = f()
-        if (st == W3.OK) handleOut()
+        if (done(st)) handleOut()
         selector?.wakeup()
         st
     }
@@ -755,16 +831,18 @@ class Wfas3Engine(
                         if (ch !== channel && type != T_MULTICAST) continue
                         // On IPv6 only the link itself is heard (see fromLink).
                         if (v6Link && !fromLink(a)) continue
+                        // With the cable asked for, only the cable is heard.
+                        if (cableOnly && !fromCable(a)) continue
                         // Pairing happens on the link: over IPv4, beacons and
                         // pairing steps come only from an on-link subnet.
                         if (!v6Link && (type == T_PAIR_BEACON || type == T_PAIR) && !fromLink4(a)) continue
                         toMapped(a, ip)
                         lock.withLock {
-                            if (h != 0L && Wfas3Native.nReceive(h, rx.array(), len, ip, isa.port, outBuf) == W3.OK) handleOut()
+                            if (h != 0L && !failed && done(Wfas3Native.nReceive(h, rx.array(), len, ip, isa.port, outBuf))) handleOut()
                         }
                     }
                 }
-                lock.withLock { if (h != 0L) pollAll() }
+                lock.withLock { if (h != 0L && !failed) pollAll() }
             } catch (t: Throwable) {
                 if (!running) break
                 try { Thread.sleep(5) } catch (_: InterruptedException) { }
@@ -775,9 +853,10 @@ class Wfas3Engine(
     /** Poll the core until it has nothing to do (lock held). */
     private fun pollAll() {
         var k = 0
-        while (k < 256 && h != 0L) {
+        while (k < 256 && h != 0L && !failed) {
             val st = Wfas3Native.nPoll(h, outBuf)
-            if (st != W3.OK || out.isIdle()) break
+            if (st != W3.OK && !out.held) break
+            if (st == W3.OK && out.isIdle()) break
             if (!handleOut()) break
             k++
         }
@@ -794,6 +873,7 @@ class Wfas3Engine(
 
     private fun send(off: Int, len: Int, to: Wfas3Addr, broadcast: Boolean) {
         val ch = channel ?: return
+        if (cableOnly) { sendCable(ch, off, len, to, broadcast); return }
         if (v6Link) { send6(ch, off, len, to, broadcast); return }
         try {
             if (broadcast) {
@@ -832,6 +912,32 @@ class Wfas3Engine(
         }
     }
 
+    /**
+     * With the cable asked for: the broadcast addresses of the cable, an
+     * address on it, or a local-scope group (it leaves through the cable, the
+     * multicast interface of the socket). Nothing else, and nothing at all
+     * while the cable is not there.
+     */
+    private fun sendCable(ch: DatagramChannel, off: Int, len: Int, to: Wfas3Addr, broadcast: Boolean) {
+        val link = cable ?: return
+        if (v6Link) {
+            if (link6?.index == link.index) send6(ch, off, len, to, broadcast)
+            return
+        }
+        try {
+            if (broadcast) {
+                for (b in cableBroadcasts) sendOne(ch, off, len, InetSocketAddress(b, to.port))
+                return
+            }
+            if (!to.isV4Mapped()) return
+            val v4 = to.v4()
+            if (!to.isLocalGroup() && !inPrefixes4(v4, cablePrefixes)) return
+            sendOne(ch, off, len, InetSocketAddress(InetAddress.getByAddress(v4), to.port))
+        } catch (_: Exception) {
+            // A datagram that cannot leave is a lost datagram: the protocol copes.
+        }
+    }
+
     /** One datagram; one destination that refuses it does not stop the next. */
     private fun sendOne(ch: DatagramChannel, off: Int, len: Int, to: InetSocketAddress) {
         try { ch.send(ByteBuffer.wrap(outBuf, off, len), to) } catch (_: IOException) { }
@@ -840,47 +946,57 @@ class Wfas3Engine(
     // -- internals: output ----------------------------------------------------
 
     /**
+     * Whether the output of a call with status [st] must be acted on: every
+     * output of a call that succeeded, and also one whose datagram the core
+     * keeps for a store even though the call reported an error. The glue
+     * copies such an output in full; leaving it would leave the core waiting
+     * for good, refusing every call.
+     */
+    private fun done(st: Int): Boolean = st == W3.OK || out.held
+
+    /**
      * Act on one output (lock held): storage first, then the datagram, then
      * the events. Returns false if a store failed: the datagram is then not
      * sent and the engine stops.
+     *
+     * The glue runs the core with asynchronous stores (specification 17): an
+     * output that asks for a store carries no datagram ([Wfas3Out.held]); the
+     * core gives it back with nStoreDone once the records are written, and
+     * until then refuses every call that could send something. So a datagram
+     * that relies on a record (ENTRY_KEY_ACK, for instance) can never leave
+     * before the record, even after a failure here.
      */
     private fun handleOut(): Boolean {
         val ev = out.events
         val pair = out.pair
         val session = out.session
-        if ((ev and W3.EV_STORE_DEVICE) != 0) {
-            val rec = ByteArray(W3.DEVICE_RECORD_LEN)
-            try {
-                if (Wfas3Native.nDeviceExport(h, rec) == W3.OK) store.saveDevice(rec)
-            } catch (e: Exception) {
-                rec.fill(0)
+        if (!persist(ev, pair)) {
+            // The records are not written: the datagram the core kept is
+            // dropped there, and the core keeps refusing calls (it waits for
+            // the same stores again). Nothing of this output is acted on.
+            if (out.held) Wfas3Native.nStoreDone(h, 0, outBuf)
+            fatal(Wfas3Failure.STORAGE)
+            return false
+        }
+        if (out.held) {
+            // The header of this output (events, pair, names, codes) is kept
+            // while the core hands over its datagram into the same buffer.
+            System.arraycopy(outBuf, 0, heldHdr, 0, Wfas3Out.HEADER)
+            val st = Wfas3Native.nStoreDone(h, 1, outBuf)
+            if (st != W3.OK) {
+                heldHdr.fill(0)
                 fatal(Wfas3Failure.STORAGE)
                 return false
             }
-            rec.fill(0)
+            val dlen = out.len
+            if (dlen > 0) send(Wfas3Out.DGRAM, dlen, out.to, out.broadcast)
+            // Back to the output itself, without a datagram: it has been sent.
+            System.arraycopy(heldHdr, 0, outBuf, 0, Wfas3Out.HEADER)
+            heldHdr.fill(0)
+        } else {
+            val len = out.len
+            if (len > 0) send(Wfas3Out.DGRAM, len, out.to, out.broadcast)
         }
-        if ((ev and W3.EV_STORE_PAIR) != 0 && pair >= 0) {
-            val rec = ByteArray(W3.PAIR_RECORD_LEN)
-            try {
-                if (Wfas3Native.nPairExport(h, pair, rec) == W3.OK) store.savePair(pair, rec)
-            } catch (e: Exception) {
-                rec.fill(0)
-                fatal(Wfas3Failure.STORAGE)
-                return false
-            }
-            rec.fill(0)
-        }
-        if ((ev and W3.EV_PAIR_ERASED) != 0 && pair >= 0) {
-            try {
-                store.erasePair(pair)
-                store.saveHint(pair, null)
-            } catch (e: Exception) {
-                fatal(Wfas3Failure.STORAGE)
-                return false
-            }
-        }
-        val len = out.len
-        if (len > 0) send(Wfas3Out.DGRAM, len, out.to, out.broadcast)
 
         if ((ev and W3.EV_AUDIO) != 0) {
             val sink = audioSink
@@ -900,8 +1016,61 @@ class Wfas3Engine(
             for (g in gone) groupLeave(g, session)
         }
 
-        val rest = ev and (W3.EV_STORE_DEVICE or W3.EV_STORE_PAIR or W3.EV_AUDIO).inv()
+        val rest = ev and (W3.EV_STORE_DEVICE or W3.EV_STORE_PAIR or W3.EV_AUDIO or W3.EV_ENTRY_KEYS).inv()
         if (rest != 0) dispatch(rest)
+        return true
+    }
+
+    /**
+     * Write what an output asks for (lock held): the device record, the pair
+     * record, the erasure of a pair. A write that throws is tried again, at
+     * most [STORE_TRIES] times in all, a short while apart; each try exports
+     * the record afresh. Returns false if it never succeeded.
+     */
+    private fun persist(ev: Int, pair: Int): Boolean {
+        if ((ev and STORE_EVENTS) == 0) return true
+        for (attempt in 0 until STORE_TRIES) {
+            if (attempt > 0) {
+                try { Thread.sleep(STORE_RETRY_MS * attempt) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return false }
+            }
+            if (persistOnce(ev, pair)) return true
+            Wfas3Trace.log { "store failed (try ${attempt + 1} of $STORE_TRIES): ${Wfas3Trace.events(ev and STORE_EVENTS)}" }
+        }
+        return false
+    }
+
+    private fun persistOnce(ev: Int, pair: Int): Boolean {
+        if ((ev and W3.EV_STORE_DEVICE) != 0) {
+            val rec = ByteArray(W3.DEVICE_RECORD_LEN)
+            try {
+                // An export that fails has nothing to write (as before draft 8).
+                if (Wfas3Native.nDeviceExport(h, rec) == W3.OK) store.saveDevice(rec)
+            } catch (_: Exception) {
+                return false
+            } finally {
+                rec.fill(0)
+            }
+        }
+        if ((ev and W3.EV_STORE_PAIR) != 0 && pair >= 0) {
+            val rec = ByteArray(W3.PAIR_RECORD_LEN)
+            try {
+                // A slot erased by the same output exports nothing: its file goes below.
+                if (Wfas3Native.nPairExport(h, pair, rec) == W3.OK) store.savePair(pair, rec)
+            } catch (_: Exception) {
+                return false
+            } finally {
+                rec.fill(0)
+            }
+        }
+        if ((ev and W3.EV_PAIR_ERASED) != 0 && pair >= 0) {
+            try {
+                store.erasePair(pair)
+            } catch (_: Exception) {
+                return false
+            }
+            // The hint is a convenience: one that stays behind is harmless.
+            try { store.saveHint(pair, null) } catch (_: Exception) { }
+        }
         return true
     }
 
@@ -960,11 +1129,18 @@ class Wfas3Engine(
     }
 
     private fun fatal(f: Wfas3Failure) {
+        failed = true
         running = false
+        Wfas3Trace.log { "engine stopped: $f" }
         post { for (l in listeners) try { l.onFatal(f) } catch (_: Throwable) { } }
     }
 
     private fun groupJoin(a: Wfas3Addr, session: Int) {
+        // The core checks the address of GROUP_JOIN (14.2); a socket joins
+        // nothing outside the local scope in any case.
+        if (!a.isLocalGroup()) return
+        // Waiting for the cable: no group is joined anywhere else meanwhile.
+        if (waitingForCable) return
         groups[a]?.let { it.sessions.add(session); return }
         val sel = selector ?: return
         try {
@@ -1005,6 +1181,24 @@ class Wfas3Engine(
     }
 
     companion object {
+        /** Tries of one store before the engine stops, and the pause that grows between them. */
+        private const val STORE_TRIES = 3
+        private const val STORE_RETRY_MS = 50L
+        private const val STORE_EVENTS = W3.EV_STORE_DEVICE or W3.EV_STORE_PAIR or W3.EV_PAIR_ERASED
+
+        /**
+         * Whether the loaded library is the one this code was written for:
+         * the shared buffer, the record sizes and the draft of the core.
+         * A library left from another version is not used at all.
+         */
+        private fun layoutMatches(): Boolean = try {
+            Wfas3Native.nLayout(0) == Wfas3Out.SIZE && Wfas3Native.nLayout(1) == Wfas3Out.DGRAM &&
+                Wfas3Native.nLayout(2) == Wfas3Out.AUDIO && Wfas3Native.nLayout(3) == W3.DEVICE_RECORD_LEN &&
+                Wfas3Native.nLayout(4) == W3.PAIR_RECORD_LEN && Wfas3Native.nLayout(5) == W3.MAX_PAIRS &&
+                Wfas3Native.nLayout(6) == W3.MAX_SESSIONS && Wfas3Native.nLayout(10) == W3.UDP_PORT &&
+                Wfas3Native.nLayout(11) == Wfas3Out.HELD && Wfas3Native.nLayout(12) == W3.ABI
+        } catch (_: Throwable) { false }
+
         private val LIMITED_BROADCAST: InetAddress = InetAddress.getByAddress(byteArrayOf(-1, -1, -1, -1))
         private val ANY_V4: InetAddress = InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0))
         private val ANY_V6: InetAddress = InetAddress.getByAddress(ByteArray(16))
@@ -1171,6 +1365,25 @@ class Wfas3Engine(
                 ?: all.firstOrNull { n -> n.inetAddresses.toList().any { it is Inet6Address && !it.isLoopbackAddress } }
         } catch (_: Exception) { null }
 
+        /**
+         * The IPv4 broadcast addresses of [n]: those the system reports, or
+         * computed from [prefixes] where it reports none (some systems do so
+         * for USB tethering adapters).
+         */
+        internal fun broadcastsOf4(n: NetworkInterface, prefixes: List<Pair<ByteArray, Int>>): List<InetAddress> {
+            val given = try { n.interfaceAddresses.mapNotNull { it.broadcast }.filter { it is Inet4Address } } catch (_: Exception) { emptyList() }
+            if (given.isNotEmpty()) return given.distinct()
+            return prefixes.mapNotNull { (p, len) -> directedBroadcast(p, len) }.distinct()
+        }
+
+        /** The directed broadcast address of [addr]/[len], for /8 to /30; null otherwise. */
+        internal fun directedBroadcast(addr: ByteArray, len: Int): InetAddress? {
+            if (addr.size != 4 || len !in 8..30) return null
+            val x = java.nio.ByteBuffer.wrap(addr).int
+            val b = x or ((1 shl (32 - len)) - 1)
+            return InetAddress.getByAddress(java.nio.ByteBuffer.allocate(4).putInt(b).array())
+        }
+
         /** The directed broadcast addresses of an interface (IPv4). */
         fun broadcastsOf(n: NetworkInterface?): List<InetAddress> = try {
             n?.interfaceAddresses?.mapNotNull { it.broadcast }?.distinct() ?: emptyList()
@@ -1200,7 +1413,8 @@ object Wfas3Trace {
         W3.EV_PEER_SILENT to "PEER_SILENT", W3.EV_PEER_BACK to "PEER_BACK", W3.EV_PAIR_ERASED to "PAIR_ERASED",
         W3.EV_FORGET_ASKED to "FORGET_ASKED", W3.EV_REKEYED to "REKEYED", W3.EV_PATH_CHANGED to "PATH_CHANGED",
         W3.EV_PAIRED to "PAIRED", W3.EV_PAIR_FAILED to "PAIR_FAILED", W3.EV_WINDOW_CLOSED to "WINDOW_CLOSED",
-        W3.EV_GROUP_JOIN to "GROUP_JOIN", W3.EV_GROUP_LEAVE to "GROUP_LEAVE",
+        W3.EV_GROUP_JOIN to "GROUP_JOIN", W3.EV_GROUP_LEAVE to "GROUP_LEAVE", W3.EV_STORE_PAIR to "STORE_PAIR",
+        W3.EV_STORE_DEVICE to "STORE_DEVICE",
     )
 
     fun events(ev: Int): String = NAMES.filter { (ev and it.first) != 0 }.joinToString("|") { it.second }

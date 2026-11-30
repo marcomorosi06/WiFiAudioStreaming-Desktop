@@ -199,6 +199,12 @@ typedef enum wfas3_status {
                                                out.session                    */
 #define WFAS3_EV_GROUP_LEAVE     0x10000000U/* receiver: leave the multicast group
                                                out.addr of out.session        */
+#define WFAS3_EV_ENTRY_KEYS      0x20000000U/* the keys of wfas3_ext_mac1_in() and
+                                               wfas3_ext_mac1_out() changed: an
+                                               entry key changed, a pair came or
+                                               went. Read them again once the
+                                               stores of this output are done
+                                               (19)                           */
 
 /* Why a session closed (out.status with WFAS3_EV_SESSION_DOWN). Values 0 to
  * 5 are the BYE reasons of specification 10.2, sent by the peer. */
@@ -214,6 +220,8 @@ typedef enum wfas3_status {
 #define WFAS3_DOWN_REKEY         0x13U    /* the rekey did not complete      */
 #define WFAS3_DOWN_REMOVED       0x14U    /* the pair was removed            */
 #define WFAS3_DOWN_LIMIT         0x15U    /* the counter limit was reached   */
+#define WFAS3_DOWN_SUSPECT       0x16U    /* the pair became suspect: BYE 3
+                                             was sent (9.6)                  */
 
 /* Pair permissions and flags (stored). */
 #define WFAS3_PERM_RECEIVE       0x01U  /* the peer may receive our audio     */
@@ -222,6 +230,8 @@ typedef enum wfas3_status {
                                            records must allow it            */
 #define WFAS3_PF_GUEST           0x01U
 #define WFAS3_PF_SUSPECT         0x02U
+#define WFAS3_PF_EXT             0x04U  /* a session handshake of another protocol
+                                           on this pair was reported (13.4, 19) */
 
 /* Pairing (specification 13). Methods: */
 #define WFAS3_PAIR_CODE          1U     /* a fresh code, shown as text or QR   */
@@ -359,7 +369,24 @@ typedef struct wfas3_out {
     uint8_t      name[32];   /* with PAIR_ASK, PAIRED: the peer's declared name,
                                 raw: clean it before showing it              */
     wfas3_beacon beacon;     /* with BEACON                                   */
+    uint32_t     held;       /* asynchronous stores (17): the datagram of this
+                                output waits in the core for
+                                wfas3_store_done()                            */
 } wfas3_out;
+
+/* What another protocol may read of a pair (19). */
+typedef struct wfas3_ext_info {
+    uint8_t  s_pub[32];      /* this device's static public key of the pair   */
+    uint8_t  peer_pub[32];   /* the peer's                                    */
+    uint32_t guest;          /* 1: a guest pair (13.6)                        */
+    uint32_t suspect;        /* 1: suspect (9.6)                              */
+    uint32_t perms;          /* WFAS3_PERM_* of the pair, read only           */
+} wfas3_ext_info;
+
+/* What wfas3_ext_session() reports. */
+#define WFAS3_EXT_HANDSHAKE      1U     /* a session handshake completed        */
+#define WFAS3_EXT_OPEN           2U     /* a session is open                    */
+#define WFAS3_EXT_CLOSED         3U     /* a session open before has ended      */
 
 /* State of a session, for display and diagnostics. */
 typedef struct wfas3_info {
@@ -463,6 +490,7 @@ typedef struct wfas3_pair {
     uint64_t guest_seen_ms;     /* guest: the last time it had a session (13.6) */
     uint64_t fast_win_ms;       /* tag checks for its last seen address (7.2) */
     uint32_t fast_count;
+    uint32_t ext_open;          /* sessions of another protocol open (19)     */
 } wfas3_pair;
 
 typedef struct wfas3_search {   /* a search for the peer of a pair (12)       */
@@ -643,6 +671,8 @@ typedef struct wfas3_session {
     uint32_t     forget;
     uint32_t     ekack;
     uint8_t      ekack_hash[8];
+    uint32_t     ek_new;          /* a new peer entry key came in this session */
+    uint32_t     suspect_close;   /* the pair became suspect: close at the poll */
     uint64_t     next_rekey_ms;
     wfas3_tx     tx;
     wfas3_rx     rx;
@@ -661,6 +691,8 @@ typedef struct wfas3_member {   /* a receiver of this device's group (14)      *
     uint32_t     resend;          /* resend_first and resend_bits are valid    */
     uint64_t     resend_first;
     uint32_t     resend_bits;
+    uint32_t     fresh;           /* joined with an epoch that had sent nothing */
+    uint64_t     join_ctr;        /* group counter when it joined (14.3)       */
 } wfas3_member;
 
 typedef struct wfas3_hist {     /* a packet sent to the group, for NACK         */
@@ -854,6 +886,14 @@ typedef struct wfas3_device {
     wfas3_pctx    pctx[WFAS3_PAIR_CTX];
     wfas3_pcli    pcli;
     wfas3_group   grp;
+    uint32_t      st_async;       /* stores completed by wfas3_store_done (17) */
+    uint32_t      st_wait;        /* a store asked by an output waits         */
+    uint32_t      st_events;      /* the stores it asked for                  */
+    uint32_t      st_pair;
+    size_t        st_len;         /* the datagram it holds                    */
+    wfas3_addr    st_to;
+    uint32_t      st_broadcast;
+    uint8_t       st_dgram[WFAS3_MAX_DATAGRAM];
 } wfas3_device;
 
 /* ---------------------------------------------------------------------------
@@ -1051,6 +1091,84 @@ wfas3_status wfas3_group_send(wfas3_device *dev, uint64_t sample_pos, uint64_t c
 
 /* Source: receivers that hold the group key now. */
 uint32_t wfas3_group_members(const wfas3_device *dev);
+
+/* -- Asynchronous stores (17, P-9) ---------------------------------------------
+ * By default every store asked by an output is done before the next call and
+ * before its datagram is sent (17). With wfas3_store_async(dev, 1) an output
+ * that asks for a store (WFAS3_EV_STORE_PAIR, WFAS3_EV_STORE_DEVICE) carries
+ * no datagram: out.len is 0 and out.held is 1, and the core keeps it. The
+ * application writes the records (wfas3_pair_export, wfas3_device_export)
+ * and calls wfas3_store_done(): ok = 1, out carries the datagram kept; ok = 0,
+ * the datagram is dropped and out asks for the same stores again, with
+ * out.held = 1: the core waits again. While a store waits every call that
+ * changes the core returns WFAS3_E_STATE; the calls on a const device
+ * (exports, wfas3_next_deadline, wfas3_ext_derive, wfas3_ext_dh and the other
+ * reads of 19), wfas3_set_time and wfas3_add_entropy are allowed. Nothing
+ * that depends on a store leaves before it succeeds (D-1). */
+wfas3_status wfas3_store_async(wfas3_device *dev, uint32_t on);
+wfas3_status wfas3_store_done(wfas3_device *dev, uint32_t ok, wfas3_out *out);
+
+/* -- Another protocol on the same pairs (specification 19) -------------------
+ * WFSS runs its own handshake over the pairs of WFAS v3. These calls give it
+ * what it needs; K_fix, the psk, the entry keys used by WFAS v3 and the
+ * private keys never leave the core. The calls on a const device change
+ * nothing. Like every call, they come only after the stores asked by the
+ * previous output are done, and an event of an output (WFAS3_EV_ENTRY_KEYS,
+ * WFAS3_EV_PAIR_ERASED, WFAS3_EV_SUSPECT...) is acted on only then
+ * (17, property D-1). */
+
+/* KDF(K_fix, label || ctx), 32 bytes, for the closed list of 19 only:
+ * "wfss1 tag hello", "wfss1 tag i", "wfss1 hint", "wfss1 hctr" and
+ * "wfss1 mac r" without context, "wfss1 psk" with a context of 64 bytes.
+ * Any other label or context length: WFAS3_E_ARG. A suspect pair:
+ * WFAS3_E_STATE. */
+wfas3_status wfas3_ext_derive(const wfas3_device *dev, uint32_t pair, const uint8_t *label,
+                              size_t label_len, const uint8_t *ctx, size_t ctx_len, uint8_t *key);
+
+/* X25519 of the pair's static private key with point, and with point2 when
+ * it is not NULL (both DH of a step in one call; out2 NULL with point2 NULL).
+ * An all-zero output: WFAS3_E_AUTH, outputs zeroed. A suspect pair:
+ * WFAS3_E_STATE. */
+wfas3_status wfas3_ext_dh(const wfas3_device *dev, uint32_t pair, const uint8_t *point,
+                          const uint8_t *point2, uint8_t *out, uint8_t *out2);
+
+/* Static public keys, guest, suspect and permissions of a pair. */
+wfas3_status wfas3_ext_pair_info(const wfas3_device *dev, uint32_t pair, wfas3_ext_info *info);
+
+/* Keys for mac1 of datagrams to this device, as in 7.1 but with the label
+ * "wfss1 mac1": index 0 is KDF(current entry key, "wfss1 mac1") with every
+ * pair a candidate; index 1, 2... an old entry key still held by some pairs,
+ * with those pairs. pairs: bit n for pair n. WFAS3_E_ARG past the last. */
+wfas3_status wfas3_ext_mac1_in(const wfas3_device *dev, uint32_t index, uint8_t *key, uint64_t *pairs);
+
+/* KDF(the peer's entry key, "wfss1 mac1"), for datagrams to the peer. */
+wfas3_status wfas3_ext_mac1_out(const wfas3_device *dev, uint32_t pair, uint8_t *key);
+
+/* Mark the pair suspect, with the same effects as in WFAS v3 (9.6). Only on:
+ * nothing turns it off but a replacement (13.5). */
+wfas3_status wfas3_ext_suspect(wfas3_device *dev, uint32_t pair, wfas3_out *out);
+
+/* A session of the other protocol: WFAS3_EXT_HANDSHAKE (the pair is used,
+ * 13.4; the first time the record is stored), WFAS3_EXT_OPEN and
+ * WFAS3_EXT_CLOSED (while one is open the pair has a session for 13.4 and
+ * 13.6). HANDSHAKE and OPEN on a suspect pair: WFAS3_E_STATE. */
+wfas3_status wfas3_ext_session(wfas3_device *dev, uint32_t pair, uint32_t what, wfas3_out *out);
+
+/* ENTRY_KEY, ENTRY_KEY_ACK (the first 8 bytes of SHA-256 of the key) and
+ * FORGET received in a session of the other protocol, with the rules of 9.4:
+ * a new key is stored before the ACK leaves. A guest: WFAS3_E_STATE. An ACK
+ * that is not for the current key, or for a key held already: WFAS3_E_DROP.
+ * The limit of one new key per session (9.4) is the caller's: only it knows
+ * its sessions. */
+wfas3_status wfas3_ext_entry_key_in(wfas3_device *dev, uint32_t pair, const uint8_t *key, wfas3_out *out);
+wfas3_status wfas3_ext_entry_ack_in(wfas3_device *dev, uint32_t pair, const uint8_t *hash, wfas3_out *out);
+wfas3_status wfas3_ext_forget_in(wfas3_device *dev, uint32_t pair, wfas3_out *out);
+
+/* The current entry key of this device (32 bytes) and the hash its ACK
+ * carries (8 bytes), to send in ENTRY_KEY; due = 1 while the peer does not
+ * hold it. A guest: WFAS3_E_STATE. */
+wfas3_status wfas3_ext_entry_key_out(const wfas3_device *dev, uint32_t pair, uint8_t *key,
+                                     uint8_t *hash, uint32_t *due);
 
 #ifdef __cplusplus
 }

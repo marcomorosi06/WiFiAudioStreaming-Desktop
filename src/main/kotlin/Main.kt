@@ -5154,8 +5154,27 @@ fun main(args: Array<String>) {
         // The window has no debug output of its own: --debug (or WFAS3_TRACE=1)
         // prints the WFAS v3 trace on the terminal that started it.
         Wfas3Desktop.traceToConsole = cliArgs.debug || System.getenv("WFAS3_TRACE") == "1"
+        // "wfas --gui" with the app already running: show that window and stop here.
+        if (cliArgs.guiExplicit) {
+            val shown = runCatching { IpcClient.requestRaw("{\"cmd\": \"show\"}")?.second }.getOrNull()
+            if (shown != null && shown.contains("\"status\": \"ok\"")) {
+                println("WiFi Audio Streaming is already running: its window is shown.")
+                return
+            }
+        }
         startGuiApplication(cliArgs)
     }
+}
+
+/**
+ * The window of the running GUI, for "wfas --gui" typed while it is already
+ * running (in the tray, for instance): the new process asks this one to show
+ * itself over the control channel and exits, instead of starting a second
+ * hidden copy that holds the terminal.
+ */
+object GuiRaise {
+    @Volatile var handler: (() -> Unit)? = null
+    fun request(): Boolean = handler?.let { runCatching { it() }.isSuccess } ?: false
 }
 
 fun startGuiApplication(cliArgs: CliArgs) = application {
@@ -5451,7 +5470,8 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val windowState = rememberWindowState(size = DpSize(600.dp, 800.dp))
     var lastDisconnectTime by remember { mutableStateOf(0L) }
 
-    var isWindowVisible by remember { mutableStateOf(!appSettings.startMinimizedToTray) }
+    // Typed "wfas --gui": the window opens even when set to start in the tray.
+    var isWindowVisible by remember { mutableStateOf(!appSettings.startMinimizedToTray || cliArgs.guiExplicit) }
     val trayState = rememberTrayState()
     val trayIcon: Painter = remember { loadTrayIconPainter() }
     val trayBaseImage = remember { loadTrayIconImage() }
@@ -5499,6 +5519,10 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val showAndRaise: () -> Unit = {
         isWindowVisible = true
         windowState.isMinimized = false
+    }
+    DisposableEffect(Unit) {
+        GuiRaise.handler = { scope.launch { showAndRaise() } }
+        onDispose { GuiRaise.handler = null }
     }
 
     // Keep Dock policy outside Window so start-minimized works before first show.

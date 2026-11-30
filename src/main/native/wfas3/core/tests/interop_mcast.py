@@ -24,7 +24,7 @@ from peer import config, u32, u64  # noqa: E402
 EV_UP, EV_AUDIO = 0x04, 0x100
 EV_GROUP_JOIN, EV_GROUP_LEAVE = 0x8000000, 0x10000000
 PB = 960
-GROUP_IP = bytes(10) + b"\xff\xff" + bytes([239, 9, 9, 9])
+GROUP_IP = bytes(10) + b"\xff\xff" + bytes([239, 255, 9, 9])
 GROUP_PORT = 14115
 
 
