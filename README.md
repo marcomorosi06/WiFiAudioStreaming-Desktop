@@ -20,6 +20,9 @@ This application allows you to send your PC's audio to any device on the same lo
 
 🌐 **Website**: [marcomorosi.eu/wifi-audio-streaming](https://www.marcomorosi.eu/wifi-audio-streaming/)
 
+> [!NOTE]
+> **WFAS v3 is still in development.** The current releases still ship **WFAS v2** as the native protocol. Everything this README says about WFAS v3 describes the development code in this repository, and it will reach a release once v3 is ready.
+
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/marcomorosi)
 
 ---
@@ -76,7 +79,7 @@ https://private-user-images.githubusercontent.com/229497341/628825916-c36bb746-a
   - **Multicast** → simultaneous transmission to multiple clients
 
 - **Multiple Streaming Protocols**
-  - **WFAS v3** (native protocol, the default: lowest latency, pairing by QR code, code or PIN, always encrypted)
+  - **WFAS v3** (native protocol, the default: lowest latency, pairing by QR code, code or PIN, always encrypted; in development, the current releases still use WFAS v2)
   - **WFAS v2** (the previous native protocol, kept as legacy and off by default)
   - **RTP** (compatible with any RTP-capable receiver)
   - **HTTP/AAC** (Safari, iOS)
@@ -87,7 +90,7 @@ https://private-user-images.githubusercontent.com/229497341/628825916-c36bb746-a
   Peers running an incompatible protocol version are rejected immediately during the handshake with a clear error, instead of hanging silently.
 
 - **WFAS v3: pairing and privacy first**
-  Devices pair once, with a QR code, a code or a PIN (with a 6-digit code to compare), and from then on only paired devices can connect. Every session is encrypted with ChaCha20-Poly1305, with keys from a hybrid X25519 + ML-KEM-768 (post-quantum) handshake, and renewed during the session. Servers do not announce themselves and the v3 port opens only while it is used. Full server controls: uncompressed PCM or Opus at a chosen bitrate, latency, synchronised playback across clients, multicast, the clients' microphone, guests that are forgotten when they leave. The keys stay on the device, encrypted with a key held in the system credential store. The specification still marks WFAS v3 experimental until an independent review.
+  Devices pair once, with a QR code, a code or a PIN (with a 6-digit code to compare), and from then on only paired devices can connect. Every session is encrypted with ChaCha20-Poly1305, with keys from a hybrid X25519 + ML-KEM-768 (post-quantum) handshake, and renewed during the session. Servers do not announce themselves and the v3 port opens only while it is used. Full server controls: uncompressed PCM or Opus at a chosen bitrate, latency, synchronised playback across clients, multicast, the clients' microphone, guests that are forgotten when they leave. The keys stay on the device, encrypted with a key held in the system credential store. The specification still marks WFAS v3 experimental until an independent review. *(In development: the current releases still use WFAS v2.)*
 
 - **Security & Encryption (WFAS v2, legacy)**
   WFAS v2 can be turned back on in the settings for devices that do not have v3 yet (only one of the two is on at a time); the app explains the difference first, and tells you before connecting to a v2 server. With v2 you can optionally gate who can connect (**Off**, **Ask** to approve each device, or **Key** for a pre-shared password checked via mutual HMAC-SHA256 challenge-response) and encrypt the audio end-to-end with **ChaCha20-Poly1305** (per-packet AEAD, anti-replay, keys derived via HKDF). Encryption is on by default in Key mode. Works for both unicast and multicast; no PKI required. See [`WFAS_PROTOCOL.md`](WFAS_PROTOCOL.md) §7–8.
@@ -225,7 +228,7 @@ Turn your smartphone into a **portable audio receiver or transmitter**.
 
 # 🔌 Open Protocol & Embedded Devices
 
-The WFAS v3 specification and its C reference core (no sockets, no threads, no allocation; MIT License) are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), next to the JNI glue the app uses.
+The WFAS v3 specification and its C reference core (no sockets, no threads, no allocation; MIT License) are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), next to the JNI glue the app uses. WFAS v3 is still in development: the current releases still use WFAS v2.
 
 The WFAS v2 wire protocol is documented separately from the apps, with a tiny, dependency-free C99 reference implementation for embedded and firmware projects (ESP32, STM32, RP2040, Raspberry Pi, and more):
 

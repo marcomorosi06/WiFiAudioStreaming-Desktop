@@ -267,7 +267,9 @@ compose.desktop {
 
         // The dorkbox tray libraries ping updates.dorkbox.com unless told not to;
         // the app also switches it off at startup (DorkboxUpdates.kt).
-        val baseArgs = mutableListOf("-Djava.net.preferIPv6Addresses=false", "-Ddorkbox.updates.Updates.ENABLE=false")
+        // --enable-native-access: the app loads its own JNI libraries (AudioEngine,
+        // wfas3) with System.load; without it JDK 24+ prints a warning at startup.
+        val baseArgs = mutableListOf("-Djava.net.preferIPv6Addresses=false", "-Ddorkbox.updates.Updates.ENABLE=false", "--enable-native-access=ALL-UNNAMED")
         if (isWindows) {
             baseArgs.add("-XX:UseAVX=2")
         }

@@ -821,7 +821,7 @@ class Wfas3Client(
                 Wfas3Trace.log {
                     "client: s$session packets=$rxPackets sync=$sync play=${if (play > 0) (play - now) / 1000 else 0}ms " +
                         "lost=${info?.rxLost} jitter=${info?.rxJitterUs}us timeValid=${info?.timeValid} D=${info?.delayMs}ms " +
-                        "output=${outUs / 1000}ms playout: ${po.stats()}"
+                        "output=${outUs / 1000}ms playout: ${po.stats()} player: ${player?.stats() ?: "-"}"
                 }
                 rxPackets = 0
             }

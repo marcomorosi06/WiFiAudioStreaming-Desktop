@@ -261,6 +261,16 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     private var stPlayed = 0L
     private var stLate = 0L
     private var stEarly = 0L
+    // Diagnostics for the trace: why audio is dropped or waited for.
+    private var stLateEvents = 0L      // separate drops of late audio
+    private var stLateMaxUs = 0L       // largest lateness seen
+    private var stEmpty = 0L           // samples written as silence with nothing queued
+    private var stBaseUp = 0           // floor moved later (a gap)
+    private var stBaseDown = 0         // floor moved earlier (a cut)
+    private var stSpreadUp = 0         // jitter raised (a gap)
+    private var stSpreadDown = 0       // jitter lowered (a cut)
+    private var stDelayMinUs = Long.MAX_VALUE
+    private var stDelayMaxUs = Long.MIN_VALUE
 
     // Arrival-time mapping (not synchronised), see the class comment.
     private var base = Long.MIN_VALUE        // floor of the delays in use
@@ -302,6 +312,8 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
         val d = arrivalUs - captureUs
         val target: Long
         synchronized(lock) {
+            if (d < stDelayMinUs) stDelayMinUs = d
+            if (d > stDelayMaxUs) stDelayMaxUs = d
             if (base == Long.MIN_VALUE) {
                 base = d
                 spread = 0L
@@ -341,12 +353,16 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
         }
         // Small moves are left to the slip of pull(): each re-anchoring
         // costs a short gap or a short drop, so it happens only when worth it.
-        if (kotlin.math.abs(lo - base) > MOVE_US) base = lo
+        if (kotlin.math.abs(lo - base) > MOVE_US) {
+            if (lo > base) stBaseUp++ else stBaseDown++
+            base = lo
+        }
         if (sp > spread) {
+            if (sp - spread > MOVE_US) stSpreadUp++
             spread = sp; lowRun = 0; lowMax = 0L
         } else if (spread - sp > MOVE_US) {
             lowMax = maxOf(lowMax, sp)
-            if (++lowRun >= SPREAD_HOLD) { spread = lowMax; lowRun = 0; lowMax = 0L }
+            if (++lowRun >= SPREAD_HOLD) { spread = lowMax; lowRun = 0; lowMax = 0L; stSpreadDown++ }
         } else {
             lowRun = 0; lowMax = 0L
         }
@@ -356,9 +372,16 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
 
     /** Counters since the last call, for the trace. */
     fun stats(): String = synchronized(lock) {
+        val delays = if (stDelayMinUs <= stDelayMaxUs && base != Long.MIN_VALUE)
+            "${(stDelayMinUs - base) / 1000}..${(stDelayMaxUs - base) / 1000}ms" else "-"
         val r = "pushed=$stPushed played=$stPlayed late=$stLate waited=$stEarly queued=${queuedUs() / 1000}ms " +
-            "floor=${if (base == Long.MIN_VALUE) "-" else (base / 1000).toString()}ms jitter=${spread / 1000}ms"
+            "floor=${if (base == Long.MIN_VALUE) "-" else (base / 1000).toString()}ms jitter=${spread / 1000}ms " +
+            "lateEvents=$stLateEvents lateMax=${stLateMaxUs / 1000}ms empty=$stEmpty delays=$delays " +
+            "floorMoves=+$stBaseUp/-$stBaseDown jitterMoves=+$stSpreadUp/-$stSpreadDown"
         stPushed = 0; stPlayed = 0; stLate = 0; stEarly = 0
+        stLateEvents = 0; stLateMaxUs = 0; stEmpty = 0
+        stBaseUp = 0; stBaseDown = 0; stSpreadUp = 0; stSpreadDown = 0
+        stDelayMinUs = Long.MAX_VALUE; stDelayMaxUs = Long.MIN_VALUE
         r
     }
 
@@ -423,6 +446,7 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
                 val head = queue.peekFirst()
                 if (head == null) {
                     toSilence()
+                    stEmpty += frames - o
                     while (o < frames) put(dst, o++, null, 0)
                     break
                 }
@@ -434,6 +458,8 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
                     val drop = minOf(head.frames - head.read, ((err * rate) / 1_000_000L).toInt().coerceAtLeast(1))
                     head.read += drop
                     stLate += drop
+                    if (lateUs == 0L) stLateEvents++
+                    if (err > stLateMaxUs) stLateMaxUs = err
                     if (head.read >= head.frames) queue.removeFirst()
                     lateUs = maxOf(lateUs, err)
                     broken = true
@@ -564,6 +590,9 @@ interface Wfas3PcmOutput {
      */
     val bufferUs: Long get() = 0L
 
+    /** Extra counters of the device for the trace (underruns...), empty if none. */
+    fun diag(): String = ""
+
     fun close()
 }
 
@@ -576,6 +605,22 @@ class Wfas3Player(private val output: Wfas3PcmOutput, val playout: Wfas3Playout)
 
     /** See [Wfas3PcmOutput.bufferUs]. */
     val bufferUs: Long get() = output.bufferUs
+
+    // Range of the output delay the player used, for the trace.
+    private val statLock = Object()
+    private var pendMin = Long.MAX_VALUE
+    private var pendMax = Long.MIN_VALUE
+
+    /** Output delay range and device counters since the last call, for the trace. */
+    fun stats(): String {
+        val r = synchronized(statLock) {
+            val s = if (pendMin <= pendMax) "pending=${pendMin / 1000}..${pendMax / 1000}ms" else "pending=-"
+            pendMin = Long.MAX_VALUE; pendMax = Long.MIN_VALUE
+            s
+        }
+        val d = try { output.diag() } catch (_: Throwable) { "" }
+        return if (d.isEmpty()) r else "$r $d"
+    }
 
     fun start() {
         if (running) return
@@ -592,7 +637,12 @@ class Wfas3Player(private val output: Wfas3PcmOutput, val playout: Wfas3Playout)
         val buf = ShortArray(block * output.channels)
         while (running) {
             try {
-                val playUs = Wfas3Engine.clockUs() + output.pendingUs()
+                val pend = output.pendingUs()
+                synchronized(statLock) {
+                    if (pend < pendMin) pendMin = pend
+                    if (pend > pendMax) pendMax = pend
+                }
+                val playUs = Wfas3Engine.clockUs() + pend
                 playout.pull(buf, block, playUs)
                 val v = if (muted) 0f else volume
                 if (v != 1f) for (i in buf.indices) buf[i] = (buf[i] * v).toInt().coerceIn(-32768, 32767).toShort()

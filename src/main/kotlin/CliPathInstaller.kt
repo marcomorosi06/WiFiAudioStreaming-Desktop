@@ -113,19 +113,37 @@ object CliPathInstaller {
 
     private fun wfasScriptFile(): File = File(wfasScriptDir(), "wfas")
 
-    private fun resolveLinuxInstallPaths(): Triple<String, String, String>? {
+    /**
+     * What the Linux shim needs. appDir is the directory holding the app jars
+     * and the Skiko native library; it is null when there is no such single
+     * directory (development build with jars spread across the Gradle cache),
+     * and then -Dskiko.library.path is not passed at all, so Skiko extracts
+     * its own library from its jar.
+     */
+    internal data class LinuxPaths(
+        val javaExe: String,
+        val classPath: String,
+        val resourcesDir: String,
+        val appDir: String?,
+        /** True when javaExe is known to be JDK 17+ (accepts --enable-native-access). */
+        val modernJava: Boolean
+    )
+
+    private fun resolveLinuxInstallPaths(): LinuxPaths? {
         val resourcesDirProp = System.getProperty("compose.application.resources.dir")
         val javaExeFromProcess = ProcessHandle.current().info().command().orElse(null)
 
         // Helper: given an install root directory, try to resolve java + classpath.
         // Uses the bundled JRE if present, otherwise falls back to system "java".
-        // Returns a Triple only if lib/app exists (contains the application JARs).
-        fun resolveFromRoot(root: File): Triple<String, String, String>? {
+        // Returns a result only if lib/app exists (contains the application JARs).
+        fun resolveFromRoot(root: File): LinuxPaths? {
             val appDir = File(root, "lib/app")
-            if (!appDir.exists()) return null
+            if (!appDir.isDirectory) return null
             val bundledJava = File(root, "lib/runtime/bin/java")
-            val javaExe = if (bundledJava.exists()) bundledJava.absolutePath else "java"
-            return Triple(javaExe, "${appDir.absolutePath}/*", "")
+            val bundled = bundledJava.exists()
+            val javaExe = if (bundled) bundledJava.absolutePath else "java"
+            val resDir = File(appDir, "resources").takeIf { it.isDirectory }?.absolutePath ?: ""
+            return LinuxPaths(javaExe, "${appDir.absolutePath}/*", resDir, appDir.absolutePath, bundled)
         }
 
         // 1. jpackage.app-path — set by the JPackage native launcher (RPM/DEB/distributable).
@@ -140,7 +158,7 @@ object CliPathInstaller {
 
         // 2. compose.application.resources.dir points to <root>/lib/app/resources.
         // Walking up two levels gives <root>/lib, one more gives <root>.
-        if (resourcesDirProp != null) {
+        if (!resourcesDirProp.isNullOrEmpty()) {
             val installRoot = File(resourcesDirProp).parentFile?.parentFile?.parentFile
             if (installRoot != null) {
                 resolveFromRoot(installRoot)?.let { return it }
@@ -150,27 +168,72 @@ object CliPathInstaller {
             val libDir  = appDir?.parentFile
             val javaExe = libDir?.let { File(it, "runtime/bin/java") }
             if (javaExe != null && javaExe.exists()) {
-                return Triple(javaExe.absolutePath, "${appDir!!.absolutePath}/*", resourcesDirProp)
+                return LinuxPaths(javaExe.absolutePath, "${appDir!!.absolutePath}/*", resourcesDirProp, appDir.absolutePath, true)
             }
         }
 
-        // 3. Known default install location (RPM/DEB installed via package manager)
+        val cp = System.getProperty("java.class.path").orEmpty()
+        val cpEntries = cp.split(File.pathSeparator).filter { it.isNotEmpty() }.map { File(it) }
+
+        // 3. Every classpath entry is a jar inside one <root>/lib/app directory:
+        // the distributable or an installed package started through java directly
+        // (for example by an older shim). Use the install layout, not the raw classpath.
+        val jarDirs = cpEntries.map { it.absoluteFile.parentFile }.distinct()
+        if (cpEntries.isNotEmpty() && cpEntries.all { it.name.endsWith(".jar") } && jarDirs.size == 1) {
+            val dir = jarDirs.single()
+            if (dir != null && dir.name == "app" && dir.parentFile?.name == "lib") {
+                dir.parentFile?.parentFile?.let { root -> resolveFromRoot(root)?.let { return it } }
+            }
+        }
+
+        // 4. Known default install location (RPM/DEB installed via package manager)
         val standardInstall = File("/opt/wifi-audio-streaming")
         if (standardInstall.exists()) {
             resolveFromRoot(standardInstall)?.let { return it }
         }
 
-        // 4. Development build fallback: current JVM process + full classpath.
+        // 5. Development build fallback: current JVM process + full classpath.
         // Only applies when the current process IS a java binary (not a native launcher).
+        // No app directory here: the jars live in many places.
         val javaExe = javaExeFromProcess ?: return null
         if (!File(javaExe).name.lowercase().startsWith("java")) return null
-        val cp = System.getProperty("java.class.path") ?: return null
+        if (cp.isEmpty()) return null
         val resDir = resourcesDirProp
-            ?: cp.split(":").map { File(it) }
-                .firstOrNull { it.isDirectory && File(it, "version.properties").exists() }
+            ?: cpEntries.firstOrNull { it.isDirectory && File(it, "version.properties").exists() }
                 ?.absolutePath
             ?: ""
-        return Triple(javaExe, cp, resDir)
+        return LinuxPaths(javaExe, cp, resDir, null, Runtime.version().feature() >= 17)
+    }
+
+    /** Body of the Linux shim; values are single-quoted so no path can break the script. */
+    internal fun linuxShimScript(p: LinuxPaths): String {
+        val opts = buildString {
+            if (p.modernJava) append("--enable-native-access=ALL-UNNAMED ")
+            if (p.appDir != null) append("\"-Dskiko.library.path=\$WFAS_APPDIR\" ")
+            append("-Dcompose.application.configure.swing.globals=true ")
+            append("\"-Dcompose.application.resources.dir=\$WFAS_RESDIR\" ")
+            append("-cp \"\$WFAS_CP\" MainKt")
+        }
+        return "#!/bin/sh\n" +
+            "WFAS_JAVA=${shellQuote(p.javaExe)}\n" +
+            "WFAS_CP=${shellQuote(p.classPath)}\n" +
+            "WFAS_RESDIR=${shellQuote(p.resourcesDir)}\n" +
+            (if (p.appDir != null) "WFAS_APPDIR=${shellQuote(p.appDir)}\n" else "") +
+            "if [ \$# -eq 0 ]; then\n" +
+            "    exec \"\$WFAS_JAVA\" $opts --cli-no-args\n" +
+            "else\n" +
+            "    exec \"\$WFAS_JAVA\" $opts \"\$@\"\n" +
+            "fi\n"
+    }
+
+    /**
+     * True for a Linux shim written by the old installer that put the whole
+     * classpath into WFAS_APPDIR (and so into -Dskiko.library.path), which
+     * made Skiko fail with UnsatisfiedLinkError at startup.
+     */
+    internal fun isBrokenLinuxShim(body: String): Boolean {
+        val line = body.lineSequence().firstOrNull { it.startsWith("WFAS_APPDIR=") } ?: return false
+        return line.removePrefix("WFAS_APPDIR=").contains(".jar" + File.pathSeparator)
     }
 
     /** Appends an export line to ~/.bashrc and ~/.profile if dir is not in PATH. */
@@ -224,7 +287,8 @@ object CliPathInstaller {
             val body = shim.readText()
             val legacy = body.contains("MainKt --help")
             val missingVmOptions = isWindows && !body.contains("WFAS_VMOPTS")
-            if (!legacy && !missingVmOptions) return
+            val brokenAppDir = isLinux && isBrokenLinuxShim(body)
+            if (!legacy && !missingVmOptions && !brokenAppDir) return
             install()
         }
     }
@@ -292,7 +356,7 @@ object CliPathInstaller {
     }
 
     private fun installLinux(): InstallResult {
-        val (javaExe, cpWildcard, resourcesDir) = resolveLinuxInstallPaths()
+        val paths = resolveLinuxInstallPaths()
             ?: return InstallResult.Failure(
                 "Cannot determine install directory.\n\n" +
                 "Diagnostic info:\n" +
@@ -306,21 +370,9 @@ object CliPathInstaller {
         runCatching { wfasDir.mkdirs() }
             .onFailure { return InstallResult.Failure("Cannot create ${wfasDir.absolutePath}: ${it.message}") }
 
-        val appDirPath = cpWildcard.removeSuffix("/*")
         val script = wfasScriptFile()
         runCatching {
-            script.writeText(
-                "#!/bin/sh\n" +
-                "WFAS_JAVA=\"$javaExe\"\n" +
-                "WFAS_CP=\"$cpWildcard\"\n" +
-                "WFAS_RESDIR=\"$resourcesDir\"\n" +
-                "WFAS_APPDIR=\"$appDirPath\"\n" +
-                "if [ \$# -eq 0 ]; then\n" +
-                "    exec \"\$WFAS_JAVA\" \"-Dskiko.library.path=\$WFAS_APPDIR\" -Dcompose.application.configure.swing.globals=true \"-Dcompose.application.resources.dir=\$WFAS_RESDIR\" -cp \"\$WFAS_CP\" MainKt --cli-no-args\n" +
-                "else\n" +
-                "    exec \"\$WFAS_JAVA\" \"-Dskiko.library.path=\$WFAS_APPDIR\" -Dcompose.application.configure.swing.globals=true \"-Dcompose.application.resources.dir=\$WFAS_RESDIR\" -cp \"\$WFAS_CP\" MainKt \"\$@\"\n" +
-                "fi\n"
-            )
+            script.writeText(linuxShimScript(paths))
             script.setExecutable(true)
         }.onFailure { return InstallResult.Failure("Cannot write wfas script: ${it.message}") }
 
