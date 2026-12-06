@@ -81,7 +81,7 @@ Runtime & monitoring \- control, status, visualizer, debug
 .B reference
 Reference \- protocol, updates, licenses, help itself
 .SH GETTING STARTED
-One executable serves three roles: it captures this machine's audio and sends it out (server), it receives audio from another machine and plays it (client), or it just scans the network to see who is already streaming (discover). Without any flag wfas decides on its own: launched from a terminal it prints a short hint, launched by a double click it opens the desktop app.
+One executable serves three roles: it captures this machine's audio and sends it out (server), it receives audio from another machine and plays it (client), or it just scans the network for WFAS v2 servers that announce themselves (discover). With WFAS v3, the default, server and client talk only to paired devices and always encrypt: see 'wfas \-\-help v3'. Without any flag wfas decides on its own: launched from a terminal it prints a short hint, launched by a double click it opens the desktop app.
 .SS Entry point
 .TP
 .B (no flags)
@@ -137,7 +137,7 @@ The last two have no counterpart in the window, so \-\-gui does not apply to the
 .RE
 .SS Discovery
 .PP
-Discovery is passive: servers announce themselves on the multicast group, so nothing is probed or port\-scanned. Each entry reports the transport it was seen on and its address family.
+Discovery is passive: WFAS v2 servers announce themselves on the multicast group, so nothing is probed or port\-scanned. Each entry reports the transport it was seen on and its address family. WFAS v3 servers never announce themselves: 'wfas v3 status' lists the paired ones, 'wfas v3 find' says which of them answer now.
 .TP
 .B \-\-watch
 Keep scanning and update the list live instead of exiting after one pass.
@@ -219,13 +219,17 @@ Write stream.sdp to a file, for example /tmp/stream.sdp.
 .PP
 See also: wfas \-\-help protocols, wfas \-\-help security, wfas \-\-help network.
 .SH CLIENT OPTIONS
-The client receives a WFAS stream and plays it on a local device. With no \-\-connect it discovers a server by itself and joins the first one it sees.
+The client receives a WFAS stream and plays it on a local device. With WFAS v3, the default, it plays one of its paired servers: the one named with \-\-connect, or the one played last. With WFAS v2 (\-\-legacy\-v2) and no \-\-connect it joins the first server it discovers.
 .SS Connection and output
 .TP
-.B \-\-connect <ip>
-Server address to connect to. Implies client mode.
+.B \-\-connect <server>
+The server to play. Implies client mode.
 .br
-Default: auto\-discover.
+Default: the server played last.
+.RS
+.PP
+With WFAS v3 (the default): a paired server by name or by number (as 'wfas v3 status' lists them), 'last' for the one played last, or an address, where wfas looks for one of the paired servers. With WFAS v2 (\-\-legacy\-v2): the server's address; without it, the first server discovered.
+.RE
 .TP
 .B \-\-output <name>
 Audio output device name.
@@ -839,7 +843,7 @@ ask  prompt on the terminal for each client that connects
 key  require the pre\-shared key
 .fi
 .RE
-The security of a command line session comes from the command line, and from nowhere else: a key set in the app protects the app, and 'wfas \-\-server' starts in the clear whatever the app window says. That way one command means one thing on every machine.  The other direction is explicit, so it is allowed: asking for key mode without saying which key looks for one where you may have put it on purpose \- WFAS_AUTH_KEY first, then the system credential store, then this terminal. None found, nothing starts.
+The security of a command line session comes from the command line, and from nowhere else: a key set in the app protects the app, and 'wfas \-\-server \-\-legacy\-v2' starts in the clear whatever the app window says. That way one command means one thing on every machine.  The other direction is explicit, so it is allowed: asking for key mode without saying which key looks for one where you may have put it on purpose \- WFAS_AUTH_KEY first, then the system credential store, then this terminal. None found, nothing starts.
 .RE
 .TP
 .B \-\-ask\-timeout <sec>
@@ -1102,7 +1106,11 @@ Falls back to the complete text whenever the output is not an interactive termin
 Print every section at once, never interactive.
 .TP
 .B \-\-help <topic>
-Print one section. Topics: start, server, client, protocols, receive, network, security, config, runtime, reference
+Print one section. Topics: start, server, client, protocols, receive, network, v3, automation, security, config, runtime, reference.
+.RS
+.PP
+A topic can also be named by one of its aliases (snapcast, rtp, pair, json, firewall, ...), by its number in the 'wfas \-\-help' menu, or by the start of its name. 'wfas \-\-help \-\-json' lists every alias.
+.RE
 .TP
 .B \-\-help \-\-json
 Emit the whole option table as JSON, for completions and docs.
@@ -1112,13 +1120,16 @@ See also: wfas \-\-help start.
 .SS Getting started
 .TP
 .B wfas \-\-server
-Start a server, unauthenticated and in the clear.
+Serve this machine's audio to its paired devices, encrypted.
 .TP
 .B wfas \-\-client
-Receive from the first server found.
+Play the paired server used last.
+.TP
+.B wfas v3 find
+Which paired servers answer now.
 .TP
 .B wfas \-\-mode discover
-List the servers on this network.
+List the WFAS v2 servers on this network.
 .TP
 .B wfas \-\-mode discover \-\-watch
 Keep the list updating.
@@ -1153,10 +1164,13 @@ Fall back to the FFmpeg grabber.
 .SS Client options
 .TP
 .B wfas \-\-client
-Join the first server found.
+Play the paired server used last.
+.TP
+.B wfas \-\-connect Office
+Play the paired server named Office.
 .TP
 .B wfas \-\-connect 192.168.1.5
-Connect to a specific server.
+Play the paired server at that address.
 .TP
 .B wfas \-\-client \-\-output Loopback
 Play into an ALSA loopback device.
@@ -1381,7 +1395,10 @@ Serve with the debug HUD.
 Print the WFAS v2 protocol reference.
 .TP
 .B wfas \-\-help snapcast
-Jump straight to the Snapcast options.
+The Snapcast server options (an alias of protocols).
+.TP
+.B wfas \-\-help snapclient
+Listening to a Snapcast server (an alias of receive).
 .TP
 .B wfas \-\-help all | less
 Read the whole thing in a pager.

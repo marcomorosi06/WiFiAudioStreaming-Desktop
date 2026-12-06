@@ -228,7 +228,7 @@ Turn your smartphone into a **portable audio receiver or transmitter**.
 
 # 🔌 Open Protocol & Embedded Devices
 
-The WFAS v3 specification and its C reference core (no sockets, no threads, no allocation; MIT License) are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), next to the JNI glue the app uses. WFAS v3 is still in development: the current releases still use WFAS v2.
+The WFAS v3 specification and its C reference core (no sockets, no threads, no allocation; MIT License) are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), next to the JNI glue the app uses. WFAS v3 is the protocol of version 1.3 and later; WFAS v2 stays available for older devices.
 
 The WFAS v2 wire protocol is documented separately from the apps, with a tiny, dependency-free C99 reference implementation for embedded and firmware projects (ESP32, STM32, RP2040, Raspberry Pi, and more):
 
@@ -287,6 +287,32 @@ gradlew.bat run
 
 Output: `build/compose/binaries/main/`
 
+### Licences, checked by the build
+
+The packages contain FFmpeg as built by Bytedeco **without GPL components**
+(LGPL version 3 or later), and the build makes sure of it:
+
+- Before any package is made, Gradle checks the FFmpeg jar of this platform
+  (`verifyFfmpegNatives`): it must have the SHA-256 pinned in
+  [`scripts/ffmpeg-natives.lock`](scripts/ffmpeg-natives.lock), and every FFmpeg
+  library in it must say "LGPL version 3 or later", with neither `--enable-gpl`
+  nor `--enable-nonfree` in its configuration. A GPL FFmpeg is refused even
+  when its jar is pinned.
+- `./gradlew pinFfmpegNatives` checks the jars of all five release platforms
+  the same way and writes the lock: run it when the FFmpeg version changes
+  (together with `third_party_licenses.txt` and
+  `scripts/package-third-party-sources.sh`), read the result and commit it.
+- For a local experiment with another FFmpeg jar, `-Pffmpeg.unpinned=true`
+  skips the pin, never the licence check. Never release such a build.
+- `python3 scripts/check-licence-texts.py` checks the licence texts the app
+  ships against `licenses/SOURCES.txt` and `third_party_licenses.txt`;
+  `--online` also compares them with the upstream files at the pinned commits.
+- `./gradlew check` also checks that the help and the parser of `wfas` agree.
+
+The release workflow runs all of this before building, and packs the source
+code of the third-party components next to the packages (see
+[Third-Party Software & Licenses](#-third-party-software--licenses)).
+
 ---
 
 # 💻 Tech Stack
@@ -294,9 +320,9 @@ Output: `build/compose/binaries/main/`
 - **Language:** Kotlin
 - **UI Framework:** Jetpack Compose for Desktop
 - **Networking:** Ktor (UDP/TCP sockets)
-- **Audio Capture:** Native C library via JNI (Windows, macOS) / FFmpeg via JavaCV (Linux)
-- **Audio Encoding:** FFmpeg via JavaCV (AAC, Opus for HTTP streaming)
-- **Cryptography:** HMAC-SHA256 challenge-response authentication, ChaCha20-Poly1305 AEAD encryption, HKDF-SHA256 key derivation (Bouncy Castle)
+- **Audio Capture:** Native C library via JNI on Windows, macOS and Linux (FFmpeg via JavaCV as a fallback)
+- **Audio Encoding:** Opus in the WFAS v3 native module; FFmpeg via JavaCV for the HTTP stream (AAC, Opus)
+- **Cryptography:** WFAS v3: X25519 + ML-KEM-768, ChaCha20-Poly1305, HKDF-SHA256 (HACL*, libcrux, in the native module). WFAS v2: HMAC-SHA256 challenge-response, ChaCha20-Poly1305, HKDF-SHA256 (Bouncy Castle)
 
 ---
 
@@ -326,6 +352,8 @@ This project is licensed under the **European Union Public Licence v1.2 (EUPL v1
 For the full legal text, see `LICENSE.md` or visit the [official EUPL website](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12).
 
 The **app** is EUPL, but the protocols are not locked up: the **WFAS v3** reference core in `src/main/native/wfas3/core` is under the **MIT License** (© 2026 Marco Morosi), with its third-party components listed in its `NOTICE`. Likewise, for the **WFAS v2 wire protocol** a C reference implementation is published separately under the permissive **MIT License** ([`wfas-protocol`](https://github.com/marcomorosi06/wfas-protocol), © 2026 Marco Morosi), so anyone — including embedded/firmware projects — can implement WFAS v2 freely. The copyleft protects this application; the protocol stays open.
+
+**The packages.** They contain, besides the app, third-party components under their own licences (see below). None of them is under the GPL in a way that reaches the app: FFmpeg is the build without GPL components (LGPL version 3 or later, as separate shared libraries you can replace), the Java runtime is GPL-2.0 with the Classpath Exception, the GCC runtime has the GCC Runtime Library Exception. So the packages are distributed under the **EUPL v1.2**, and each third-party component stays under its own licence. The build refuses an FFmpeg with GPL or non-free parts (see *Licences, checked by the build*).
 
 **The sounds.** `src/main/resources/raw/connection_sound.wav` and `src/main/resources/raw/disconnection_sound.wav` are free sounds, with no restriction: they can be used, changed and redistributed, also commercially, with no attribution required.
 

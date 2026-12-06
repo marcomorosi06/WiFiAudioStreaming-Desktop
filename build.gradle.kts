@@ -223,6 +223,14 @@ tasks.named<ProcessResources>("processResources") {
     dependsOn(copyNativeLib)
 }
 
+// The Bytedeco classifier of this machine: which FFmpeg and JavaCPP natives
+// the app is built with (and verifyFfmpegNatives checks).
+val bytedecoPlatform = when {
+    isWindows -> if (osArch.contains("64")) "windows-x86_64" else "windows-x86"
+    isMac     -> if (osArch.contains("aarch64") || osArch.contains("arm64")) "macosx-arm64" else "macosx-x86_64"
+    else      -> if (osArch.contains("aarch64") || osArch.contains("arm64")) "linux-arm64" else "linux-x86_64"
+}
+
 // ─── Dipendenze ───────────────────────────────────────────────────────────────
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -243,11 +251,7 @@ dependencies {
     // JavaCV rimane per gli encoder AAC e Opus (HTTP server) —
     // NON viene più usato per la cattura audio (sostituita da AudioEngine JNI).
     val javacvVersion = "1.5.10"
-    val targetPlatform = when {
-        isWindows -> if (osArch.contains("64")) "windows-x86_64" else "windows-x86"
-        isMac     -> if (osArch.contains("aarch64") || osArch.contains("arm64")) "macosx-arm64" else "macosx-x86_64"
-        else      -> if (osArch.contains("aarch64") || osArch.contains("arm64")) "linux-arm64" else "linux-x86_64"
-    }
+    val targetPlatform = bytedecoPlatform
     implementation("org.bytedeco:javacv:$javacvVersion")
     implementation("org.bytedeco:ffmpeg:$javacvVersion:$targetPlatform")
     implementation("org.bytedeco:javacpp:$javacvVersion:$targetPlatform")
@@ -509,4 +513,165 @@ if (isWindows) {
             }
         }
     }
+}
+
+// --- FFmpeg natives: pinned, and checked for their licence -------------------
+// FFmpeg comes prebuilt from Bytedeco (org.bytedeco:ffmpeg, the build without
+// GPL components). The licence notes (third_party_licenses.txt, section 2) and
+// the source archive of every release (scripts/package-third-party-sources.sh)
+// describe exactly that build, so the packages take no other:
+//   - the jar of each platform must have the SHA-256 pinned in
+//     scripts/ffmpeg-natives.lock;
+//   - every FFmpeg library in it must say "LGPL version 3 or later", and none
+//     may have been configured with --enable-gpl or --enable-nonfree.
+// './gradlew pinFfmpegNatives' checks the jars of every release platform and
+// writes the lock; read the result and commit it. '-Pffmpeg.unpinned=true'
+// skips the pin (never the licence check) for local experiments only.
+
+val ffmpegNativesLock = file("scripts/ffmpeg-natives.lock")
+val ffmpegReleasePlatforms = listOf("linux-x86_64", "linux-arm64", "macosx-x86_64", "macosx-arm64", "windows-x86_64")
+val ffmpegLibraries = listOf("avutil", "avcodec", "avformat", "avfilter", "avdevice", "swresample", "swscale")
+// Without these three the app has no AAC or Opus encoder at all.
+val ffmpegRequiredLibraries = setOf("avutil", "avcodec", "avformat")
+
+fun sha256Of(f: File): String {
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    f.inputStream().use { input ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** The FFmpeg library a file of the jar is, or null (JNI wrappers are not). */
+fun ffmpegLibraryOf(fileName: String): String? = ffmpegLibraries.firstOrNull { lib ->
+    // libavutil.so.58, libavutil.58.dylib, avutil-58.dll; never libjniavutil.so
+    Regex("^(lib)?" + lib + "([-.][0-9][0-9.]*)?\\.(so(\\.[0-9]+)*|dylib|dll)$").matches(fileName)
+}
+
+/** What is wrong with the licence of the FFmpeg libraries in [jar]; empty if nothing. */
+fun ffmpegLicenceProblems(jar: File): List<String> {
+    val problems = mutableListOf<String>()
+    val seen = mutableSetOf<String>()
+    java.util.zip.ZipFile(jar).use { zip ->
+        for (entry in zip.entries()) {
+            if (entry.isDirectory) continue
+            val name = entry.name.substringAfterLast('/')
+            // libpostproc exists only in GPL builds.
+            if (Regex("^(lib)?postproc([-.][0-9][0-9.]*)?\\.(so(\\.[0-9]+)*|dylib|dll)$").matches(name)) {
+                problems += "${entry.name}: libpostproc is only in GPL builds"
+                continue
+            }
+            val lib = ffmpegLibraryOf(name) ?: continue
+            seen += lib
+            // The strings are ASCII inside the binaries: ISO-8859-1 maps bytes 1:1.
+            // Each library carries its licence (av*_license()) and the configure
+            // line it was built with (av*_configuration()). A GPL build says
+            // "GPL version ..." instead, so it never contains the LGPL string.
+            val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
+            if (!text.contains("LGPL version 3 or later")) {
+                problems += "${entry.name} does not say \"LGPL version 3 or later\""
+            }
+            if (text.contains("--enable-gpl")) problems += "${entry.name} was configured with --enable-gpl"
+            if (text.contains("--enable-nonfree") || text.contains("nonfree and unredistributable")) {
+                problems += "${entry.name} was configured with --enable-nonfree"
+            }
+        }
+    }
+    (ffmpegRequiredLibraries - seen).sorted().forEach { problems += "${jar.name} has no lib$it" }
+    return problems
+}
+
+/** scripts/ffmpeg-natives.lock: platform to (jar file name, SHA-256). */
+fun readFfmpegLock(): Map<String, Pair<String, String>> =
+    if (!ffmpegNativesLock.isFile) emptyMap()
+    else ffmpegNativesLock.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .mapNotNull { line ->
+            val f = line.split(Regex("\\s+"))
+            if (f.size == 3 && Regex("[0-9a-f]{64}").matches(f[2])) f[0] to (f[1] to f[2]) else null
+        }
+        .toMap()
+
+/** The FFmpeg natives jar of this machine, as the app is built with it. */
+fun currentFfmpegJar(): File {
+    val pattern = Regex("^ffmpeg-.+-" + Regex.escape(bytedecoPlatform) + "\\.jar$")
+    return configurations.getByName("runtimeClasspath").resolve().singleOrNull { pattern.matches(it.name) }
+        ?: throw GradleException("No FFmpeg natives jar for $bytedecoPlatform on the runtime classpath.")
+}
+
+val verifyFfmpegNatives by tasks.registering {
+    group = "verification"
+    description = "Checks that the FFmpeg natives are the pinned ones and are LGPL-only"
+    inputs.file(ffmpegNativesLock).optional()
+    outputs.upToDateWhen { false }
+    doLast {
+        val jar = currentFfmpegJar()
+        val problems = ffmpegLicenceProblems(jar)
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                "The FFmpeg libraries of ${jar.name} are not the LGPL-only build the licence notes describe:\n  " +
+                    problems.joinToString("\n  ") +
+                    "\nThe packages must not contain them: check build.gradle.kts (org.bytedeco:ffmpeg, never -gpl)."
+            )
+        }
+        val sha = sha256Of(jar)
+        if (providers.gradleProperty("ffmpeg.unpinned").orNull == "true") {
+            logger.warn("[ffmpeg] ${jar.name} (SHA-256 $sha) is LGPL-only, but its pin is NOT checked (-Pffmpeg.unpinned=true): never release this build.")
+            return@doLast
+        }
+        val pinned = readFfmpegLock()[bytedecoPlatform]
+            ?: throw GradleException(
+                "No FFmpeg natives are pinned for $bytedecoPlatform in scripts/ffmpeg-natives.lock yet. " +
+                    "Run './gradlew pinFfmpegNatives' once (it checks the jar of every release platform), " +
+                    "read the lock it writes and commit it."
+            )
+        if (pinned.first != jar.name || pinned.second != sha) {
+            throw GradleException(
+                "${jar.name} (SHA-256 $sha) is not the FFmpeg natives jar pinned for $bytedecoPlatform " +
+                    "(${pinned.first}, SHA-256 ${pinned.second}). If the FFmpeg version changed on purpose, " +
+                    "update the licence notes and the source archive script, then run './gradlew pinFfmpegNatives'. " +
+                    "Otherwise do not package: the jar is not the one the notes and the sources describe."
+            )
+        }
+        logger.lifecycle("[ffmpeg] ${jar.name}: pinned, LGPL version 3 or later, no GPL or non-free parts")
+    }
+}
+
+val pinFfmpegNatives by tasks.registering {
+    group = "verification"
+    description = "Checks the FFmpeg natives of every release platform and pins them in scripts/ffmpeg-natives.lock"
+    outputs.upToDateWhen { false }
+    doLast {
+        val current = currentFfmpegJar()
+        val version = Regex("^ffmpeg-(.+)-" + Regex.escape(bytedecoPlatform) + "\\.jar$").find(current.name)!!.groupValues[1]
+        val rows = ffmpegReleasePlatforms.map { platform ->
+            val conf = configurations.detachedConfiguration(dependencies.create("org.bytedeco:ffmpeg:$version:$platform"))
+            conf.isTransitive = false
+            val jar = conf.resolve().single()
+            val problems = ffmpegLicenceProblems(jar)
+            if (problems.isNotEmpty()) {
+                throw GradleException("Not pinning ${jar.name}: its libraries are not LGPL-only:\n  " + problems.joinToString("\n  "))
+            }
+            "%-16s %-42s %s".format(platform, jar.name, sha256Of(jar))
+        }
+        val header = if (ffmpegNativesLock.isFile)
+            ffmpegNativesLock.readLines().takeWhile { it.startsWith("#") || it.isBlank() }.joinToString("\n").trimEnd()
+        else "# FFmpeg natives the packages are built with (see build.gradle.kts)."
+        ffmpegNativesLock.writeText(header + "\n\n" + rows.joinToString("\n") + "\n")
+        logger.lifecycle("[ffmpeg] pinned FFmpeg $version for ${ffmpegReleasePlatforms.size} platforms in ${ffmpegNativesLock.path}: read it and commit it")
+    }
+}
+
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask> {
+    dependsOn(verifyFfmpegNatives)
+}
+
+tasks.named("check") {
+    dependsOn(verifyFfmpegNatives)
 }

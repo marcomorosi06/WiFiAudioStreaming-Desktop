@@ -43,10 +43,10 @@ object CliHelpModel {
     const val AUTOMATION_GUIDE_URL = "https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/AUTOMATION.md"
 
     val QUICK: List<Pair<String, String>> = listOf(
-        "wfas --server"        to "stream this machine's audio",
-        "wfas --client"        to "play audio from a server",
+        "wfas --server"        to "stream this machine's audio to its paired devices",
+        "wfas --client"        to "play the paired server used last",
         "wfas --gui"           to "open the desktop app",
-        "wfas --connect <ip>"  to "join a specific server",
+        "wfas --connect <name>" to "play a paired server by name, number or address",
         "wfas v3 pair"         to "pair with a WFAS v3 server",
         "wfas v3 doctor"       to "check what WFAS v3 needs here",
         "wfas --help automation" to "scripts, JSON output, exit codes",
@@ -82,7 +82,9 @@ object CliHelpModel {
         aliases = listOf("basics", "modes", "gui"),
         intro = "One executable serves three roles: it captures this machine's audio and sends it " +
                 "out (server), it receives audio from another machine and plays it (client), or it " +
-                "just scans the network to see who is already streaming (discover). Without any " +
+                "just scans the network for WFAS v2 servers that announce themselves (discover). " +
+                "With WFAS v3, the default, server and client talk only to paired devices and always " +
+                "encrypt: see 'wfas --help v3'. Without any " +
                 "flag wfas decides on its own: launched from a terminal it prints a short hint, " +
                 "launched by a double click it opens the desktop app.",
         blocks = listOf(
@@ -159,9 +161,11 @@ object CliHelpModel {
             ),
             HelpBlock(
                 heading = "Discovery",
-                intro = "Discovery is passive: servers announce themselves on the multicast group, " +
-                        "so nothing is probed or port-scanned. Each entry reports the transport it " +
-                        "was seen on and its address family.",
+                intro = "Discovery is passive: WFAS v2 servers announce themselves on the multicast " +
+                        "group, so nothing is probed or port-scanned. Each entry reports the transport " +
+                        "it was seen on and its address family. WFAS v3 servers never announce " +
+                        "themselves: 'wfas v3 status' lists the paired ones, 'wfas v3 find' says which " +
+                        "of them answer now.",
                 entries = listOf(
                     HelpEntry(
                         syntax = "--watch",
@@ -176,9 +180,10 @@ object CliHelpModel {
             )
         ),
         examples = listOf(
-            "wfas --server"                   to "start a server, unauthenticated and in the clear",
-            "wfas --client"                   to "receive from the first server found",
-            "wfas --mode discover"            to "list the servers on this network",
+            "wfas --server"                   to "serve this machine's audio to its paired devices, encrypted",
+            "wfas --client"                   to "play the paired server used last",
+            "wfas v3 find"                    to "which paired servers answer now",
+            "wfas --mode discover"            to "list the WFAS v2 servers on this network",
             "wfas --mode discover --watch"    to "keep the list updating",
             "wfas --mode discover --json"     to "scan and output JSON",
             "wfas --gui --mode server --multicast" to "open the GUI and start serving immediately"
@@ -317,17 +322,24 @@ object CliHelpModel {
         key = "client",
         title = "Client options",
         tagline = "output device, volume, microphone",
-        aliases = listOf("receive", "mic", "devices", "audio"),
-        intro = "The client receives a WFAS stream and plays it on a local device. With no --connect " +
-                "it discovers a server by itself and joins the first one it sees.",
+        aliases = listOf("mic", "devices", "audio"),
+        intro = "The client receives a WFAS stream and plays it on a local device. With WFAS v3, " +
+                "the default, it plays one of its paired servers: the one named with --connect, or " +
+                "the one played last. With WFAS v2 (--legacy-v2) and no --connect it joins the first " +
+                "server it discovers.",
         blocks = listOf(
             HelpBlock(
                 heading = "Connection and output",
                 entries = listOf(
                     HelpEntry(
-                        syntax = "--connect <ip>",
-                        brief = "Server address to connect to. Implies client mode.",
-                        default = "auto-discover",
+                        syntax = "--connect <server>",
+                        brief = "The server to play. Implies client mode.",
+                        default = "the server played last",
+                        detail = "With WFAS v3 (the default): a paired server by name or by number " +
+                                "(as 'wfas v3 status' lists them), 'last' for the one played last, or " +
+                                "an address, where wfas looks for one of the paired servers. With " +
+                                "WFAS v2 (--legacy-v2): the server's address; without it, the first " +
+                                "server discovered.",
                         tokens = listOf("--connect")
                     ),
                     HelpEntry(
@@ -413,8 +425,9 @@ object CliHelpModel {
             )
         ),
         examples = listOf(
-            "wfas --client"                        to "join the first server found",
-            "wfas --connect 192.168.1.5"           to "connect to a specific server",
+            "wfas --client"                        to "play the paired server used last",
+            "wfas --connect Office"                to "play the paired server named Office",
+            "wfas --connect 192.168.1.5"           to "play the paired server at that address",
             "wfas --client --output Loopback"      to "play into an ALSA loopback device",
             "wfas --client --volume 40"            to "start quiet",
             "wfas --client --latency 60"           to "trade robustness for a shorter delay",
@@ -684,7 +697,7 @@ object CliHelpModel {
                                 "key  require the pre-shared key\n\n" +
                                 "The security of a command line session comes from the command " +
                                 "line, and from nowhere else: a key set in the app protects the " +
-                                "app, and 'wfas --server' starts in the clear whatever the app " +
+                                "app, and 'wfas --server --legacy-v2' starts in the clear whatever the app " +
                                 "window says. That way one command means one thing on every " +
                                 "machine.\n\n" +
                                 "The other direction is explicit, so it is allowed: asking for " +
@@ -1085,7 +1098,7 @@ object CliHelpModel {
         key = "receive",
         title = "Receiving RTP & Snapcast",
         tagline = "listen to streams this machine did not start",
-        aliases = listOf("rtp-client", "snapcast-client", "snapclient", "listen", "multiroom"),
+        aliases = listOf("rtp-client", "snapcast-client", "snapclient", "listen"),
         intro = "The other direction of 'Streaming protocols': there wfas speaks RTP and Snapcast " +
                 "to send, here it speaks them to receive. 'wfas rtp' plays a stream produced by " +
                 "ffmpeg, VLC, a hardware sender or another wfas server; 'wfas snapcast' joins a " +
@@ -1424,8 +1437,12 @@ object CliHelpModel {
         seeAlso = listOf("protocols", "client", "runtime")
     )
 
-    private const val TOPIC_KEYS_PLACEHOLDER = "start, server, client, protocols, receive, " +
-            "network, security, config, runtime, reference"
+    /**
+     * The topic keys, in the order of [topics]. Written out because REFERENCE is
+     * built before [topics] exists; CliHelpCheck fails the build if they differ.
+     */
+    const val TOPIC_KEYS_TEXT = "start, server, client, protocols, receive, network, v3, " +
+            "automation, security, config, runtime, reference"
 
     private val REFERENCE = HelpTopic(
         key = "reference",
@@ -1487,7 +1504,10 @@ object CliHelpModel {
                     ),
                     HelpEntry(
                         syntax = "--help <topic>",
-                        brief = "Print one section. Topics: " + TOPIC_KEYS_PLACEHOLDER
+                        brief = "Print one section. Topics: " + TOPIC_KEYS_TEXT + ".",
+                        detail = "A topic can also be named by one of its aliases (snapcast, rtp, " +
+                                "pair, json, firewall, ...), by its number in the 'wfas --help' menu, " +
+                                "or by the start of its name. 'wfas --help --json' lists every alias."
                     ),
                     HelpEntry(
                         syntax = "--help --json",
@@ -1498,7 +1518,8 @@ object CliHelpModel {
         ),
         examples = listOf(
             "wfas --protocol"           to "print the WFAS v2 protocol reference",
-            "wfas --help snapcast"      to "jump straight to the Snapcast options",
+            "wfas --help snapcast"      to "the Snapcast server options (an alias of protocols)",
+            "wfas --help snapclient"    to "listening to a Snapcast server (an alias of receive)",
             "wfas --help all | less"    to "read the whole thing in a pager",
             "wfas --check-update"       to "see if a newer release exists"
         ),

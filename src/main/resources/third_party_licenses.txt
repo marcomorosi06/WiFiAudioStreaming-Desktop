@@ -62,6 +62,13 @@ libswresample, libswscale, and their JNI wrappers (libjni*).
   Texts: licenses/ffmpeg/COPYING.LGPLv3, licenses/ffmpeg/COPYING.GPLv3,
          licenses/ffmpeg/LICENSE.md
 
+  The build takes no other FFmpeg: the jar of each platform must have the
+  SHA-256 pinned in scripts/ffmpeg-natives.lock of the source repository,
+  and before any package is made the build reads every FFmpeg library in it
+  and refuses one that does not say "LGPL version 3 or later", that was
+  configured with --enable-gpl or --enable-nonfree, or a libpostproc (which
+  only GPL builds have).
+
   The FFmpeg libraries are separate shared libraries, loaded at run time
   from the ffmpeg-6.1.1-1.5.10-<platform>.jar of the app. You may replace
   them with your own build of FFmpeg 6.1.1 (same file names, same ABI) by
@@ -322,6 +329,8 @@ wifi-audio-streaming-<version>-third-party-sources.tar, with:
     FFmpeg 6.1.1 and of every library section 2 lists;
   - the source of OpenJDK as built for Eclipse Temurin 17.0.20+8;
   - the source of the AppImage runtime, libfuse 3.15.0 and squashfuse 0.5.2;
+  - ffmpeg-natives.lock: the FFmpeg jars of the packages, with their
+    SHA-256, which these sources are for;
   - SOURCES.txt: where every file in it comes from, with its SHA-256.
 It stays available for as long as that release is offered. The source of
 the app itself is the repository at the tag of the release; it includes the

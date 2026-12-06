@@ -170,7 +170,7 @@ hacl-star/LICENSE-APACHE
     https://github.com/cryspen/hacl-packages  commit 05c3d8fb321ed65e3db3a6a8b853019e86fb40a2  LICENSE-APACHE
     sha256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 hacl-star/LICENSE-MIT
-    https://github.com/cryspen/hacl-packages  commit 05c3d8fb321ed65e3db3a6a8b853019e86fb40a2  LICENSE-MIT
+    https://github.com/cryspen/hacl-packages  commit 05c3d8fb321ed65e3db3a6a8b853019e86fb40a2  LICENSE
     sha256 677b936639501a8ac8988780239f426f81a394254f6528f03938f26f89e06b74
 harfbuzz/COPYING
     https://github.com/harfbuzz/harfbuzz  commit b74a7ecc93e283d059df51ee4f46961a782bcdb8  COPYING

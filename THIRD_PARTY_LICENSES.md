@@ -47,6 +47,28 @@ was copied from). Both are inside the app: Settings → *Open-source licenses*,
 | Java runtime: Eclipse Temurin 17.0.20+8 | GPL-2.0 with Classpath Exception (notices in the runtime's `legal` folder) |
 | AppImage type2-runtime 20251108 (`.AppImage` files only) with libfuse 3.15.0, squashfuse, Zstandard, zlib, musl, mimalloc | MIT, LGPL-2.1, BSD-2/BSD-3, zlib |
 
+## How the build keeps this true
+
+- **FFmpeg is pinned and checked before packaging.** The FFmpeg jar of each
+  platform must have the SHA-256 pinned in
+  [`scripts/ffmpeg-natives.lock`](scripts/ffmpeg-natives.lock), and Gradle
+  (`verifyFfmpegNatives`, run before every package) reads every FFmpeg library
+  in it: it must say "LGPL version 3 or later", and none may have been
+  configured with `--enable-gpl` or `--enable-nonfree`. `./gradlew
+  pinFfmpegNatives` checks the jars of all five release platforms the same way
+  before it writes the lock. So a GPL or non-free FFmpeg cannot reach a package
+  by mistake, and the jar packaged is the one the notes and the sources
+  describe.
+- **The licence texts are the upstream ones.**
+  [`scripts/check-licence-texts.py`](scripts/check-licence-texts.py) checks that
+  every file in `src/main/resources/licenses/` is the one `SOURCES.txt` records,
+  that every licence `third_party_licenses.txt` names is there, and, with
+  `--online`, that each text copied from GitHub is the upstream file at the
+  pinned commit. The release workflow runs it before building.
+- **The sources go with the binaries.** The release workflow packs the
+  third-party sources (below) in the same run, and the release is made only if
+  both the packages and the sources were made.
+
 ## Source code
 
 Every release has, next to the packages,
@@ -55,7 +77,8 @@ Every release has, next to the packages,
 the JavaCPP Presets build scripts and patches with the source of FFmpeg and of
 every library compiled into it, the OpenJDK source of the bundled Eclipse
 Temurin runtime, and the source of the AppImage runtime with libfuse and
-squashfuse. The source of the app itself is this repository at the release tag.
+squashfuse, and `ffmpeg-natives.lock`, which names the FFmpeg jars those sources
+are for. The source of the app itself is this repository at the release tag.
 
 FFmpeg is loaded at run time from `ffmpeg-6.1.1-1.5.10-<platform>.jar` as
 separate shared libraries: you can replace them with your own build of FFmpeg

@@ -203,6 +203,21 @@ eval "$DOWNLOADS"
 set -u
 FFMPEG_VERSION_USED="$(grep -E '^FFMPEG_VERSION=' "$CPPBUILD" | cut -d= -f2)"
 
+# --- The FFmpeg binaries these sources are for ---------------------------------------
+
+# The packages take only the jars pinned in scripts/ffmpeg-natives.lock (see
+# build.gradle.kts, verifyFfmpegNatives): the archive names them, so it says
+# which binaries its sources correspond to.
+FFMPEG_LOCK="$ROOT/scripts/ffmpeg-natives.lock"
+[[ -f "$FFMPEG_LOCK" ]] || die "scripts/ffmpeg-natives.lock is missing"
+PINS="$(grep -v -E '^[[:space:]]*(#|$)' "$FFMPEG_LOCK" || true)"
+for platform in linux-x86_64 linux-arm64 macosx-x86_64 macosx-arm64 windows-x86_64; do
+    grep -q -E "^$platform[[:space:]]+ffmpeg-${FFMPEG_VERSION_USED//./\\.}-${PRESETS_VERSION//./\\.}-$platform\\.jar[[:space:]]+[0-9a-f]{64}$" <<<"$PINS" ||
+        die "scripts/ffmpeg-natives.lock pins no ffmpeg-$FFMPEG_VERSION_USED-$PRESETS_VERSION jar for $platform: run ./gradlew pinFfmpegNatives and commit the lock"
+done
+cp "$FFMPEG_LOCK" "$STAGE/ffmpeg-natives.lock"
+entry "ffmpeg-natives.lock" "scripts/ffmpeg-natives.lock of the repository at the release tag"
+
 info "Fetching Raspberry Pi userland $USERLAND_COMMIT"
 git_snapshot raspberrypi-userland https://github.com/raspberrypi/userland "$USERLAND_COMMIT" \
     "raspberrypi-userland-$USERLAND_COMMIT.tar.gz"
@@ -259,6 +274,9 @@ the app (section 8).
   javacpp-presets/.github/actions/deploy-ubuntu/action.yml shows.
   Not included: ${SKIPPED[*]:-nothing} (x264 and x265 are only used by the
   GPL build of FFmpeg, which these packages do not contain).
+  ffmpeg-natives.lock names the FFmpeg jars of the packages, with their
+  SHA-256: these sources are for those binaries, and the build refuses any
+  other.
 - Java runtime: $TEMURIN_FILE, the source of Eclipse Temurin $TEMURIN_VERSION.
 - AppImage runtime: appimage/, the type2-runtime release $RUNTIME_TAG and the
   libfuse and squashfuse sources its build script pins.

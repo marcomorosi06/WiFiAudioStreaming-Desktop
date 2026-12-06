@@ -174,7 +174,9 @@ object CliHelp {
         for (b in topic.blocks) {
             out.add("")
             b.heading?.let { out.add(bold(it)) }
-            b.intro?.let { out.addAll(indented(it, width, "  ")); out.add("") }
+            // One blank line between the intro and the entries, none when the
+            // block has no entries: the next block starts with its own.
+            b.intro?.let { out.addAll(indented(it, width, "  ")); if (b.entries.isNotEmpty()) out.add("") }
             if (b.entries.isNotEmpty()) out.addAll(renderEntries(b.entries, width, "  "))
             b.outro?.let { out.add(""); out.addAll(indented(it, width, "  ")) }
         }

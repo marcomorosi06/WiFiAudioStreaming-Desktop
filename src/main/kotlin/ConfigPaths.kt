@@ -79,9 +79,22 @@ object ConfigPaths {
     fun sdpFile(): File = File(tmpDir(), "stream.sdp")
 
     fun describeForHelp(): List<Pair<String, String>> = listOf(
-        "settings file"  to configFile().path,
-        "WFAS v3 records" to (if (overrideConfigFile != null) File(configDir(), "wfas3") else File(stateDir(), "wfas3")).path,
-        "IPC port file"  to portFileGlob(),
-        "RTP descriptor" to sdpFile().path
+        "settings file"  to homeRelative(configFile().path),
+        "WFAS v3 records" to homeRelative((if (overrideConfigFile != null) File(configDir(), "wfas3") else File(stateDir(), "wfas3")).path),
+        "IPC port file"  to homeRelative(portFileGlob()),
+        "RTP descriptor" to homeRelative(sdpFile().path)
     )
+
+    /**
+     * The help shows paths under the home folder as ~ (%USERPROFILE% on
+     * Windows), so a copied or shared help text does not carry the user name.
+     */
+    private fun homeRelative(path: String): String {
+        val home = System.getProperty("user.home")?.trimEnd('/', '\\')?.takeIf { it.isNotEmpty() } ?: return path
+        if (!path.startsWith(home)) return path
+        val rest = path.substring(home.length)
+        if (rest.isNotEmpty() && rest[0] != '/' && rest[0] != '\\') return path
+        val win = System.getProperty("os.name", "").lowercase().contains("win")
+        return (if (win) "%USERPROFILE%" else "~") + rest
+    }
 }
