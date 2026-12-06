@@ -2015,6 +2015,7 @@ object NetworkHandler_v1 {
             append(".dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#22c55e;margin-right:8px;animation:pulse 1.5s ease-in-out infinite}")
             append("@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.85)}}")
             append(".status{font-size:14px;color:#22c55e;display:flex;align-items:center;justify-content:center;margin-bottom:16px;}")
+            append(".status.idle{color:var(--text-mut)}")
             append(".warn{font-size:12px;color:#888;margin-top:12px} .error{color:#ef4444} audio{display:none;width:100%;border-radius:50px;}")
             append(".links{display:flex;flex-direction:column;gap:10px;margin-top:24px;}")
             append(".links a{text-decoration:none;color:var(--text);background:rgba(255,255,255,0.05);padding:14px;border-radius:16px;font-size:14px;transition:background 0.2s;border:1px solid rgba(255,255,255,0.05);font-weight:500;}")
@@ -2028,7 +2029,8 @@ object NetworkHandler_v1 {
             append("<div class=\"icon\">🎧</div>")
             append("<h1>WiFi Audio Streaming</h1>")
             append("<p class=\"sub\" id=\"codec-label\">Connecting&hellip;</p>")
-            append("<p class=\"status\" id=\"st\"><span class=\"dot\"></span>Live</p>")
+            // Not live until the audio really plays: see setLive below.
+            append("<p class=\"status idle\" id=\"st\">Connecting&hellip;</p>")
 
             // Link e Ko-fi
             append("<div class=\"links\">")
@@ -2057,6 +2059,16 @@ object NetworkHandler_v1 {
 
             // ── Helpers UI ────────────────────────────────────────────────────
             append("function setLive(){st.innerHTML='<span class=\"dot\"></span>Live';st.className='status';}")
+            // Connected, but nothing plays yet (autoplay blocked or still buffering).
+            append("function setReady(){if(a.paused){st.textContent='Ready';st.className='status idle';}}")
+            append("a.addEventListener('pause',setReady);")
+            // Live edge: a stream that waited for the tap, or fell behind, jumps
+            // to the newest audio instead of playing the backlog late.
+            append("function chase(){if(!a.buffered.length||a.paused)return;")
+            append("  const end=a.buffered.end(a.buffered.length-1);")
+            append("  if(end-a.currentTime>0.6)a.currentTime=Math.max(0,end-0.15);}")
+            append("a.addEventListener('playing',chase);")
+            append("setInterval(chase,500);")
             append("function setErr(msg){st.textContent=msg;st.className='status error';}")
             append("a.addEventListener('playing',setLive);")
             append("a.addEventListener('waiting',()=>{st.textContent='Buffering\u2026';});")
@@ -2069,7 +2081,7 @@ object NetworkHandler_v1 {
             append("  b.id='tapbtn';")
             append("  b.textContent='\u25b6\ufe0f Tap to listen';")
             append("  b.style.cssText='margin-top:20px;padding:12px 28px;border:none;border-radius:50px;background:#fff;color:#000;font-size:16px;cursor:pointer';")
-            append("  b.onclick=()=>{a.play().then(()=>b.remove()).catch(()=>{});};")
+            append("  b.onclick=()=>{a.play().then(()=>{b.remove();chase();}).catch(()=>{});};")
             append("  document.querySelector('.card').appendChild(b);")
             append("});}")
 
@@ -2096,7 +2108,7 @@ object NetworkHandler_v1 {
             append("    const ac=new AudioContext();")
             append("    const ws2=new WebSocket('ws://'+location.host+'/stream/opus');")
             append("    ws2.binaryType='arraybuffer';")
-            append("    ws2.onopen=()=>setLive();")
+            append("    ws2.onopen=()=>{st.textContent='Ready';st.className='status idle';};")
             // Accumula fino a 200KB poi decodifica — gestisce l'init segment automaticamente
             append("    let fbBuf=new Uint8Array(0);")
             append("    ws2.onmessage=async e=>{")
@@ -2107,6 +2119,7 @@ object NetworkHandler_v1 {
             append("      if(fbBuf.length>8192){")
             append("        try{const b=await ac.decodeAudioData(fbBuf.buffer.slice(0));")
             append("          const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start();")
+            append("          if(ac.state==='running')setLive();")
             append("        }catch(_){}fbBuf=new Uint8Array(0);}")
             append("    };")
             append("    ws2.onclose=()=>setErr('Disconnected');")
@@ -2123,7 +2136,11 @@ object NetworkHandler_v1 {
             append("      ms.addEventListener('error',e=>setErr('MediaSource error'));")
             append("      const ws=new WebSocket('ws://'+location.host+'/stream/opus');")
             append("      ws.binaryType='arraybuffer';")
-            append("      ws.onopen=()=>setLive();")
+            append("      ws.onopen=setReady;")
+            // Keep only the last seconds in the buffer: a long session would
+            // otherwise grow it without end.
+            append("      setInterval(()=>{if(sb.updating||!sb.buffered.length)return;")
+            append("        const t=a.currentTime;if(t>20&&sb.buffered.start(0)<t-15)sb.remove(0,t-10);},5000);")
             append("      ws.onmessage=e=>{if(ms.readyState==='open'&&sb.updating===false||true)app(e.data);};")
             append("      ws.onclose=()=>setErr('Disconnected');")
             append("      ws.onerror=()=>setErr('WS error');")
@@ -2423,6 +2440,13 @@ object NetworkHandler_v1 {
                 setAudioOption("application",    "lowdelay")
                 setAudioOption("frame_duration", "20")
                 format = "webm"
+                // A live stream: by default the WebM muxer holds a whole cluster
+                // (seconds of audio) and writes it only when it closes, and the
+                // I/O layer buffers on top. Small clusters, written at once.
+                setOption("live", "1")
+                setOption("cluster_time_limit", "100")
+                setOption("cluster_size_limit", "4096")
+                setOption("flush_packets", "1")
             }
             // A failure here must stay here: thrown, it cancelled the whole HTTP
             // server, the page included, and the port stopped answering.
