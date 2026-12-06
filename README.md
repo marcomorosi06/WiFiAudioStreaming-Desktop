@@ -249,6 +249,24 @@ cd WiFiAudioStreaming-Desktop
 
 The native C library is compiled as part of the build. On the first build (or after changes to `src/main/native/`), Gradle will invoke CMake automatically. On Windows, it searches for `cmake.exe` in all known locations (Visual Studio, CLion, Scoop, Chocolatey, winget).
 
+### Windows: what the build needs
+
+On Windows the native libraries are built with **MinGW-w64** (CMake generator
+"MinGW Makefiles"), not with Visual Studio. Install, once:
+
+1. **JDK 17 or newer**, and **CMake**: `winget install EclipseAdoptium.Temurin.17.JDK Kitware.CMake`
+2. **MSYS2** from [msys2.org](https://www.msys2.org), then in its "MSYS2 UCRT64" terminal:
+   `pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make`
+3. Add `C:\msys64\ucrt64\bin` to the user PATH, so that `gcc` and
+   `mingw32-make` are found by a normal terminal. In PowerShell:
+   `[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","User") + ";C:\msys64\ucrt64\bin", "User")`,
+   then open a new terminal and check `gcc --version` and `mingw32-make --version`.
+4. Keep the line endings of the sources: `git config --global core.autocrlf false`
+   before cloning (the WFAS v3 module is checked byte for byte against
+   `MANIFEST.sha256`; `.gitattributes` protects it too).
+
+`wfas3.dll` and `audio_engine.dll` then need only DLLs of Windows itself.
+
 ### Run for testing
 
 ```bash

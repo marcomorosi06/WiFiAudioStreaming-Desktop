@@ -263,6 +263,10 @@ against MANIFEST.sha256 there. Compiled into it:
                                      programs under any licence
   mingw-w64 runtime (CRT) .......... ZPL-2.1 and public domain
 
+  audio_engine.dll (the app's own audio engine, EUPL) is built by the same
+  toolchain and contains the same mingw-w64 runtime start-up code and, where
+  the compiler uses it, parts of the GCC runtime, under the licences above.
+
 
 6. JAVA RUNTIME
 ---------------

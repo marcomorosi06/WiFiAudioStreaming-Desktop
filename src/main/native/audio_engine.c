@@ -181,6 +181,14 @@ static void mic_mix_into(int16_t *out, int num_shorts) {
 #include <functiondiscoverykeys_devpkey.h>
 #include <stdarg.h>
 
+/*
+ * PKEY_Device_FriendlyName (functiondiscoverykeys_devpkey.h), defined here as
+ * CLSID_MMDeviceEnumerator is: MSVC finds it in its libraries, MinGW-w64 has
+ * none that holds it, and the DLL would not link. Same value as the header.
+ */
+static const PROPERTYKEY PKEY_Device_FriendlyName_local =
+    {{0xA45C254E,0xDF1C,0x4EFD,{0x80,0x20,0x67,0xD1,0x46,0xA8,0x50,0xE0}}, 14};
+
 static const CLSID CLSID_MMDeviceEnumerator_local =
     {0xBCDE0395,0xE52F,0x467C,{0x8E,0x3D,0xC4,0x57,0x92,0x91,0x69,0x2E}};
 static const IID IID_IMMDeviceEnumerator_local =
@@ -390,7 +398,7 @@ static IMMDevice *pick_best_render_device(IMMDeviceEnumerator *enumerator) {
         const wchar_t *name = NULL;
 
         if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &props)) && props) {
-            if (SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName, &pv))
+            if (SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName_local, &pv))
                 && pv.vt == VT_LPWSTR) {
                 name = pv.pwszVal;
             }
@@ -1049,7 +1057,7 @@ static IMMDevice *wasapi_sink_find_device(IMMDeviceEnumerator *enumerator, const
         const wchar_t *fname = NULL;
 
         if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &props)) && props) {
-            if (SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) {
+            if (SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName_local, &pv)) && pv.vt == VT_LPWSTR) {
                 fname = pv.pwszVal;
             }
         }
@@ -1194,7 +1202,7 @@ static jboolean wasapi_sink_open(const wchar_t *device_hint, int sample_rate, in
         IPropertyStore *props = NULL;
         PROPVARIANT pv; PropVariantInit(&pv);
         if (SUCCEEDED(IMMDevice_OpenPropertyStore(g_ws.device, STGM_READ, &props)) && props) {
-            if (SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) {
+            if (SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName_local, &pv)) && pv.vt == VT_LPWSTR) {
                 WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, g_ws.device_name, sizeof(g_ws.device_name), NULL, NULL);
             }
             PropVariantClear(&pv);
