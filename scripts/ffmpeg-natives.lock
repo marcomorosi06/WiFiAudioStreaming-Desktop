@@ -12,3 +12,9 @@
 # commit it. Do not edit the hashes by hand.
 #
 # platform       jar                                        sha256
+
+linux-x86_64     ffmpeg-6.1.1-1.5.10-linux-x86_64.jar       fba80d4007014f8879766e969172b85a5adad9eba217a2b360f416fce275d379
+linux-arm64      ffmpeg-6.1.1-1.5.10-linux-arm64.jar        543c70ca204772dbe804ba73d5baaa70c6456bbdd1861fbc27fb5d74832f45dc
+macosx-x86_64    ffmpeg-6.1.1-1.5.10-macosx-x86_64.jar      b42dc1199956d8754ae961842b568850fdb2b6764303a5a0d166cbee80d5787b
+macosx-arm64     ffmpeg-6.1.1-1.5.10-macosx-arm64.jar       386dac8a99af483c1044bca2d46d4159f4289cb28e045138d6007e432e32c97f
+windows-x86_64   ffmpeg-6.1.1-1.5.10-windows-x86_64.jar     ec061d4759ca7c19fe53db868c5071b3e71136d18abd5f9ebe305308d15caa2d
