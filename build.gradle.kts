@@ -2,6 +2,8 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.gradle.api.tasks.bundling.Compression
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     kotlin("jvm") version "2.1.0"
@@ -535,7 +537,7 @@ val ffmpegLibraries = listOf("avutil", "avcodec", "avformat", "avfilter", "avdev
 val ffmpegRequiredLibraries = setOf("avutil", "avcodec", "avformat")
 
 fun sha256Of(f: File): String {
-    val md = java.security.MessageDigest.getInstance("SHA-256")
+    val md = MessageDigest.getInstance("SHA-256")
     f.inputStream().use { input ->
         val buf = ByteArray(1 shl 16)
         while (true) {
@@ -544,7 +546,7 @@ fun sha256Of(f: File): String {
             md.update(buf, 0, n)
         }
     }
-    return md.digest().joinToString("") { "%02x".format(it) }
+    return md.digest().joinToString("") { b -> String.format("%02x", b) }
 }
 
 /** The FFmpeg library a file of the jar is, or null (JNI wrappers are not). */
@@ -557,7 +559,7 @@ fun ffmpegLibraryOf(fileName: String): String? = ffmpegLibraries.firstOrNull { l
 fun ffmpegLicenceProblems(jar: File): List<String> {
     val problems = mutableListOf<String>()
     val seen = mutableSetOf<String>()
-    java.util.zip.ZipFile(jar).use { zip ->
+    ZipFile(jar).use { zip ->
         for (entry in zip.entries()) {
             if (entry.isDirectory) continue
             val name = entry.name.substringAfterLast('/')
@@ -572,7 +574,7 @@ fun ffmpegLicenceProblems(jar: File): List<String> {
             // Each library carries its licence (av*_license()) and the configure
             // line it was built with (av*_configuration()). A GPL build says
             // "GPL version ..." instead, so it never contains the LGPL string.
-            val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
+            val text = zip.getInputStream(entry).use { input -> String(input.readBytes(), Charsets.ISO_8859_1) }
             if (!text.contains("LGPL version 3 or later")) {
                 problems += "${entry.name} does not say \"LGPL version 3 or later\""
             }
@@ -658,7 +660,7 @@ val pinFfmpegNatives by tasks.registering {
             if (problems.isNotEmpty()) {
                 throw GradleException("Not pinning ${jar.name}: its libraries are not LGPL-only:\n  " + problems.joinToString("\n  "))
             }
-            "%-16s %-42s %s".format(platform, jar.name, sha256Of(jar))
+            String.format("%-16s %-42s %s", platform, jar.name, sha256Of(jar))
         }
         val header = if (ffmpegNativesLock.isFile)
             ffmpegNativesLock.readLines().takeWhile { it.startsWith("#") || it.isBlank() }.joinToString("\n").trimEnd()
