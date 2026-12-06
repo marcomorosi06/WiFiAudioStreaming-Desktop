@@ -4203,6 +4203,7 @@ fun ServerStatusBar(
 fun HttpUrlBanner(url: String) {
     val clipboardManager = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var showQr by remember { mutableStateOf(false) }
 
     KitCard(
         modifier = Modifier.fillMaxWidth(),
@@ -4233,6 +4234,17 @@ fun HttpUrlBanner(url: String) {
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            // Listeners scan this with a phone camera: no app, no address to type.
+            FilledTonalIconButton(
+                onClick = { showQr = true },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.QrCode2,
+                    contentDescription = stringResource("http_qr_show"),
+                    modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(
@@ -4271,6 +4283,9 @@ fun HttpUrlBanner(url: String) {
             delay(2000)
             copied = false
         }
+    }
+    if (showQr) {
+        HttpQrDialog(url = url, onDismiss = { showQr = false })
     }
 }
 

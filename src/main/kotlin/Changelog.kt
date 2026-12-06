@@ -237,6 +237,14 @@ object Changelog {
                         "'wfas v3' pairs, lists and removes devices; 'wfas v3 pair' asks for the code on the terminal, so that it stays out of the shell history. 'wfas --server' and 'wfas --client' use WFAS v3, and '--legacy-v2' runs a single session with the old protocol.",
                         "'wfas v3' abbina, elenca e rimuove i dispositivi; 'wfas v3 pair' chiede il codice nel terminale, cos\u00ec resta fuori dalla cronologia della shell. 'wfas --server' e 'wfas --client' usano WFAS v3, e '--legacy-v2' avvia una singola sessione con il vecchio protocollo."
                     )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.QrCode2,
+                    title = Bilingual("Listen in a browser with a QR code", "Ascolta nel browser con un QR code"),
+                    body = Bilingual(
+                        "When the HTTP stream is on, its banner has a QR code button. Anyone on the same network scans the code with a phone camera and listens in the browser, with no app and nothing to type. Click the code for a plain black and white version.",
+                        "Quando lo stream HTTP \u00e8 attivo, il suo banner ha un pulsante con il QR code. Chiunque sia sulla stessa rete lo inquadra con la fotocamera del telefono e ascolta nel browser, senza app e senza digitare nulla. Clicca il codice per la versione in bianco e nero."
+                    )
                 )
             )
         ),

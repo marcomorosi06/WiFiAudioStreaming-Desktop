@@ -5421,7 +5421,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val httpUrl by remember(appSettings, isStreaming, isServer) {
         derivedStateOf {
             if (isStreaming && isServer && appSettings.httpEnabled)
-                "http://$localIp:${appSettings.httpPort.toIntOrNull() ?: 8080}"
+                "http://${NetAddr.hostPort(localIp, appSettings.httpPort.toIntOrNull() ?: 8080)}"
             else null
         }
     }
