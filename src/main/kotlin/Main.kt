@@ -502,6 +502,8 @@ object NetworkHandler_v1 {
     private const val MAX_PENDING_CHALLENGES = 64
     private const val MIN_CHALLENGE_INTERVAL_MS = 1_000L
     private const val HTTP_MAX_CONNECTIONS = 16
+    /** The sample rates libopus encodes at. */
+    private val OPUS_RATES = setOf(48000, 24000, 16000, 12000, 8000)
     private const val HTTP_MAX_HEADERS = 64
     private const val HTTP_REQUEST_TIMEOUT_MS = 5_000
 
@@ -2305,7 +2307,13 @@ object NetworkHandler_v1 {
             ctx.sample_fmt(org.bytedeco.ffmpeg.global.avutil.AV_SAMPLE_FMT_FLTP)
             ctx.flags(ctx.flags() or org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_FLAG_LOW_DELAY)
             ctx.profile(1)
-            org.bytedeco.ffmpeg.global.avcodec.avcodec_open2(ctx, codec, null as org.bytedeco.ffmpeg.avutil.AVDictionary?)
+            // AAC stops at 96 kHz: at a rate it refuses, only the AAC stream is
+            // left out; the page and the Opus stream keep working.
+            if (org.bytedeco.ffmpeg.global.avcodec.avcodec_open2(ctx, codec, null as org.bytedeco.ffmpeg.avutil.AVDictionary?) < 0) {
+                AppDebug.log("AAC encoder not opened at ${audioSettings.sampleRate.toInt()} Hz")
+                org.bytedeco.ffmpeg.global.avcodec.avcodec_free_context(ctx)
+                return@launch
+            }
 
             val frameSize      = ctx.frame_size().let { if (it <= 0) 1024 else it }
             val nCh            = audioSettings.channels
@@ -2395,7 +2403,11 @@ object NetworkHandler_v1 {
 
         // ── Opus/OGG encoder ───────────────────────────────────────────────────
         val opusEncoderJob = launch(Dispatchers.IO) {
+            // The rate of the captured PCM, and the one Opus encodes at: libopus
+            // takes only 48, 24, 16, 12 and 8 kHz, so any other rate (44.1, 88.2,
+            // 96 kHz...) is encoded at 48 kHz and FFmpeg resamples on record().
             val opusSampleRate = audioSettings.sampleRate.toInt()
+            val opusEncodeRate = opusSampleRate.takeIf { it in OPUS_RATES } ?: 48000
             val nCh            = audioSettings.channels
 
             val pipeOut = java.io.PipedOutputStream()
@@ -2405,13 +2417,23 @@ object NetworkHandler_v1 {
             // OGG/Opus fallisce silenziosamente su Chrome mobile con MSE.
             val recorder = org.bytedeco.javacv.FFmpegFrameRecorder(pipeOut, nCh).apply {
                 audioCodec   = org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_OPUS
-                sampleRate   = opusSampleRate
+                sampleRate   = opusEncodeRate
                 audioBitrate = 96_000
                 audioQuality = 0.0
                 setAudioOption("application",    "lowdelay")
                 setAudioOption("frame_duration", "20")
                 format = "webm"
-                start()
+            }
+            // A failure here must stay here: thrown, it cancelled the whole HTTP
+            // server, the page included, and the port stopped answering.
+            try {
+                recorder.start()
+            } catch (e: Exception) {
+                AppDebug.log("Opus encoder not started: ${e.message}")
+                runCatching { pipeOut.close() }
+                runCatching { pipeIn.close() }
+                runCatching { recorder.release() }
+                return@launch
             }
 
             val readerJob = launch(Dispatchers.IO) {
@@ -2739,6 +2761,7 @@ object NetworkHandler_v1 {
         useNativeEngine: Boolean,
         muteRender: Boolean,
         micFeed: kotlinx.coroutines.channels.Channel<ShortArray>?,
+        sidecarsWanted: Boolean,
         onAudioFrame: ((ShortArray) -> Unit)?,
         onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
     ) {
@@ -2757,8 +2780,11 @@ object NetworkHandler_v1 {
                 onStatusUpdate(Wfas3Desktop.failureText(), emptyArray())
             }
         }
-        val sidecars = aacPcmQueue != null || opusPcmQueue != null || rtpPcmQueue != null ||
-                dlnaManager != null || snapcastManager != null
+        // Decided from what was asked, not from the queues: the HTTP and RTP
+        // sidecars create theirs inside a coroutine that may not have run yet,
+        // and reading them here left those two without audio.
+        // distributeToSidecars skips a queue that is not there yet.
+        val sidecars = sidecarsWanted
         if (v3Settings == null && !sidecars) return
 
         streamingJob = scope.launch(Dispatchers.IO) {
@@ -2965,7 +2991,11 @@ object NetworkHandler_v1 {
             // WFAS v3: no v2 announcement and no v2 port. The v3 engine answers
             // only its paired devices, on its own port.
             startV3StreamLocked(audioSettings, isMulticast, micRoutingMode, useNativeEngine, muteRender,
-                v3MicFeed, onAudioFrame, onStatusUpdate)
+                v3MicFeed,
+                sidecarsWanted = StreamingProtocol.HTTP in capabilities.protocols ||
+                    StreamingProtocol.RTP in capabilities.protocols ||
+                    dlnaConfig?.enabled == true || snapcastConfig?.enabled == true,
+                onAudioFrame = onAudioFrame, onStatusUpdate = onStatusUpdate)
             return
         }
 
