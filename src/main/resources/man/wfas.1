@@ -66,6 +66,9 @@ USB & network \- cable link, interfaces, IPv4/IPv6
 .B v3
 WFAS v3 \- pairing, paired servers, legacy v2
 .TP
+.B automation
+Automation and scripting \- JSON output, exit codes, recipes
+.TP
 .B security
 Security & pairing \- encryption, keys, QR invites
 .TP
@@ -704,7 +707,25 @@ WFAS v3 is the default protocol. Devices pair once, with a code or a PIN, and fr
 .SS Pairing  (wfas v3 <command>)
 .TP
 .B v3 status
-Show the protocol in use, this device's name and its pairings. Aliases: pairs, list.
+Show the protocol in use, this device's name, the stream settings and the pairings. Aliases: pairs, list.
+.RS
+.PP
+The pairing played last is marked: it is what 'wfas \-\-client' and '\-\-connect last' use.
+.RE
+.TP
+.B v3 find [\-\-timeout <1\-30>]
+Ask the paired servers to answer: which do, and at which address. Alias: scan.
+.RS
+.PP
+Only the paired servers recognise the question, so nobody else on the network learns anything. Waits 4 seconds unless \-\-timeout says otherwise. Exit 0 when at least one answered, 2 when none did.
+.RE
+.TP
+.B v3 doctor
+Check what WFAS v3 needs on this computer, and say what to do about it. Alias: check.
+.RS
+.PP
+Protocol, engine and self\-test, the v3 port, where the keys are kept, paused pairings, the network and the firewall. Exit 0 unless a check fails.
+.RE
 .TP
 .B v3 invite [\-\-pin] [\-\-no\-ask] [\-\-mic]
 On a server: open a pairing window for one device, for two minutes.
@@ -713,11 +734,11 @@ On a server: open a pairing window for one device, for two minutes.
 Prints a pairing code and its QR code, or with \-\-pin an 8\-digit PIN. With a code, this terminal asks before pairing unless \-\-no\-ask is given or the app setting says otherwise; with no terminal the code alone is enough. With a PIN both devices then show the same 6\-digit code, and you confirm here that they match. \-\-mic allows the new device to send its microphone. While 'wfas \-\-server' runs, press p (code) or n (PIN) there instead.
 .RE
 .TP
-.B v3 pair [code] [\-\-pin] [\-\-mic]
+.B v3 pair [code | \-] [\-\-pin] [\-\-mic]
 On a client: pair with the server that shows the code or the PIN.
 .RS
 .PP
-Without a code it is asked on the terminal, without echo; a code typed on the command line stays in the shell history. With \-\-pin it lists the servers with an open PIN window, asks for the PIN and then for the comparison of the 6\-digit codes. \-\-mic asks the server to accept this device's microphone.
+Without a code it is asked on the terminal, without echo; a code typed on the command line stays in the shell history. With '\-' the code is read from stdin, for scripts: it stays out of the history and the process list. With \-\-pin it lists the servers with an open PIN window, asks for the PIN and then for the comparison of the 6\-digit codes. \-\-mic asks the server to accept this device's microphone.
 .RE
 .TP
 .B v3 remove <number|name>
@@ -749,6 +770,11 @@ Not available on the command line: a guest pairing lives in memory only.
 .B \-\-yes
 Confirm 'v3 reset' and 'v3 use v2' without a prompt.
 .TP
+.B \-\-timeout <1\-30>
+How long 'v3 find' waits for the paired servers, in seconds.
+.br
+Default: 4.
+.TP
 .B \-\-legacy\-v2
 Run this server or client with WFAS v2, without changing the setting.
 .RS
@@ -759,9 +785,43 @@ For a device that does not have WFAS v3 yet. The v2 options (\-\-auth\-mode, \-\
 Add \-\-json to any v3 command for machine\-readable output.
 .SS Server and client
 .PP
-\&'wfas \-\-server' serves the paired devices, until it is stopped. Its console adds p (pairing code), n (PIN), c (close the window) and l (connected devices). 'wfas \-\-client' plays a paired server: the last one used, the only one, or the one named with \-\-connect <name|number|address>. UDP 14114 is the v3 port, and 14115 carries multicast.
+\&'wfas \-\-server' serves the paired devices, until it is stopped. Its console adds p (pairing code), n (PIN), c (close the window), l (connected devices) and i (session statistics). 'wfas \-\-client' plays a paired server: the last one used, the only one, or the one named with \-\-connect <name|number|address|last>; its console adds s (session statistics). UDP 14114 is the v3 port, and 14115 carries multicast.
+.SS Stream of a v3 server, for one run
 .PP
-See also: wfas \-\-help security, wfas \-\-help server, wfas \-\-help client.
+These set the stream of 'wfas \-\-server' for this run only; the saved settings stay as they are (save them with 'wfas config set wfas3.<key>'). \-\-latency also sets the v3 latency of the server, from 20 to 1000 ms.
+.TP
+.B \-\-codec pcm|opus
+Uncompressed PCM, or Opus.
+.TP
+.B \-\-opus\-kbps <32\-510>
+Opus bitrate; implies \-\-codec opus.
+.TP
+.B \-\-opus\-frame <120|240|480|960>
+Opus frame in samples at 48 kHz (2.5 to 20 ms); implies \-\-codec opus.
+.TP
+.B \-\-sync | \-\-no\-sync
+Synchronised playback across the clients, or not.
+.TP
+.B \-\-stats [seconds]
+Print the WFAS v3 session counters every few seconds (server and client).
+.br
+Default: 5.
+.RS
+.PP
+Received and lost packets, jitter, buffer and delay; with \-\-json one 'stats' event each time. The console commands i (server) and s (client) print them once.
+.RE
+.PP
+See also: wfas \-\-help security, wfas \-\-help server, wfas \-\-help client, wfas \-\-help automation.
+.SH AUTOMATION AND SCRIPTING
+Every command can be driven by a script. With \-\-json, stdout carries one complete JSON object per line (JSON Lines) and nothing else; messages for people go to stderr. A command that ends prints one result object with "command", "status" and, on errors, a stable "error" code and the "exit" code; a server or a client running prints "event" objects as things happen. Usage errors are JSON too when \-\-json is given. "schema" names the version of the output: fields are added, never changed in meaning without a new schema.  The full guide, with recipes for shell, PowerShell, Python, systemd and Home Assistant: https://github.com/marcomorosi06/WiFiAudioStreaming\-Desktop/wiki/Automation
+.SS Exit codes
+.PP
+0 done; 1 usage error or not confirmed; 2 not found (no pairing, no server answered, window expired); 3 disconnected; 4 resource error (port in use, engine, storage, audio device); 5 refused by a running instance's control channel.
+.SS Good habits
+.PP
+Never put a secret on the command line: 'wfas v3 pair \-' reads the code from stdin, and 'wfas control' authenticates through the local control channel. Check the exit code before reading the output. Use \-\-quiet for human output without the banners, and 'wfas v3 doctor \-\-json' in a health check.
+.PP
+See also: wfas \-\-help v3, wfas \-\-help runtime, wfas \-\-help reference.
 .SH SECURITY & PAIRING
 WFAS v3, the default protocol, needs none of the options below: it pairs devices once and always encrypts (see 'wfas \-\-help v3'). These options configure WFAS v2, the legacy protocol, used with \-\-legacy\-v2 or after 'wfas v3 use v2'.  Everything in this section applies to the native WFAS protocol only. RTP, HTTP, DLNA and Snapcast are standard protocols: their clients are never authenticated and their audio always goes out in the clear, so enabling them alongside \-\-encrypt exposes the very audio you are encrypting.
 .SS Authorization and encryption
@@ -1210,8 +1270,36 @@ List the pairings.
 .B wfas \-\-client \-\-connect Office
 Play the paired server named Office.
 .TP
+.B wfas v3 find \-\-json
+Which paired servers answer, for a script.
+.TP
+.B echo "$CODE" | wfas v3 pair \-
+Pair from a script, the code on stdin.
+.TP
+.B wfas \-\-server \-\-codec opus \-\-opus\-kbps 192 \-\-sync
+An Opus, synchronised stream for this run.
+.TP
 .B wfas \-\-server \-\-legacy\-v2
 Serve an old device with WFAS v2, for this run.
+.SS Automation and scripting
+.TP
+.B wfas v3 status \-\-json
+Pairings and stream settings, as JSON.
+.TP
+.B wfas v3 find \-\-timeout 2 \-\-json
+Which paired servers answer now.
+.TP
+.B wfas \-\-client \-\-connect last \-\-json
+Play the server used last; events on stdout.
+.TP
+.B wfas \-\-server \-\-stats 10 \-\-json
+Serve, with counters every 10 seconds.
+.TP
+.B wfas control status
+Ask the running instance how it is doing.
+.TP
+.B wfas v3 doctor \-\-json
+A health check for monitoring.
 .SS Security & pairing
 .TP
 .B wfas \-\-server \-\-qr
@@ -1377,6 +1465,10 @@ Android app:
 WFAS v2 protocol:
 .br
 .I https://github.com/marcomorosi06/wfas\-protocol
+.PP
+Automation guide:
+.br
+.I https://github.com/marcomorosi06/WiFiAudioStreaming\-Desktop/wiki/Automation
 .SH AUTHOR
 Marco Morosi.
 .br
