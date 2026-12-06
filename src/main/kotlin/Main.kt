@@ -2062,13 +2062,21 @@ object NetworkHandler_v1 {
             // Connected, but nothing plays yet (autoplay blocked or still buffering).
             append("function setReady(){if(a.paused){st.textContent='Ready';st.className='status idle';}}")
             append("a.addEventListener('pause',setReady);")
-            // Live edge: a stream that waited for the tap, or fell behind, jumps
-            // to the newest audio instead of playing the backlog late.
-            append("function chase(){if(!a.buffered.length||a.paused)return;")
-            append("  const end=a.buffered.end(a.buffered.length-1);")
-            append("  if(end-a.currentTime>0.6)a.currentTime=Math.max(0,end-0.15);}")
-            append("a.addEventListener('playing',chase);")
-            append("setInterval(chase,500);")
+            // Live edge. A jump is a seek, and a seek makes the browser buffer
+            // again for a while: jumping whenever the player was a little late
+            // (and again on every 'playing') kept it seeking, with a moment of
+            // sound in between. So the player catches up by playing slightly
+            // faster (the browser keeps the pitch), and jumps only to drop a
+            // real backlog: once after the tap, or when more than 3 s behind,
+            // and never twice within 10 s.
+            append("let lastJump=0;")
+            append("function lag(){return a.buffered.length?a.buffered.end(a.buffered.length-1)-a.currentTime:0;}")
+            append("function jumpToEdge(){if(!a.buffered.length)return;lastJump=Date.now();")
+            append("  a.currentTime=Math.max(0,a.buffered.end(a.buffered.length-1)-0.3);}")
+            append("function chase(){if(a.paused||!a.buffered.length)return;const l=lag();")
+            append("  if(l>3&&Date.now()-lastJump>10000){jumpToEdge();return;}")
+            append("  const r=l>0.6?1.08:(l>0.3?1.03:1.0);if(a.playbackRate!==r)a.playbackRate=r;}")
+            append("setInterval(chase,250);")
             append("function setErr(msg){st.textContent=msg;st.className='status error';}")
             append("a.addEventListener('playing',setLive);")
             append("a.addEventListener('waiting',()=>{st.textContent='Buffering\u2026';});")
@@ -2081,7 +2089,8 @@ object NetworkHandler_v1 {
             append("  b.id='tapbtn';")
             append("  b.textContent='\u25b6\ufe0f Tap to listen';")
             append("  b.style.cssText='margin-top:20px;padding:12px 28px;border:none;border-radius:50px;background:#fff;color:#000;font-size:16px;cursor:pointer';")
-            append("  b.onclick=()=>{a.play().then(()=>{b.remove();chase();}).catch(()=>{});};")
+            // What piled up while waiting for the tap is dropped once, here.
+            append("  b.onclick=()=>{if(lag()>0.6)jumpToEdge();a.play().then(()=>b.remove()).catch(()=>{});};")
             append("  document.querySelector('.card').appendChild(b);")
             append("});}")
 
