@@ -813,7 +813,7 @@ Received and lost packets, jitter, buffer and delay; with \-\-json one 'stats' e
 .PP
 See also: wfas \-\-help security, wfas \-\-help server, wfas \-\-help client, wfas \-\-help automation.
 .SH AUTOMATION AND SCRIPTING
-Every command can be driven by a script. With \-\-json, stdout carries one complete JSON object per line (JSON Lines) and nothing else; messages for people go to stderr. A command that ends prints one result object with "command", "status" and, on errors, a stable "error" code and the "exit" code; a server or a client running prints "event" objects as things happen. Usage errors are JSON too when \-\-json is given. "schema" names the version of the output: fields are added, never changed in meaning without a new schema.  The full guide, with recipes for shell, PowerShell, Python, systemd and Home Assistant: https://github.com/marcomorosi06/WiFiAudioStreaming\-Desktop/wiki/Automation
+Every command can be driven by a script. With \-\-json, stdout carries one complete JSON object per line (JSON Lines) and nothing else; messages for people go to stderr. A command that ends prints one result object with "command", "status" and, on errors, a stable "error" code and the "exit" code; a server or a client running prints "event" objects as things happen. Usage errors are JSON too when \-\-json is given. "schema" names the version of the output: fields are added, never changed in meaning without a new schema.  The full guide, with recipes for shell, PowerShell, Python, systemd and Home Assistant: https://github.com/marcomorosi06/WiFiAudioStreaming\-Desktop/blob/master/AUTOMATION.md
 .SS Exit codes
 .PP
 0 done; 1 usage error or not confirmed; 2 not found (no pairing, no server answered, window expired); 3 disconnected; 4 resource error (port in use, engine, storage, audio device); 5 refused by a running instance's control channel.
@@ -1468,7 +1468,7 @@ WFAS v2 protocol:
 .PP
 Automation guide:
 .br
-.I https://github.com/marcomorosi06/WiFiAudioStreaming\-Desktop/wiki/Automation
+.I https://github.com/marcomorosi06/WiFiAudioStreaming\-Desktop/blob/master/AUTOMATION.md
 .SH AUTHOR
 Marco Morosi.
 .br

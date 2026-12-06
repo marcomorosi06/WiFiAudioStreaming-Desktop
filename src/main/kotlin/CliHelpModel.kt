@@ -40,7 +40,7 @@ object CliHelpModel {
     const val TAGLINE = "Stream audio over your local network."
 
     /** The automation guide: scripts, JSON output, exit codes, recipes. */
-    const val AUTOMATION_GUIDE_URL = "https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/wiki/Automation"
+    const val AUTOMATION_GUIDE_URL = "https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/AUTOMATION.md"
 
     val QUICK: List<Pair<String, String>> = listOf(
         "wfas --server"        to "stream this machine's audio",
