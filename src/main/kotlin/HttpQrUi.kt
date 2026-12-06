@@ -174,7 +174,7 @@ fun HttpQrDialog(url: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun HttpQrPlate(url: String, plain: Boolean, onTogglePlain: () -> Unit) {
+internal fun HttpQrPlate(url: String, plain: Boolean, onTogglePlain: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val plate = if (plain) Color.White else lerp(scheme.secondaryContainer, Color.White, 0.93f)
     val palette = remember(scheme) {

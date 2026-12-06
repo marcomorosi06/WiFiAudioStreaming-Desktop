@@ -47,14 +47,12 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Router
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.SpeakerGroup
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Https
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Sync
@@ -80,6 +78,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 private fun isItalian(): Boolean = Locale.getDefault().language == "it"
@@ -88,7 +105,6 @@ data class Bilingual(val en: String, val it: String) {
     fun get(): String = if (isItalian()) it else en
 }
 
-enum class ChangelogAccent { PRIMARY, SECONDARY, TERTIARY }
 
 data class ChangelogItem(
     val icon: ImageVector,
@@ -114,179 +130,99 @@ object Changelog {
             version = "1.3",
             date = Bilingual("November 2026", "Novembre 2026"),
             headline = Bilingual(
-                "WFAS v3: a new protocol built around privacy, with pairing by QR code, code or PIN.",
-                "WFAS v3: un nuovo protocollo pensato per la privacy, con abbinamento tramite QR code, codice o PIN."
+                "Pair your devices once and they just connect. Plus Snapcast and RTP listening, and a new look.",
+                "Abbina i tuoi dispositivi una volta e si connettono da soli. In pi\u00f9 l'ascolto di Snapcast e RTP, e un aspetto nuovo."
             ),
             items = listOf(
                 ChangelogItem(
-                    icon = Icons.Outlined.Shield,
-                    title = Bilingual("WFAS v3, the new default", "WFAS v3, il nuovo predefinito"),
-                    body = Bilingual(
-                        "Devices pair once, and from then on only paired devices can connect. The audio is always encrypted, with keys agreed through a hybrid handshake (X25519 and the post-quantum ML-KEM-768). Servers no longer announce themselves on the network, and the v3 port opens only while it is in use. Its specification still marks it experimental until an independent review.",
-                        "I dispositivi si abbinano una volta, e da lì in poi solo i dispositivi abbinati possono connettersi. L'audio è sempre cifrato, con chiavi concordate tramite un handshake ibrido (X25519 e il post-quantistico ML-KEM-768). I server non si annunciano più sulla rete, e la porta di v3 resta aperta solo mentre serve. La sua specifica lo indica ancora come sperimentale, in attesa di una revisione indipendente."
-                    )
-                ),
-                ChangelogItem(
                     icon = Icons.Outlined.QrCode2,
-                    title = Bilingual("Pair with a QR code, a code or a PIN", "Abbinamento con QR code, codice o PIN"),
+                    title = Bilingual("Pair once, then it just connects", "Abbina una volta, poi si connette da solo"),
                     body = Bilingual(
-                        "The server opens a pairing window for two minutes and one device. With a PIN, both screens then show the same 6-digit code to compare. You can pair a device as a guest, forgotten when it disconnects, and decide whether it may send its microphone.",
-                        "Il server apre una finestra di abbinamento per due minuti e per un dispositivo. Con il PIN, entrambi gli schermi mostrano poi lo stesso codice di 6 cifre da confrontare. Puoi abbinare un dispositivo come ospite, dimenticato quando si disconnette, e decidere se può inviare il suo microfono."
+                        "WFAS v3 is the new way to connect. To add a phone, open Devices and choose Pair a device to this PC: the phone scans the QR, or types the code or the PIN shown here. To listen to another device, paste the code it shows, scan its QR with a webcam, or pick it and type its PIN. After that there is nothing to set up: it connects by itself.",
+                        "WFAS v3 \u00e8 il nuovo modo di connettersi. Per aggiungere un telefono apri Dispositivi e scegli Abbina un dispositivo a questo PC: il telefono inquadra il QR, oppure digita il codice o il PIN mostrati qui. Per ascoltare un altro dispositivo incolla il codice che mostra, inquadra il suo QR con la webcam, oppure sceglilo e digita il suo PIN. Da l\u00ec in poi non c'\u00e8 niente da impostare: si connette da solo."
                     )
                 ),
                 ChangelogItem(
-                    icon = Icons.Outlined.Shield,
-                    title = Bilingual("Pairing that holds up", "Un abbinamento che regge"),
+                    icon = Icons.Outlined.Lock,
+                    title = Bilingual("Only your devices can listen", "Ascoltano solo i tuoi dispositivi"),
                     body = Bilingual(
-                        "Pairing follows the WFAS v3 specification, draft 7 and later. Recorded pairing signals of a label, played again, cannot stop a pairing or raise a false alarm; floods of fake requests from addresses that do not answer cannot keep a PIN window busy; a reply with the wrong key does not stop the real one. The request shows the address it comes from, servers with a PIN window show theirs, and names that would look empty are cleaned. Over IPv4 pairing is accepted only from the local network, and the multicast port takes only multicast audio. A pairing made to listen does not let the server receive this computer's audio. Both devices need WFAS v3 draft 7 or later, as in the 1.3 apps; pairings already made keep working.",
-                        "L'abbinamento segue la specifica WFAS v3, dalla draft 7 in poi. I segnali di abbinamento di un'etichetta registrati e ritrasmessi non possono fermare un abbinamento n\u00e9 dare falsi allarmi; le raffiche di richieste false da indirizzi che non rispondono non possono bloccare una finestra PIN; una risposta con la chiave sbagliata non ferma quella vera. La richiesta mostra l'indirizzo da cui arriva, i server con una finestra PIN mostrano il loro, e i nomi che sembrerebbero vuoti vengono ripuliti. Su IPv4 l'abbinamento \u00e8 accettato solo dalla rete locale, e la porta multicast accetta solo audio multicast. Un abbinamento fatto per ascoltare non permette al server di ricevere l'audio di questo computer. Servono WFAS v3 draft 7 o successive su entrambi i dispositivi, come nelle app 1.3; gli abbinamenti gi\u00e0 fatti continuano a funzionare."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.VpnKey,
-                    title = Bilingual("Draft 8: safer groups and pairs", "Draft 8: gruppi e abbinamenti pi\u00f9 sicuri"),
-                    body = Bilingual(
-                        "WFAS v3 follows draft 8 of its specification. A device that joins a multicast group can no longer decrypt the audio sent before it joined, nor ask for it again, and groups use only addresses of the local network. A pairing whose keys turn out to be in use somewhere else stops at once: its session closes and it connects again only after you pair it anew. Every change to the stored keys is written before anything that depends on it leaves this computer; if it cannot be written, v3 stops and says so instead of going on. Works with devices on draft 7; pairings already made keep working.",
-                        "WFAS v3 segue la draft 8 della sua specifica. Un dispositivo che entra in un gruppo multicast non pu\u00f2 pi\u00f9 decifrare l'audio inviato prima del suo ingresso, n\u00e9 chiederlo di nuovo, e i gruppi usano solo indirizzi della rete locale. Un abbinamento le cui chiavi risultano in uso altrove si ferma subito: la sua sessione si chiude e si riconnette solo dopo un nuovo abbinamento. Ogni modifica alle chiavi salvate viene scritta prima che esca da questo computer qualcosa che ne dipende; se non si riesce a scriverla, v3 si ferma e lo dice invece di continuare. Funziona con i dispositivi alla draft 7; gli abbinamenti gi\u00e0 fatti continuano a funzionare."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.Usb,
-                    title = Bilingual("The USB cable, made for WFAS v3", "Il cavo USB, fatto per WFAS v3"),
-                    body = Bilingual(
-                        "With USB on, WFAS v3 uses the cable only: it neither sends nor listens over Wi-Fi, and while the cable is not up it waits for it and says what to do, with a way back to Wi-Fi in one click. Once on, the cable stands above your servers with its state, the connection follows it within a few seconds when tethering is turned on or off, and a session on the cable says so. The phone is recognised on Linux by its driver (names like enx... included) and on macOS by its hardware port. With USB off, a phone on the cable is still found.",
-                        "Con USB attivo, WFAS v3 usa solo il cavo: non invia e non ascolta sul Wi-Fi, e finch\u00e9 il cavo non \u00e8 attivo lo aspetta e dice cosa fare, con un clic per tornare al Wi-Fi. Una volta attivo, il cavo sta sopra i tuoi server con il suo stato, la connessione lo segue in pochi secondi quando il tethering si accende o si spegne, e una sessione sul cavo lo dice. Il telefono viene riconosciuto su Linux dal suo driver (anche con nomi come enx...) e su macOS dalla sua porta hardware. Con USB spento, un telefono sul cavo viene trovato comunque."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.GraphicEq,
-                    title = Bilingual("No more cuts with games on Linux", "Niente pi\u00f9 tagli con i giochi su Linux"),
-                    body = Bilingual(
-                        "On Linux the capture took the latency of the sound server for audio left behind and threw away about 45 ms every 2 seconds whenever a program asked for a large PipeWire buffer, as games under Proton or Wine do: a glitch every 2 s on every client, while a browser played clean. That latency is now learned and left alone; audio that really piles up is still dropped, once. The start of a capture no longer throws away up to a second either, and on every client a jump left in the sound now fades over 2 ms instead of clicking. Under load each block is also stamped with when it was captured, not when the busy capture thread got it, so the client no longer cuts and pads around it. The sound server now keeps up to 500 ms for the capture instead of 40 ms, less than one buffer of a game, so it no longer throws audio away when the capture is a little late.",
-                        "Su Linux la cattura scambiava la latenza del server audio per audio rimasto indietro e buttava via circa 45 ms ogni 2 secondi quando un programma chiedeva un buffer PipeWire grande, come fanno i giochi con Proton o Wine: un difetto ogni 2 s su ogni client, mentre un browser suonava pulito. Ora quella latenza viene riconosciuta e lasciata stare; l'audio che si accumula davvero viene ancora scartato, una volta. Anche l'avvio della cattura non butta pi\u00f9 via fino a un secondo, e su ogni client un salto rimasto nel suono ora sfuma in 2 ms invece di fare clic. Sotto carico ogni blocco porta anche l'istante in cui \u00e8 stato catturato, non quello in cui il thread di cattura l'ha preso, cos\u00ec il client non taglia e non riempie pi\u00f9 attorno a esso. Il server audio ora tiene fino a 500 ms per la cattura invece di 40 ms, meno di un buffer di un gioco, cos\u00ec non butta pi\u00f9 audio quando la cattura tarda un poco."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.GraphicEq,
-                    title = Bilingual("Every server control", "Tutti i controlli del server"),
-                    body = Bilingual(
-                        "Uncompressed PCM or Opus at the bitrate you choose, latency, synchronised playback across clients (at the cost of a little more delay), multicast, the clients' microphone and whether new devices are accepted. Most changes apply while streaming.",
-                        "PCM non compresso oppure Opus al bitrate che scegli, latenza, riproduzione sincronizzata tra i client (al costo di un po' di ritardo in più), multicast, microfono dei client e accettazione di nuovi dispositivi. La maggior parte delle modifiche vale anche durante lo streaming."
+                        "Only the devices you paired can connect, and the audio is always encrypted. Someone just visiting can be paired as a guest: they listen, and are forgotten when they disconnect.",
+                        "Possono connettersi solo i dispositivi che hai abbinato, e l'audio \u00e8 sempre cifrato. Chi \u00e8 solo di passaggio pu\u00f2 essere abbinato come ospite: ascolta, e viene dimenticato quando si disconnette."
                     )
                 ),
                 ChangelogItem(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = Bilingual("Plug and play, with room to tune", "Pronto all'uso, con spazio per regolare"),
+                    title = Bilingual("Pick how it sounds in one click", "Scegli come suona con un clic"),
                     body = Bilingual(
-                        "Paste or scan the server's code and the rest happens by itself: the pairing starts, and once done this PC connects and plays. With a PIN, the only server nearby is chosen for you and the eighth digit starts the pairing. On the server, four presets (Hi-Fi, Balanced, Low latency, All together) set the sound in one click; codec, bitrate, packets, latency, sync and who can connect are one fold away.",
-                        "Incolla o inquadra il codice del server e il resto avviene da solo: l'abbinamento parte e, appena concluso, questo PC si connette e riproduce. Con il PIN, l'unico server vicino viene scelto per te e l'ottava cifra avvia l'abbinamento. Sul server, quattro preset (Hi-Fi, Bilanciato, Bassa latenza, Tutti insieme) impostano il suono con un clic; codec, bitrate, pacchetti, latenza, sincronia e chi può connettersi sono a una piega di distanza."
+                        "Hi-Fi, Balanced, Low latency or All together, with every room in sync. Each one sets everything for you; the details are still there if you want them.",
+                        "Hi-Fi, Bilanciato, Bassa latenza o Tutti insieme, con tutte le stanze in sincronia. Ognuno imposta tutto per te; i dettagli ci sono ancora, se ti servono."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.Cast,
+                    title = Bilingual("Listen to Snapcast and RTP", "Ascolta Snapcast e RTP"),
+                    body = Bilingual(
+                        "Listen now plays more than WFAS. Snapcast servers on your network show up in the list, or you add one by address. An RTP stream from VLC, ffmpeg or a hardware sender plays once you paste its SDP.",
+                        "Ascolta ora riproduce pi\u00f9 di WFAS. I server Snapcast della tua rete compaiono nell'elenco, oppure ne aggiungi uno con l'indirizzo. Un flusso RTP da VLC, ffmpeg o un trasmettitore hardware parte appena incolli il suo SDP."
                     )
                 ),
                 ChangelogItem(
                     icon = Icons.Outlined.Palette,
-                    title = Bilingual("A new look and a new icon", "Un aspetto e un'icona nuovi"),
+                    title = Bilingual("A new look", "Un aspetto nuovo"),
                     body = Bilingual(
-                        "A rail on the left with Stream, Devices and Settings, as in WiFi Screen Streaming; the paired devices on their own page; settings in two rounded panes; questions drawn inside the window rather than as popups, with the safe answer first. And a new headphones icon.",
-                        "Una barra a sinistra con Stream, Dispositivi e Impostazioni, come in WiFi Screen Streaming; i dispositivi abbinati su una pagina loro; le impostazioni in due pannelli arrotondati; le domande disegnate dentro la finestra invece che come popup, con la risposta sicura per prima. E una nuova icona con le cuffie."
+                        "Send and Listen on a rail on the left, your paired devices on a page of their own, settings in two clear panes and a new headphones icon. The welcome screen and What's new now use the whole window.",
+                        "Invia e Ascolta in una barra a sinistra, i dispositivi abbinati su una pagina tutta loro, le impostazioni in due pannelli chiari e una nuova icona con le cuffie. Il benvenuto e le Novit\u00e0 ora usano tutta la finestra."
                     )
                 ),
                 ChangelogItem(
-                    icon = Icons.Outlined.Router,
-                    title = Bilingual("IPv6-only networks too", "Anche sulle reti solo IPv6"),
+                    icon = Icons.Outlined.OpenInBrowser,
+                    title = Bilingual("Listen in a browser with a QR code", "Ascolta nel browser con un QR code"),
                     body = Bilingual(
-                        "Where the network has no IPv4, WFAS v3 now works over IPv6: probes and pairing beacons go to the link's all-nodes address (ff02::1), multicast uses a link-scope group, and nothing ever leaves the local link. The v3 port only listens to devices on that same link, so nothing from the Internet reaches it even with a public IPv6 address. Networks with IPv4 work exactly as before.",
-                        "Dove la rete non ha IPv4, WFAS v3 ora funziona su IPv6: le richieste di ricerca e i segnali di abbinamento vanno all'indirizzo di tutti i nodi del collegamento (ff02::1), il multicast usa un gruppo limitato al collegamento, e nulla esce mai dalla rete locale. La porta di v3 ascolta solo i dispositivi di quello stesso collegamento, quindi da Internet non arriva nulla nemmeno con un indirizzo IPv6 pubblico. Le reti con IPv4 funzionano esattamente come prima."
+                        "With the HTTP stream on, show its QR code: anyone on the same Wi-Fi scans it with the phone camera and listens in the browser, with no app to install.",
+                        "Con lo stream HTTP attivo, mostra il suo QR code: chiunque sia sulla stessa Wi-Fi lo inquadra con la fotocamera del telefono e ascolta nel browser, senza installare nessuna app."
                     )
                 ),
                 ChangelogItem(
-                    icon = Icons.Outlined.Visibility,
-                    title = Bilingual("Send and Listen on the rail, a clearer client", "Invia e Ascolta nella barra, un client più chiaro"),
+                    icon = Icons.Outlined.Usb,
+                    title = Bilingual("The USB cable works with WFAS v3", "Il cavo USB funziona con WFAS v3"),
                     body = Bilingual(
-                        "The role of this computer is chosen on the left rail, Send above Listen, and every card of the main screen has the new look. As a client, your v3 servers come first; the other ways in sit below, folded and labelled: connect by address (v3 first, v2 only if you say so), the USB cable (it works with v3 too: the cable is a network link) and the older WFAS v2 devices. On the server, unicast or multicast and the latency are chosen right next to the presets. With v3 that latency holds for everyone who listens; the one in the settings is for v2 and RTP. Changing it while playing no longer restarts the sound. The window opens in the mode you used last, Send or Listen. Every colour of the window follows the one chosen in the settings; the Material colours switch in Appearance gives each section a colour of its own.",
-                        "Il ruolo di questo computer si sceglie nella barra a sinistra, Invia sopra Ascolta, e ogni scheda della schermata principale ha il nuovo aspetto. Come client, i tuoi server v3 vengono per primi; gli altri modi stanno sotto, ripiegati e con un nome chiaro: collegarsi con l'indirizzo (prima v3, v2 solo se lo dici tu), il cavo USB (funziona anche con v3: il cavo è un collegamento di rete) e i vecchi dispositivi WFAS v2. Sul server, unicast o multicast e la latenza si scelgono subito accanto ai preset. Con la v3 quella latenza vale per tutti quelli che ascoltano; quella nelle impostazioni è per v2 e RTP. Cambiarla mentre suona non fa più ripartire l'audio. La finestra si apre nella modalità usata l'ultima volta, Invia o Ascolta. Ogni colore della finestra segue quello scelto nelle impostazioni; l'interruttore Colori Material in Aspetto dà a ogni sezione un colore suo."
+                        "Plug in the phone and turn on USB tethering: the app finds it and follows the cable by itself.",
+                        "Collega il telefono e attiva il tethering USB: l'app lo trova e segue il cavo da sola."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.GraphicEq,
+                    title = Bilingual("Smoother sound on Linux", "Audio pi\u00f9 fluido su Linux"),
+                    body = Bilingual(
+                        "No more short cuts every couple of seconds while a game is running.",
+                        "Niente pi\u00f9 brevi interruzioni ogni paio di secondi mentre gira un gioco."
                     )
                 ),
                 ChangelogItem(
                     icon = Icons.Outlined.History,
-                    title = Bilingual("WFAS v2 stays, as legacy", "WFAS v2 resta, come legacy"),
+                    title = Bilingual("Older devices still work", "I dispositivi vecchi funzionano ancora"),
                     body = Bilingual(
-                        "WFAS v2 is off by default and can be turned back on in the settings for devices that do not have v3 yet; only one of the two is on at a time. In the device list v2 servers carry a small badge, and the app tells you before connecting to one. With v3 on, the settings show only what v3 uses: the ones for v2 sit together under Older devices (WFAS v2).",
-                        "WFAS v2 è disattivato di default e si può riattivare nelle impostazioni per i dispositivi che non hanno ancora v3; è attivo uno solo dei due alla volta. Nell'elenco dei dispositivi i server v2 hanno un piccolo segnalino, e l'app te lo dice prima di connetterti a uno di loro. Con v3 attivo, le impostazioni mostrano solo ciò che v3 usa: quelle di v2 stanno insieme in Dispositivi vecchi (WFAS v2)."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.Lock,
-                    title = Bilingual("Your keys stay with you", "Le tue chiavi restano tue"),
-                    body = Bilingual(
-                        "The v3 keys and pairings are kept only on this device, encrypted with a key held in the system credential store. They are never sent anywhere else, and you can erase them at any time. They live in the local, non-roaming folder of this computer (records of an earlier 1.3 build are moved there once) and are left out of Time Machine; on Windows only your account can open them. If the key or the device record is missing while pairings exist, nothing is overwritten and the app says so.",
-                        "Le chiavi e gli abbinamenti di v3 restano solo su questo dispositivo, cifrati con una chiave custodita dall'archivio credenziali del sistema. Non vengono mai inviati altrove, e puoi cancellarli in qualsiasi momento. Stanno nella cartella locale, non sincronizzata, di questo computer (i dati di una build 1.3 precedente vi vengono spostati una volta) e sono esclusi da Time Machine; su Windows solo il tuo account pu\u00f2 aprirli. Se mancano la chiave o il record del dispositivo mentre esistono abbinamenti, non viene sovrascritto nulla e l'app lo dice."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.SpeakerGroup,
-                    title = Bilingual("New connection sounds", "Nuovi suoni di connessione"),
-                    body = Bilingual(
-                        "New sounds for connecting and disconnecting. They are free, with no restriction on use.",
-                        "Nuovi suoni per la connessione e la disconnessione. Sono liberi, senza alcun vincolo d'uso."
+                        "For a device that does not have WFAS v3 yet, turn WFAS v2 back on in Settings.",
+                        "Per un dispositivo che non ha ancora WFAS v3, riattiva WFAS v2 nelle impostazioni."
                     )
                 ),
                 ChangelogItem(
                     icon = Icons.Outlined.Terminal,
-                    title = Bilingual("Command line", "Riga di comando"),
+                    title = Bilingual("The wfas command, ready for scripts", "Il comando wfas, pronto per gli script"),
                     body = Bilingual(
-                        "'wfas v3' pairs, lists and removes devices; 'wfas v3 pair' asks for the code on the terminal, so that it stays out of the shell history. 'wfas --server' and 'wfas --client' use WFAS v3, and '--legacy-v2' runs a single session with the old protocol.",
-                        "'wfas v3' abbina, elenca e rimuove i dispositivi; 'wfas v3 pair' chiede il codice nel terminale, cos\u00ec resta fuori dalla cronologia della shell. 'wfas --server' e 'wfas --client' usano WFAS v3, e '--legacy-v2' avvia una singola sessione con il vecchio protocollo."
+                        "Pair and connect from the terminal too. For scripts, 'wfas --help automation' explains everything.",
+                        "Abbina e connettiti anche dal terminale. Per gli script, 'wfas --help automation' spiega tutto."
                     )
                 ),
                 ChangelogItem(
-                    icon = Icons.Outlined.Terminal,
-                    title = Bilingual("A command line for scripts", "Una riga di comando per gli script"),
+                    icon = Icons.Outlined.PhoneAndroid,
+                    title = Bilingual("Update the Android app too", "Aggiorna anche l'app Android"),
                     body = Bilingual(
-                        "'wfas v3 find' tells which paired servers answer and where; 'wfas v3 doctor' checks what WFAS v3 needs on this computer and says how to fix it. With --json every command writes JSON Lines with stable error codes and documented exit codes, usage errors included. 'wfas --server' takes --codec, --opus-kbps, --opus-frame and --sync for one run, --stats prints the session counters, 'wfas --client --connect last' plays the server used last, and 'wfas v3 pair -' reads the code from stdin. 'wfas control status' now says who is connected with WFAS v3. A full guide: 'wfas --help automation'.",
-                        "'wfas v3 find' dice quali server abbinati rispondono e dove; 'wfas v3 doctor' controlla cosa serve a WFAS v3 su questo computer e come sistemarlo. Con --json ogni comando scrive JSON Lines con codici di errore stabili e codici di uscita documentati, errori di sintassi compresi. 'wfas --server' accetta --codec, --opus-kbps, --opus-frame e --sync per una singola esecuzione, --stats stampa i contatori della sessione, 'wfas --client --connect last' riproduce il server usato per ultimo e 'wfas v3 pair -' legge il codice da stdin. 'wfas control status' ora dice chi \u00e8 connesso con WFAS v3. Una guida completa: 'wfas --help automation'."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.QrCode2,
-                    title = Bilingual("Listen in a browser with a QR code", "Ascolta nel browser con un QR code"),
-                    body = Bilingual(
-                        "When the HTTP stream is on, its banner has a QR code button. Anyone on the same network scans the code with a phone camera and listens in the browser, with no app and nothing to type. Click the code for a plain black and white version.",
-                        "Quando lo stream HTTP \u00e8 attivo, il suo banner ha un pulsante con il QR code. Chiunque sia sulla stessa rete lo inquadra con la fotocamera del telefono e ascolta nel browser, senza app e senza digitare nulla. Clicca il codice per la versione in bianco e nero."
-                    )
-                )
-            )
-        ),
-        ChangelogEntry(
-            version = "1.2.1",
-            date = Bilingual("November 2026", "Novembre 2026"),
-            headline = Bilingual(
-                "Clearer information on what is protected, plus general improvements.",
-                "Informazioni più chiare su cosa è protetto, e miglioramenti generali."
-            ),
-            items = listOf(
-                ChangelogItem(
-                    icon = Icons.Outlined.Shield,
-                    title = Bilingual("Know what is protected", "Sai cosa è protetto"),
-                    body = Bilingual(
-                        "The key, QR pairing and encryption apply to WFAS. With one of them set and RTP, HTTP, DLNA or Snapcast enabled, the app now asks before starting the server: keep only WFAS, continue, or cancel. The command line shows a notice.",
-                        "La chiave, il pairing QR e la cifratura valgono per WFAS. Se ne hai impostato uno e sono attivi RTP, HTTP, DLNA o Snapcast, ora l'app chiede prima di avviare il server: tieni solo WFAS, continua o annulla. La riga di comando mostra un avviso."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.Lock,
-                    title = Bilingual("Encryption on by default", "Cifratura attiva di default"),
-                    body = Bilingual(
-                        "Encryption is now on by default. Setups already in Key mode keep their setting.",
-                        "La cifratura ora è attiva di default. Le configurazioni già in modalità Chiave mantengono la loro impostazione."
-                    )
-                ),
-                ChangelogItem(
-                    icon = Icons.Outlined.VpnKey,
-                    title = Bilingual("Under the hood", "Sotto il cofano"),
-                    body = Bilingual(
-                        "Stability and reliability improvements across the app, and updated libraries.",
-                        "Miglioramenti di stabilità e affidabilità in tutta l'app, e librerie aggiornate."
-                    )
+                        "WFAS v3 needs version 1.3 on both sides. Update the Android app as well.",
+                        "WFAS v3 richiede la versione 1.3 su entrambi i lati. Aggiorna anche l'app Android."
+                    ),
+                    linkLabel = Bilingual("Open on GitHub", "Apri su GitHub"),
+                    linkUrl = ANDROID_RELEASES_URL
                 )
             )
         ),
@@ -447,115 +383,109 @@ object Changelog {
     val latest: ChangelogEntry get() = entries.first()
 }
 
-private val whatsNewTitle = Bilingual("What's new", "Novità")
+private val whatsNewTitle = Bilingual("What's new", "Novit\u00e0")
 private val versionHistoryTitle = Bilingual("Version history", "Cronologia versioni")
 private val continueLabel = Bilingual("Continue", "Continua")
 private val closeLabel = Bilingual("Close", "Chiudi")
+private val versionLabel = Bilingual("Version %s", "Versione %s")
+private val latestLabel = Bilingual("Latest", "Ultima")
+private val backToLatestLabel = Bilingual("Back to the latest version", "Torna all'ultima versione")
+private val qrLabel = Bilingual("QR code", "QR code")
+private val enterHint = Bilingual("or press Enter", "oppure premi Invio")
 
+/**
+ * What changed, laid out for a computer window: the versions on the left as
+ * a list, the chosen one on the right with its changes two by two. A narrow
+ * window gets one column and the versions in a dialog. Enter continues.
+ */
 @Composable
 fun ChangelogScreen(
     visible: Boolean,
     standalone: Boolean,
     onContinue: () -> Unit
 ) {
+    var shown by remember { mutableStateOf(Changelog.latest) }
+    var showHistory by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(visible) {
+        if (visible) {
+            shown = Changelog.latest
+            delay(60)
+            runCatching { focus.requestFocus() }
+        }
+    }
+
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(400)) + scaleIn(initialScale = 0.92f),
-        exit = fadeOut(animationSpec = tween(300)) + scaleOut(targetScale = 0.92f)
+        enter = fadeIn(animationSpec = tween(320)),
+        exit = fadeOut(animationSpec = tween(220))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(MaterialTheme.colorScheme.background)
+                // Preview: the screen takes Enter before any focused child,
+                // so a focused version row cannot swallow it.
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                        onContinue(); true
+                    } else false
+                }
+                .focusRequester(focus)
+                .focusable()
+                .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 480.dp)
-                    .fillMaxHeight()
-                    .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                ChangelogBody(
-                    modifier = Modifier.weight(1f),
-                    onContinue = if (standalone) onContinue else null
-                )
-
-                if (!standalone) {
-                    Button(
-                        onClick = onContinue,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp)
-                    ) {
-                        Text(continueLabel.get())
+            BoxWithConstraints(Modifier.widthIn(max = 1180.dp).fillMaxSize()) {
+                if (maxWidth >= 860.dp) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ScrollPane(Modifier.width(300.dp).fillMaxHeight()) {
+                            Overline(versionHistoryTitle.get())
+                            Changelog.entries.forEach { entry ->
+                                val isLatest = entry == Changelog.latest
+                                ListRow(
+                                    title = versionLabel.get().format(entry.version),
+                                    detail = entry.date.get(),
+                                    selected = entry == shown,
+                                    onClick = { shown = entry },
+                                    leading = {
+                                        Box(
+                                            Modifier.size(36.dp).clip(CircleShape).background(
+                                                if (isLatest) MaterialTheme.colorScheme.primaryContainer else tileColor()
+                                            ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                if (isLatest) Icons.Outlined.NewReleases else Icons.Outlined.History,
+                                                contentDescription = null,
+                                                tint = if (isLatest) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        ChangelogDetail(
+                            entry = shown,
+                            wide = true,
+                            onLatest = { shown = Changelog.latest },
+                            onHistory = null,
+                            onContinue = onContinue,
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        )
                     }
+                } else {
+                    ChangelogDetail(
+                        entry = shown,
+                        wide = false,
+                        onLatest = { shown = Changelog.latest },
+                        onHistory = { showHistory = true },
+                        onContinue = onContinue,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChangelogBody(
-    modifier: Modifier = Modifier,
-    onContinue: (() -> Unit)?
-) {
-    var shown by remember { mutableStateOf(Changelog.latest) }
-    var showHistory by remember { mutableStateOf(false) }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 24.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = whatsNewTitle.get(),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "v${shown.version} · ${shown.date.get()}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = { showHistory = true }) {
-                Icon(
-                    imageVector = Icons.Outlined.History,
-                    contentDescription = versionHistoryTitle.get()
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = shown.headline.get(),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            shown.items.forEachIndexed { i, item -> ChangelogItemCard(item, accentForIndex(i)) }
-            Spacer(modifier = Modifier.height(4.dp))
-        }
-
-        if (onContinue != null) {
-            Button(
-                onClick = onContinue,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp)
-            ) {
-                Text(continueLabel.get())
             }
         }
     }
@@ -571,70 +501,143 @@ private fun ChangelogBody(
     }
 }
 
-private fun accentForIndex(i: Int): ChangelogAccent = when (i % 3) {
-    0 -> ChangelogAccent.PRIMARY
-    1 -> ChangelogAccent.SECONDARY
-    else -> ChangelogAccent.TERTIARY
-}
-
+/** One version: its number and date, its headline, its changes, and the way on. */
 @Composable
-private fun ChangelogItemCard(item: ChangelogItem, accent: ChangelogAccent) {
-    val cs = MaterialTheme.colorScheme
-    val (container, onContainer, badge, onBadge) = when (accent) {
-        ChangelogAccent.PRIMARY -> listOf(cs.primaryContainer, cs.onPrimaryContainer, cs.primary, cs.onPrimary)
-        ChangelogAccent.SECONDARY -> listOf(cs.secondaryContainer, cs.onSecondaryContainer, cs.secondary, cs.onSecondary)
-        ChangelogAccent.TERTIARY -> listOf(cs.tertiaryContainer, cs.onTertiaryContainer, cs.tertiary, cs.onTertiary)
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = container
-    ) {
-        Row(
-            modifier = Modifier.padding(18.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(badge),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = null,
-                    tint = onBadge,
-                    modifier = Modifier.size(28.dp)
+private fun ChangelogDetail(
+    entry: ChangelogEntry,
+    wide: Boolean,
+    onLatest: () -> Unit,
+    onHistory: (() -> Unit)?,
+    onContinue: () -> Unit,
+    modifier: Modifier
+) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(entry) { scroll.scrollTo(0) }
+    Surface(modifier, shape = RoundedCornerShape(24.dp), color = paneColor()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(scroll).padding(if (wide) 32.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Overline(whatsNewTitle.get(), color = MaterialTheme.colorScheme.primary, modifier = Modifier.offset(x = (-4).dp, y = (-10).dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    versionLabel.get().format(entry.version),
+                                    style = if (wide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (entry == Changelog.latest) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        latestLabel.get(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Hint(entry.date.get())
+                        }
+                        if (onHistory != null) {
+                            IconButton(onClick = onHistory) {
+                                Icon(Icons.Outlined.History, contentDescription = versionHistoryTitle.get())
+                            }
+                        }
+                    }
+                    Text(
+                        entry.headline.get(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (entry != Changelog.latest) {
+                        TextButton(onClick = onLatest, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                            Text(backToLatestLabel.get())
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val columns = if (maxWidth >= 640.dp) 2 else 1
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            entry.items.chunked(columns).forEach { row ->
+                                Row(
+                                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    row.forEach { item ->
+                                        ChangelogItemCard(item, Modifier.weight(1f).fillMaxHeight())
+                                    }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalScrollbar(
+                    rememberScrollbarAdapter(scroll),
+                    Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 18.dp)
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                Hint(enterHint.get())
+                Spacer(Modifier.width(14.dp))
+                Button(onClick = onContinue, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)) {
+                    Text(continueLabel.get())
+                }
+            }
+        }
+    }
+}
+
+/** One change: its icon, title and text, and a link with its QR code if it has one. */
+@Composable
+private fun ChangelogItemCard(item: ChangelogItem, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    var showQr by remember { mutableStateOf(false) }
+    Panel(modifier, corner = 20.dp) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(item.icon, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(14.dp))
                 Text(
-                    text = item.title.get(),
+                    item.title.get(),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = onContainer
+                    fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = item.body.get(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = onContainer.copy(alpha = 0.85f)
-                )
-                if (item.linkUrl != null && item.linkLabel != null) {
-                    TextButton(
-                        onClick = { runCatching { openUrl(item.linkUrl) } },
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Text(
-                            item.linkLabel.get(),
-                            color = onContainer,
-                            fontWeight = FontWeight.Bold
-                        )
+            }
+            Text(item.body.get(), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            if (item.linkUrl != null && item.linkLabel != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { runCatching { openUrl(item.linkUrl) } }) {
+                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(item.linkLabel.get())
+                    }
+                    TextButton(onClick = { showQr = true }) {
+                        Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(qrLabel.get())
                     }
                 }
             }
         }
+    }
+    if (showQr && item.linkUrl != null) {
+        LinkQrDialog(
+            links = listOf(QrLink(item.linkLabel?.get() ?: item.linkUrl, item.linkUrl)),
+            onDismiss = { showQr = false }
+        )
     }
 }
 

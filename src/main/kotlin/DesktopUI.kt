@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -875,6 +876,16 @@ fun VirtualDriverBanner(status: VirtualDriverStatus.Missing) {
 // ==               SCHERMATA IMPOSTAZIONI                        ==
 // =================================================================
 
+/** Where the Android app can be downloaded: the website first, GitHub second. */
+private const val ANDROID_SITE_URL = "https://www.marcomorosi.eu/wifi-audio-streaming/download/"
+private const val ANDROID_GITHUB_URL = "https://github.com/marcomorosi06/WiFiAudioStreaming-Android/releases"
+
+/**
+ * The first screen of the app, laid out for a computer window: the app and
+ * the way in on the left, the optional set-up on the right. A narrow or
+ * short window gets one column. Enter starts.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WelcomeScreen(
     visible: Boolean,
@@ -885,252 +896,259 @@ fun WelcomeScreen(
     var cliInstallResult by remember { mutableStateOf<CliPathInstaller.InstallResult?>(null) }
     var cliInstalling by remember { mutableStateOf(false) }
     var showPrivacyDetail by remember { mutableStateOf(false) }
+    var showAndroidQr by remember { mutableStateOf(false) }
     val welcomeScope = rememberCoroutineScope()
+
+    // Enter starts: the screen takes the keyboard while it is shown.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(visible) {
+        if (visible) { delay(60); runCatching { focus.requestFocus() } }
+    }
+
+    // install() can block on the macOS password dialog: never on the UI thread.
+    fun installCli() {
+        welcomeScope.launch(Dispatchers.IO) {
+            cliInstalling = true
+            try {
+                cliInstallResult = CliPathInstaller.install()
+                    .takeUnless { it is CliPathInstaller.InstallResult.Cancelled }
+            } finally {
+                cliInstalling = false
+            }
+        }
+    }
+
+    val setup: @Composable ColumnScope.() -> Unit = {
+        PaneTitle(stringResource("welcome_setup_title"), stringResource("welcome_setup_hint"))
+        Spacer(Modifier.height(6.dp))
+
+        WelcomeSection(
+            icon = Icons.Outlined.PhoneAndroid,
+            title = stringResource("welcome_android_title"),
+            body = stringResource("welcome_android_body"),
+            below = {
+                TextButton(onClick = { showAndroidQr = true }) {
+                    Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource("welcome_qr_btn"))
+                }
+            }
+        ) {
+            Button(onClick = { openUrl(ANDROID_SITE_URL) }) {
+                Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource("welcome_website_btn"))
+            }
+            OutlinedButton(onClick = { openUrl(ANDROID_GITHUB_URL) }) {
+                Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource("welcome_android_btn"))
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+
+        WelcomeSection(
+            icon = Icons.Outlined.Terminal,
+            title = stringResource("welcome_cli_title"),
+            body = stringResource("welcome_cli_body")
+        ) {
+            when (cliInstallResult) {
+                is CliPathInstaller.InstallResult.Success -> {
+                    FilledTonalButton(
+                        onClick = {},
+                        enabled = false,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    ) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource("cli_install_success_title"))
+                    }
+                }
+                is CliPathInstaller.InstallResult.Failure -> {
+                    OutlinedButton(
+                        enabled = !cliInstalling,
+                        onClick = { installCli() },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                    ) {
+                        if (cliInstalling) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.ErrorOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource("cli_install_failure_title"))
+                    }
+                }
+                // A cancelled password dialog is mapped back to null above,
+                // so it is never stored; listed to keep the when exhaustive.
+                is CliPathInstaller.InstallResult.Cancelled, null -> {
+                    FilledTonalButton(enabled = !cliInstalling, onClick = { installCli() }) {
+                        if (cliInstalling) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource("welcome_cli_btn"))
+                    }
+                }
+            }
+            TextButton(onClick = { openUrl(CliHelpModel.AUTOMATION_GUIDE_URL) }) {
+                Text(stringResource("welcome_cli_guide"))
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+
+        WelcomeSection(
+            icon = if (autoUpdateEnabled) Icons.Outlined.CloudSync else Icons.Outlined.CloudOff,
+            title = stringResource("welcome_privacy_title"),
+            body = stringResource("welcome_privacy_desc"),
+            trailing = { Switch(checked = autoUpdateEnabled, onCheckedChange = onAutoUpdateChange) },
+            below = {
+                Text(
+                    text = stringResource(if (autoUpdateEnabled) "welcome_privacy_on" else "welcome_privacy_off"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (autoUpdateEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AnimatedVisibility(visible = showPrivacyDetail) {
+                    Text(
+                        text = stringResource("welcome_privacy_detail"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                TextButton(onClick = { showPrivacyDetail = !showPrivacyDetail }) {
+                    Text(stringResource(if (showPrivacyDetail) "less_details" else "more_details"))
+                }
+            }
+        )
+    }
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(400)) + scaleIn(initialScale = 0.92f),
-        exit  = fadeOut(animationSpec = tween(300)) + scaleOut(targetScale = 0.92f)
+        enter = fadeIn(animationSpec = tween(320)),
+        exit = fadeOut(animationSpec = tween(220))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(MaterialTheme.colorScheme.background)
+                // The key handler sits before the focus target, so it sees
+                // the keys of the screen and of anything focused inside it.
+                .onKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                        onDismiss(); true
+                    } else false
+                }
+                .focusRequester(focus)
+                .focusable()
+                .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 480.dp)
-                    .fillMaxHeight()
-                    .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    Icon(
-                        Icons.Outlined.WifiTethering,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-
-                    Text(
-                        text = stringResource("welcome_title"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = stringResource("welcome_thanks"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    HorizontalDivider()
-
-                    KitCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(stringResource("welcome_android_title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                            Text(
-                                text = stringResource("welcome_android_body"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = { openUrl("https://www.marcomorosi.eu/wifi-audio-streaming/download/") },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource("welcome_website_btn"))
-                            }
-                            FilledTonalButton(
-                                onClick = { openUrl("https://github.com/marcomorosi06/WiFiAudioStreaming-Android/releases") },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource("welcome_android_btn"))
-                            }
-                        }
+            BoxWithConstraints(Modifier.widthIn(max = 1180.dp).fillMaxSize()) {
+                // Two panes only when the left one fits without scrolling.
+                // Read here: inside Row the receiver of maxWidth is not implicit.
+                val introWidth = (maxWidth * 0.36f).coerceIn(340.dp, 420.dp)
+                if (maxWidth >= 860.dp && maxHeight >= 540.dp) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        WelcomeIntro(Modifier.width(introWidth).fillMaxHeight(), compact = false, onStart = onDismiss)
+                        ScrollPane(Modifier.weight(1f).fillMaxHeight(), content = setup)
                     }
-
-                    KitCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Outlined.Terminal, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(stringResource("welcome_cli_title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                            Text(
-                                text = stringResource("welcome_cli_body"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            val installResult = cliInstallResult
-                            when (installResult) {
-                                is CliPathInstaller.InstallResult.Success -> {
-                                    FilledTonalButton(
-                                        onClick = {},
-                                        enabled = false,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            disabledContentColor   = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    ) {
-                                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(stringResource("cli_install_success_title"))
-                                    }
-                                }
-                                is CliPathInstaller.InstallResult.Failure -> {
-                                    OutlinedButton(
-                                        enabled = !cliInstalling,
-                                        // install() can block on the macOS password
-                                        // dialog: never run it on the UI thread.
-                                        onClick = {
-                                            welcomeScope.launch(Dispatchers.IO) {
-                                                cliInstalling = true
-                                                try {
-                                                    cliInstallResult = CliPathInstaller.install()
-                                                        .takeUnless { it is CliPathInstaller.InstallResult.Cancelled }
-                                                } finally {
-                                                    cliInstalling = false
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = MaterialTheme.colorScheme.error
-                                        ),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error)
-                                    ) {
-                                        if (cliInstalling) {
-                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        } else {
-                                            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(stringResource("cli_install_failure_title"))
-                                    }
-                                }
-                                // A cancelled password dialog is mapped back to null
-                                // above, so this state is never stored; listed only
-                                // to keep the when exhaustive.
-                                is CliPathInstaller.InstallResult.Cancelled,
-                                null -> {
-                                    OutlinedButton(
-                                        enabled = !cliInstalling,
-                                        onClick = {
-                                            welcomeScope.launch(Dispatchers.IO) {
-                                                cliInstalling = true
-                                                try {
-                                                    cliInstallResult = CliPathInstaller.install()
-                                                        .takeUnless { it is CliPathInstaller.InstallResult.Cancelled }
-                                                } finally {
-                                                    cliInstalling = false
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        if (cliInstalling) {
-                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        } else {
-                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(stringResource("welcome_cli_btn"))
-                                    }
-                                }
-                            }
-                        }
+                } else {
+                    ScrollPane(Modifier.fillMaxSize()) {
+                        WelcomeIntro(Modifier.fillMaxWidth(), compact = true, onStart = onDismiss)
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        setup()
                     }
-
-                    KitCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (autoUpdateEnabled) Icons.Outlined.CloudSync
-                                    else Icons.Outlined.CloudOff,
-                                    contentDescription = null,
-                                    tint = if (autoUpdateEnabled) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        stringResource("welcome_privacy_title"),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            if (autoUpdateEnabled) "welcome_privacy_on" else "welcome_privacy_off"
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (autoUpdateEnabled) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = autoUpdateEnabled,
-                                    onCheckedChange = onAutoUpdateChange
-                                )
-                            }
-
-                            Text(
-                                text = stringResource("welcome_privacy_desc"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            AnimatedVisibility(visible = showPrivacyDetail) {
-                                Text(
-                                    text = stringResource("welcome_privacy_detail"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            TextButton(
-                                onClick = { showPrivacyDetail = !showPrivacyDetail },
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (showPrivacyDetail) "less_details" else "more_details"
-                                    ),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp)
-                ) {
-                    Text(stringResource("welcome_get_started"))
                 }
             }
+        }
+    }
+
+    if (showAndroidQr) {
+        LinkQrDialog(
+            links = listOf(
+                QrLink(stringResource("link_qr_website"), ANDROID_SITE_URL),
+                QrLink(stringResource("link_qr_github"), ANDROID_GITHUB_URL)
+            ),
+            onDismiss = { showAndroidQr = false }
+        )
+    }
+}
+
+/** The left pane: the app's icon, its name, a line of thanks, and the way in. */
+@Composable
+private fun WelcomeIntro(modifier: Modifier, compact: Boolean, onStart: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val body: @Composable ColumnScope.() -> Unit = {
+        MorphingBlob(Blob(12, 0.035f), scheme.primaryContainer, Modifier.size(if (compact) 64.dp else 88.dp)) {
+            Icon(
+                painter = painterResource("icon-nobg.png"),
+                contentDescription = "WiFi Audio Streaming",
+                tint = scheme.onPrimaryContainer,
+                modifier = Modifier.size(if (compact) 46.dp else 64.dp)
+            )
+        }
+        Spacer(Modifier.height(if (compact) 16.dp else 28.dp))
+        Text(
+            stringResource("welcome_title"),
+            style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(stringResource("welcome_thanks"), style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+        if (compact) Spacer(Modifier.height(20.dp)) else Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onStart, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)) {
+                Text(stringResource("welcome_get_started"))
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Hint(stringResource("welcome_start_hint"))
+        }
+    }
+    if (compact) {
+        // Inside the single scrolling column: no pane of its own.
+        Column(modifier.padding(4.dp), content = body)
+    } else {
+        Surface(modifier, shape = RoundedCornerShape(24.dp), color = paneColor()) {
+            Column(Modifier.fillMaxSize().padding(32.dp), content = body)
+        }
+    }
+}
+
+/**
+ * One part of the optional set-up: an icon, a title with something on its
+ * right ([trailing]), a line of text, the buttons side by side, and what goes
+ * under them ([below]).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WelcomeSection(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    trailing: @Composable RowScope.() -> Unit = {},
+    below: @Composable ColumnScope.() -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp).size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                trailing()
+            }
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) { actions() }
+            Column { below() }
         }
     }
 }
