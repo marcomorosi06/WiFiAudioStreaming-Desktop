@@ -34,6 +34,10 @@ sealed class V3Command {
     object Reset : V3Command()
     data class Use(val protocol: String) : V3Command()
     data class Name(val name: String?) : V3Command()
+    /** Ask the paired servers to answer, and say which do and where. */
+    object Find : V3Command()
+    /** Check what WFAS v3 needs on this computer, and say what to do about it. */
+    object Doctor : V3Command()
 }
 
 /**
@@ -56,17 +60,20 @@ object Wfas3Cli {
     private fun say(msg: String, args: CliArgs) { if (!args.quiet && !args.json) println(msg) }
     private fun note(msg: String) = System.err.println(msg)
 
-    private fun json(vararg pairs: kotlin.Pair<String, Any?>) {
-        val body = pairs.joinToString(", ") { (k, v) -> "\"$k\": " + jsonValue(v) }
-        println("{$body}")
-    }
+    // JSON Lines on stdout: one complete object per line (see CliJson). A
+    // command ends with one result object carrying "command" and "status";
+    // what happens on the way is an object with "event".
+    private fun json(vararg pairs: kotlin.Pair<String, Any?>) = CliJson.line(*pairs)
 
-    private fun jsonValue(v: Any?): String = when (v) {
-        null -> "null"
-        is Boolean, is Int, is Long -> v.toString()
-        is List<*> -> v.joinToString(", ", "[", "]") { jsonValue(it) }
-        is Map<*, *> -> v.entries.joinToString(", ", "{", "}") { (k, x) -> "\"$k\": " + jsonValue(x) }
-        else -> "\"" + v.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+    /** The result object of 'wfas v3 <verb>'. */
+    private fun result(verb: String, vararg pairs: kotlin.Pair<String, Any?>) =
+        CliJson.line("command" to "v3 $verb", "schema" to CliJson.SCHEMA, *pairs)
+
+    /** An error result: a stable [error] code for scripts, a [message] for people, the exit code. */
+    private fun failure(verb: String, error: String, message: String, exit: Int, vararg extra: kotlin.Pair<String, Any?>): Int {
+        CliJson.line("command" to "v3 $verb", "schema" to CliJson.SCHEMA, "status" to "error",
+            "error" to error, "message" to message, "exit" to exit, *extra)
+        return exit
     }
 
     // -- protocol of this run ---------------------------------------------------------
@@ -118,18 +125,53 @@ object Wfas3Cli {
                 is V3Command.Reset -> reset(args)
                 is V3Command.Use -> use(cmd.protocol, settings, args)
                 is V3Command.Name -> name(cmd.name, settings, args)
+                is V3Command.Find -> find(settings.app, args)
+                is V3Command.Doctor -> doctor(settings.app, args)
             }
         } finally {
             Wfas3Desktop.shutdown()
         }
     }
 
-    private fun engineOrExplain(app: AppSettings, args: CliArgs): Boolean {
+    private fun engineOrExplain(app: AppSettings, args: CliArgs, verb: String = ""): Boolean {
         if (Wfas3Desktop.ensure(app) != null) return true
         val why = Wfas3Desktop.failureText()
-        if (args.json) json("status" to "error", "message" to why) else note(red("!") + " " + why)
+        if (args.json) {
+            if (verb.isNotEmpty()) failure(verb, failureCode(), why, ExitCode.RESOURCE_ERROR)
+            else json("status" to "error", "error" to failureCode(), "message" to why)
+        } else note(red("!") + " " + why + doctorHint())
         return false
     }
+
+    /** A stable code for the engine failure, for scripts. */
+    private fun failureCode(): String = when (Wfas3Desktop.failure.value) {
+        wfas3.Wfas3Failure.LIBRARY, wfas3.Wfas3Failure.SELFTEST -> "engine_unavailable"
+        wfas3.Wfas3Failure.PORT_IN_USE, wfas3.Wfas3Failure.IN_USE -> "port_in_use"
+        wfas3.Wfas3Failure.DEVICE_RECORD, wfas3.Wfas3Failure.STORAGE, wfas3.Wfas3Failure.STORE_KEY -> "storage"
+        wfas3.Wfas3Failure.NETWORK, null -> "network"
+    }
+
+    private fun doctorHint(): String = dim("  (more with: wfas v3 doctor)")
+
+    /** The v3 stream settings in use, as a map for JSON and a line for people. */
+    private fun streamSettings(app: AppSettings): Map<String, Any?> = mapOf(
+        "codec" to app.v3Codec,
+        "opus_kbps" to app.v3OpusKbps,
+        "opus_frame" to app.v3OpusFrameSamples,
+        "latency_ms" to app.v3LatencyMs,
+        "sync" to app.v3Sync,
+        "accept_new" to app.v3AcceptNew,
+        "pair_ask" to app.v3PairAsk,
+    )
+
+    private fun streamLine(app: AppSettings): String =
+        (if (app.v3Codec == Wfas3Settings.CODEC_OPUS) "Opus ${app.v3OpusKbps} kbps, ${app.v3OpusFrameSamples}-sample frames" else "PCM") +
+            ", ${app.v3LatencyMs} ms" + (if (app.v3Sync) ", synchronised" else "")
+
+    private fun pairJson(p: Wfas3PairInfo, app: AppSettings): Map<String, Any?> = mapOf(
+        "number" to p.slot + 1, "name" to p.name, "guest" to p.guest,
+        "microphone" to p.microphone, "paused" to p.suspect, "last" to (p.slot == app.v3LastPair)
+    )
 
     private fun keysText(protection: String): String =
         if (protection == Wfas3FileStore.PROTECTION_FILE) "a file readable by this account only (no system credential store found)"
@@ -137,18 +179,20 @@ object Wfas3Cli {
 
     private fun status(app: AppSettings, args: CliArgs): Int {
         val v3 = Wfas3Settings.isV3(app)
-        if (!engineOrExplain(app, args)) return ExitCode.RESOURCE_ERROR
+        if (!engineOrExplain(app, args, "status")) return ExitCode.RESOURCE_ERROR
         val pairs = Wfas3Desktop.pairs.value
         val protection = Wfas3Desktop.protection.value
         if (args.json) {
-            json(
+            result(
+                "status",
+                "status" to "ok",
                 "protocol" to if (v3) "v3" else "v2",
                 "device" to Wfas3Settings.deviceName(app),
                 "keys" to if (protection == Wfas3FileStore.PROTECTION_FILE) "file" else protection,
-                "pairs" to pairs.map {
-                    mapOf("number" to it.slot + 1, "name" to it.name, "guest" to it.guest,
-                        "microphone" to it.microphone, "paused" to it.suspect)
-                }
+                "port" to W3.UDP_PORT,
+                "last_pair" to pairs.firstOrNull { it.slot == app.v3LastPair }?.let { it.slot + 1 },
+                "stream" to streamSettings(app),
+                "pairs" to pairs.map { pairJson(it, app) }
             )
             return ExitCode.OK
         }
@@ -160,8 +204,10 @@ object Wfas3Cli {
         }
         println("  ${dim("Device name")}  ${Wfas3Settings.deviceName(app)}")
         if (protection.isNotBlank()) println("  ${dim("Keys")}         kept in ${keysText(protection)}")
+        println("  ${dim("Stream")}       ${streamLine(app)}" +
+            dim("  (new devices: " + (if (!app.v3AcceptNew) "refused" else if (app.v3PairAsk) "asked" else "accepted with the code") + ")"))
         println("  ${dim("Pairings")}     ${pairs.size}")
-        printPairs(pairs)
+        printPairs(pairs, app.v3LastPair)
         println()
         if (pairs.isEmpty()) {
             println("  " + dim("To pair: on the server run 'wfas --server' and press p, or use the app;"))
@@ -171,9 +217,10 @@ object Wfas3Cli {
         return ExitCode.OK
     }
 
-    private fun printPairs(pairs: List<Wfas3PairInfo>) {
+    private fun printPairs(pairs: List<Wfas3PairInfo>, last: Int = -1) {
         pairs.forEach { p ->
             val tags = buildList {
+                if (p.slot == last) add(cyan("used last"))
                 if (p.guest) add("guest")
                 if (p.microphone) add("microphone allowed")
                 if (p.suspect) add(yellow("paused: pair it again to continue"))
@@ -193,10 +240,11 @@ object Wfas3Cli {
     }
 
     private fun remove(target: String, app: AppSettings, args: CliArgs): Int {
-        if (!engineOrExplain(app, args)) return ExitCode.RESOURCE_ERROR
+        if (!engineOrExplain(app, args, "remove")) return ExitCode.RESOURCE_ERROR
         val p = findPair(target, Wfas3Desktop.pairs.value)
         if (p == null) {
-            if (args.json) json("status" to "not_found", "target" to target)
+            if (args.json) failure("remove", "not_found", "No pairing matches '$target'.", ExitCode.NOT_FOUND,
+                "target" to target, "pairs" to Wfas3Desktop.pairs.value.map { pairJson(it, app) })
             else {
                 note(red("!") + " No pairing matches '$target'. These are the pairings of this device:")
                 printPairs(Wfas3Desktop.pairs.value)
@@ -204,7 +252,7 @@ object Wfas3Cli {
             return ExitCode.NOT_FOUND
         }
         Wfas3Desktop.removePair(p.slot)
-        if (args.json) json("status" to "ok", "removed" to p.name)
+        if (args.json) result("remove", "status" to "ok", "removed" to p.name, "number" to p.slot + 1)
         else say("  Removed the pairing with ${bold(p.name)}. The other device is told when it next connects.", args)
         return ExitCode.OK
     }
@@ -218,16 +266,16 @@ object Wfas3Cli {
     private fun reset(args: CliArgs): Int {
         val q = "Erase every WFAS v3 key and pairing of this device? Paired devices will need to pair again."
         if (!confirm(q, args)) {
-            if (args.json) json("status" to "cancelled")
+            if (args.json) failure("reset", "not_confirmed", "Nothing erased: add --yes to confirm without a terminal.", ExitCode.USAGE_ERROR)
             else say("  Nothing erased." + if (!args.v3Yes && !ConsoleInput.hasTty) " Add --yes to confirm without a terminal." else "", args)
             return ExitCode.USAGE_ERROR
         }
         if (!Wfas3Desktop.eraseAll()) {
             val why = Wfas3Desktop.failureText()
-            if (args.json) json("status" to "error", "message" to why) else note(red("!") + " " + why)
+            if (args.json) failure("reset", failureCode(), why, ExitCode.RESOURCE_ERROR) else note(red("!") + " " + why)
             return ExitCode.RESOURCE_ERROR
         }
-        if (args.json) json("status" to "ok") else say("  WFAS v3 data erased. New keys are made the next time WFAS v3 starts.", args)
+        if (args.json) result("reset", "status" to "ok") else say("  WFAS v3 data erased. New keys are made the next time WFAS v3 starts.", args)
         return ExitCode.OK
     }
 
@@ -235,7 +283,7 @@ object Wfas3Cli {
         val app = settings.app
         if (protocol == Wfas3Settings.PROTOCOL_V3) {
             SettingsRepository.saveSettings(settings.copy(app = app.copy(wfasProtocol = Wfas3Settings.PROTOCOL_V3)))
-            if (args.json) json("status" to "ok", "protocol" to "v3")
+            if (args.json) result("use", "status" to "ok", "protocol" to "v3")
             else say("  WFAS v3 is the protocol of this device again, for the app and the command line.", args)
             return ExitCode.OK
         }
@@ -250,12 +298,12 @@ object Wfas3Cli {
             println()
         }
         if (!confirm("Switch to WFAS v2?", args)) {
-            if (args.json) json("status" to "cancelled")
+            if (args.json) failure("use", "not_confirmed", "Staying on WFAS v3: add --yes to confirm without a terminal.", ExitCode.USAGE_ERROR)
             else say("  Staying on WFAS v3." + if (!args.v3Yes && !ConsoleInput.hasTty) " Add --yes to confirm without a terminal." else "", args)
             return ExitCode.USAGE_ERROR
         }
         SettingsRepository.saveSettings(settings.copy(app = app.copy(wfasProtocol = Wfas3Settings.PROTOCOL_V2)))
-        if (args.json) json("status" to "ok", "protocol" to "v2")
+        if (args.json) result("use", "status" to "ok", "protocol" to "v2")
         else say("  WFAS v2 is on. Switch back any time with: wfas v3 use v3", args)
         return ExitCode.OK
     }
@@ -263,15 +311,177 @@ object Wfas3Cli {
     private fun name(newName: String?, settings: AllSettings, args: CliArgs): Int {
         if (newName == null) {
             val n = Wfas3Settings.deviceName(settings.app)
-            if (args.json) json("device" to n) else println(n)
+            if (args.json) result("name", "status" to "ok", "device" to n) else println(n)
             return ExitCode.OK
         }
         val clean = newName.trim().take(32)
         SettingsRepository.saveSettings(settings.copy(app = settings.app.copy(v3DeviceName = clean)))
         val shown = Wfas3Settings.deviceName(settings.app.copy(v3DeviceName = clean))
-        if (args.json) json("status" to "ok", "device" to shown)
+        if (args.json) result("name", "status" to "ok", "device" to shown)
         else say("  Device name: ${bold(shown)}. Devices see it the next time they pair or look for this one.", args)
         return ExitCode.OK
+    }
+
+    // -- 'wfas v3 find' ----------------------------------------------------------------
+
+    /**
+     * Ask every paired server to answer and say which do, and where. The
+     * probes are recognised only by the paired servers, so nobody else on the
+     * network learns anything. Exit 0 when at least one answered.
+     */
+    private fun find(app: AppSettings, args: CliArgs): Int {
+        if (!Wfas3Settings.isV3(app)) {
+            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas v3 use v3"
+            if (args.json) return failure("find", "v3_off", m, ExitCode.USAGE_ERROR)
+            note(yellow("i") + " " + m)
+            return ExitCode.USAGE_ERROR
+        }
+        if (!engineOrExplain(app, args, "find")) return ExitCode.RESOURCE_ERROR
+        val pairs = Wfas3Desktop.pairs.value
+        if (pairs.isEmpty()) {
+            val m = "This device has no WFAS v3 pairing yet: pair one first ('wfas v3 pair')."
+            if (args.json) return failure("find", "no_pairs", m, ExitCode.NOT_FOUND)
+            note(yellow("i") + " " + m)
+            return ExitCode.NOT_FOUND
+        }
+        val seconds = args.v3TimeoutSec ?: 4
+        if (!args.json) say("  " + dim("Asking the paired servers to answer (up to ${seconds}s)..."), args)
+        val started = System.currentTimeMillis()
+        val found = Wfas3Desktop.locate(app, seconds * 1000L)
+        val took = System.currentTimeMillis() - started
+        if (args.json) {
+            result(
+                "find",
+                "status" to if (found.isEmpty()) "none" else "ok",
+                "answered" to found.size,
+                "asked" to pairs.count { !it.suspect },
+                "ms" to took,
+                "servers" to pairs.map { p ->
+                    val at = found[p.slot]
+                    pairJson(p, app) + mapOf(
+                        "answered" to (at != null),
+                        "address" to at?.hostText(),
+                        "port" to at?.port
+                    )
+                }
+            )
+        } else {
+            println()
+            pairs.forEach { p ->
+                val at = found[p.slot]
+                val line = when {
+                    p.suspect -> yellow("!") + "  " + p.name + dim("  paused: pair it again to use it")
+                    at != null -> green("+") + "  " + bold(p.name) + "  " + dim("at") + " " + at.hostText() +
+                        (if (p.slot == app.v3LastPair) dim("  (used last)") else "")
+                    else -> dim("-") + "  " + p.name + dim("  not answering")
+                }
+                println("    " + bold("#${p.slot + 1}") + "  " + line)
+            }
+            println()
+            if (found.isEmpty()) {
+                println("  " + dim("None answered. Check that a server is running ('wfas --server' or the app), that it is"))
+                println("  " + dim("on this network, and that the firewall lets UDP ${W3.UDP_PORT} in ('wfas v3 doctor' checks it)."))
+                println()
+            }
+        }
+        return if (found.isEmpty()) ExitCode.NOT_FOUND else ExitCode.OK
+    }
+
+    // -- 'wfas v3 doctor' --------------------------------------------------------------
+
+    private class Check(val id: String, val level: String, val message: String, val fix: String? = null)
+
+    /**
+     * What WFAS v3 needs on this computer, one check at a time, each with what
+     * to do when it is not right. Exit 0 unless a check fails.
+     */
+    private fun doctor(app: AppSettings, args: CliArgs): Int {
+        val checks = mutableListOf<Check>()
+        val v3 = Wfas3Settings.isV3(app)
+        checks += if (v3) Check("protocol", "ok", "WFAS v3 is the protocol of this device.")
+        else Check("protocol", "warn", "WFAS v2, the legacy protocol, is on: WFAS v3 is off.", "wfas v3 use v3")
+
+        // The loader is installed by the engine itself; installing it again is harmless.
+        Wfas3NativeLoader.install()
+        val library = runCatching { wfas3.Wfas3Library.isAvailable() }.getOrDefault(false)
+        checks += if (library) Check("engine", "ok", "The WFAS v3 engine loads and passes its self-test.")
+        else Check("engine", "fail", "The WFAS v3 engine does not load on this system, or fails its self-test" +
+            (Wfas3NativeLoader.error?.let { ": $it" } ?: "."),
+            "Reinstall WiFi Audio Streaming for this system; 'wfas --version' shows the build.")
+
+        if (library && v3) {
+            val engine = Wfas3Desktop.ensure(app)
+            if (engine != null) {
+                checks += Check("port", "ok", "UDP ${W3.UDP_PORT} can be opened here.")
+                val protection = Wfas3Desktop.protection.value
+                checks += if (protection == Wfas3FileStore.PROTECTION_FILE)
+                    Check("keys", "warn", "The keys are kept in a file readable by this account only: no system credential store was found.",
+                        "On Linux, install and unlock a Secret Service keyring (GNOME Keyring, KWallet), then run any 'wfas v3' command.")
+                else Check("keys", "ok", "The keys are kept in " + keysText(protection) + ".")
+                val pairs = Wfas3Desktop.pairs.value
+                val paused = pairs.filter { it.suspect }
+                checks += when {
+                    pairs.isEmpty() -> Check("pairings", "info", "No pairing yet.", "wfas v3 pair   (or 'wfas v3 invite' on a server)")
+                    paused.isNotEmpty() -> Check("pairings", "warn",
+                        "Paused as a precaution: " + paused.joinToString { it.name } + ". Their keys were used elsewhere, or the data was restored from an older copy.",
+                        "Pair them again; then 'wfas v3 remove' the old pairing.")
+                    else -> Check("pairings", "ok", "${pairs.size} pairing" + (if (pairs.size == 1) "" else "s") + ", none paused.")
+                }
+            } else {
+                val code = failureCode()
+                checks += if (code == "port_in_use")
+                    Check("port", "warn", "UDP ${W3.UDP_PORT} is in use: another WiFi Audio Streaming (the app or 'wfas') is running here. " +
+                        "That is fine; this check cannot look further while it runs.", "Close the other one to run the remaining checks.")
+                else Check("port", "fail", Wfas3Desktop.failureText(), null)
+            }
+        }
+
+        val links = runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback && it.inetAddresses.hasMoreElements() }
+                .map { it.displayName ?: it.name }
+        }.getOrDefault(emptyList())
+        checks += if (links.isEmpty()) Check("network", "fail", "No network connection is up.", "Connect to the same network as the other device.")
+        else Check("network", "ok", "Network up on: " + links.take(4).joinToString(", ") + (if (links.size > 4) ", ..." else "") + ".")
+
+        val ports = listOf(W3.UDP_PORT, W3.GROUP_PORT)
+        checks += when {
+            FirewallHelper.isWindows ->
+                if (runCatching { FirewallHelper.rulesActive() }.getOrDefault(false))
+                    Check("firewall", "ok", "The Windows Firewall rule of WiFi Audio Streaming is in place.")
+                else Check("firewall", "warn", "No Windows Firewall rule for WiFi Audio Streaming: servers may not hear the clients.", "wfas firewall allow")
+            else -> {
+                val cmd = runCatching { FirewallHelper.linuxAllowCommand(ports) }.getOrNull()
+                if (cmd != null) Check("firewall", "warn", "A firewall is active: UDP ${W3.UDP_PORT} and ${W3.GROUP_PORT} must be allowed for a server.", cmd)
+                else Check("firewall", "info", "No managed firewall found on this system.")
+            }
+        }
+
+        val fails = checks.count { it.level == "fail" }
+        val warns = checks.count { it.level == "warn" }
+        if (args.json) {
+            result(
+                "doctor",
+                "status" to if (fails > 0) "fail" else if (warns > 0) "warn" else "ok",
+                "checks" to checks.map { mapOf("id" to it.id, "level" to it.level, "message" to it.message, "fix" to it.fix) }
+            )
+        } else {
+            println()
+            checks.forEach { c ->
+                val mark = when (c.level) {
+                    "ok" -> green("ok  ")
+                    "warn" -> yellow("warn")
+                    "fail" -> red("FAIL")
+                    else -> dim("info")
+                }
+                println("  $mark  ${bold(c.id.padEnd(9))} ${c.message}")
+                c.fix?.let { println("        " + dim("-> ") + it) }
+            }
+            println()
+            println("  " + if (fails > 0) red("$fails check(s) failed.") else if (warns > 0) yellow("Works, with $warns thing(s) to look at.") else green("All good."))
+            println()
+        }
+        return if (fails > 0) ExitCode.RESOURCE_ERROR else ExitCode.OK
     }
 
     // -- pairing window (server side) -------------------------------------------------
@@ -343,6 +553,7 @@ object Wfas3Cli {
                 if (w == null) { Thread.sleep(150); continue }
                 if (w.paired != null && w.paired != lastPaired) {
                     lastPaired = w.paired
+                    lastPairedName = w.paired
                     handledPaired = true
                     if (args.json) json("event" to "paired", "name" to w.paired)
                     else println("  " + green("+") + "  Paired with ${bold(w.paired)}. It can connect from now on.")
@@ -391,42 +602,46 @@ object Wfas3Cli {
     }
 
     private fun invite(app: AppSettings, args: CliArgs): Int {
+        val VERB = "invite"
         if (!Wfas3Settings.isV3(app) || args.legacyV2) {
             val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas v3 use v3"
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            if (args.json) failure(VERB, "v3_off", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
         }
         val pin = args.v3Pin
         val tty = ConsoleInput.hasTty && !args.json
         if (pin && !tty) {
             val m = "PIN pairing needs this terminal to compare the codes. Use the code (without --pin) instead."
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            if (args.json) failure("invite", "needs_terminal", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
         }
         // PIN mode always asks: the users compare the codes. A code is a secret of
         // its own, so without a terminal it can stand alone.
         val ask = pin || (tty && !args.v3NoAsk && app.v3PairAsk)
-        if (!engineOrExplain(app, args)) return ExitCode.RESOURCE_ERROR
+        if (!engineOrExplain(app, args, "invite")) return ExitCode.RESOURCE_ERROR
         if (!openAndShow(app, args, pin, ask)) return ExitCode.RESOURCE_ERROR
         startAskPrompts(args)
         val end = System.currentTimeMillis() + WINDOW_SECONDS * 1000L + 500L
         var paired = false
+        var pairedName: String? = null
         while (System.currentTimeMillis() < end) {
             val w = Wfas3Desktop.window.value
-            if (w == null) { paired = handledPaired; break }
-            if (w.paired != null) { paired = true; Thread.sleep(300); break }
+            if (w == null) { paired = handledPaired; pairedName = lastPairedName; break }
+            if (w.paired != null) { paired = true; pairedName = w.paired; Thread.sleep(300); break }
             Thread.sleep(150)
         }
         Wfas3Desktop.closeWindow()
         if (!paired) {
-            if (args.json) json("event" to "pair_window_closed", "paired" to false)
+            if (args.json) failure("invite", "window_expired", "The window closed without a pairing.", ExitCode.NOT_FOUND)
             else say("  The window closed without a pairing. Run 'wfas v3 invite' again for a new code.", args)
             return ExitCode.NOT_FOUND
         }
+        if (args.json) result("invite", "status" to "ok", "paired" to pairedName)
         return ExitCode.OK
     }
 
     @Volatile private var handledPaired = false
+    @Volatile private var lastPairedName: String? = null
 
     // -- pairing (client side) --------------------------------------------------------
 
@@ -437,18 +652,19 @@ object Wfas3Cli {
     }
 
     private fun pair(cmd: V3Command.Pair, app: AppSettings, args: CliArgs): Int {
+        val VERB = "pair"
         if (!Wfas3Settings.isV3(app) || args.legacyV2) {
             val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas v3 use v3"
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            if (args.json) failure(VERB, "v3_off", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
         }
         if (args.v3Guest) {
             val m = "A guest pairing lives only in memory, so it would end with this command. " +
                 "Pair normally here, or pair as a guest from the app."
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            if (args.json) failure("pair", "usage", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
         }
-        if (!engineOrExplain(app, args)) return ExitCode.RESOURCE_ERROR
+        if (!engineOrExplain(app, args, "pair")) return ExitCode.RESOURCE_ERROR
         val started = if (args.v3Pin) pairByPin(app, args) else pairByCode(cmd.code, app, args)
         if (!started) {
             Wfas3Desktop.cancelPairing()
@@ -467,7 +683,7 @@ object Wfas3Cli {
                     if (!same) println("  " + dim("Pairing stopped: the codes differ, or no answer was given."))
                 }
                 is Wfas3Desktop.ClientPairing.Done -> {
-                    if (args.json) json("status" to "ok", "paired" to p.name)
+                    if (args.json) result("pair", "status" to "ok", "paired" to p.name)
                     else {
                         println()
                         println("  " + green("+") + "  Paired with ${bold(p.name)}.")
@@ -478,7 +694,7 @@ object Wfas3Cli {
                 }
                 is Wfas3Desktop.ClientPairing.Failed -> {
                     val why = wfas3PairFailText(p.reason, p.race)
-                    if (args.json) json("status" to "failed", "reason" to p.reason, "race" to p.race, "message" to why)
+                    if (args.json) failure("pair", "pair_failed", why, ExitCode.NOT_FOUND, "reason" to p.reason, "race" to p.race)
                     else note(yellow("i") + " " + why)
                     return ExitCode.NOT_FOUND
                 }
@@ -487,27 +703,31 @@ object Wfas3Cli {
             Thread.sleep(100)
         }
         Wfas3Desktop.cancelPairing()
-        if (args.json) json("status" to "timeout") else note(yellow("i") + " No answer from the server in time. Open a new pairing window there and try again.")
+        if (args.json) failure("pair", "timeout", "No answer from the server in time.", ExitCode.NOT_FOUND) else note(yellow("i") + " No answer from the server in time. Open a new pairing window there and try again.")
         return ExitCode.NOT_FOUND
     }
 
     private fun pairByCode(given: String?, app: AppSettings, args: CliArgs): Boolean {
-        val code = (given ?: run {
+        // '-' reads the code from stdin: for scripts, it stays out of the
+        // command line, the shell history and the process list.
+        val fromStdin = given == "-"
+        val code = (if (fromStdin) runCatching { readLine() }.getOrNull() else given ?: run {
             if (!ConsoleInput.hasTty || args.json) null
             else readSecret("  Code shown on the server: ")
         })?.trim().orEmpty()
         if (code.isEmpty()) {
-            val m = "No code given. Usage: wfas v3 pair   (asks for the code), or 'wfas v3 pair --pin'"
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            val m = "No code given. Usage: wfas v3 pair   (asks for the code), 'echo CODE | wfas v3 pair -', " +
+                "or 'wfas v3 pair --pin'"
+            if (args.json) failure("pair", "no_code", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return false
         }
         if (!Wfas3Desktop.codeValid(code)) {
             val m = "That is not a valid WFAS v3 pairing code. Copy it exactly as the server shows it; " +
                 "a code is valid for two minutes."
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            if (args.json) failure("pair", "invalid_code", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return false
         }
-        if (given != null && !args.json && ConsoleInput.hasTty) {
+        if (given != null && !fromStdin && !args.json && ConsoleInput.hasTty) {
             // A code on the command line is in the shell history and, while
             // this runs, in the process list of every user of this computer.
             println("  " + dim("Next time run 'wfas v3 pair' without the code: it is asked here and stays out of the shell history."))
@@ -519,7 +739,7 @@ object Wfas3Cli {
     private fun pairByPin(app: AppSettings, args: CliArgs): Boolean {
         if (!ConsoleInput.hasTty || args.json) {
             val m = "PIN pairing needs a terminal: the PIN is typed and the codes compared here."
-            if (args.json) json("status" to "error", "message" to m) else note(yellow("i") + " " + m)
+            if (args.json) failure("pair", "needs_terminal", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return false
         }
         if (!Wfas3Desktop.startPinSearch(app)) { note(red("!") + " " + Wfas3Desktop.failureText()); return false }
@@ -560,6 +780,38 @@ object Wfas3Cli {
 
     // -- 'wfas --server' with WFAS v3 -------------------------------------------------
 
+    /**
+     * The stream options of 'wfas --server' (--codec, --opus-kbps,
+     * --opus-frame, --sync, --latency) for this run only: applied over the
+     * saved settings, never saved. Called once the engine is up.
+     */
+    fun applyServerFlags(args: CliArgs) {
+        val latency = args.latency?.coerceIn(20, 1000)
+        if (args.v3Codec == null && args.v3OpusKbps == null && args.v3OpusFrame == null &&
+            args.v3Sync == null && latency == null) return
+        Wfas3Desktop.runOverride = Wfas3Desktop.RunOverride(
+            codec = args.v3Codec,
+            opusKbps = args.v3OpusKbps,
+            opusFrame = args.v3OpusFrame,
+            latencyMs = latency,
+            sync = args.v3Sync,
+        )
+        Wfas3Desktop.configure(Wfas3Desktop.appSettings)
+    }
+
+    /** The stream options given to a v2 run, to mention once: they belong to WFAS v3. */
+    fun v3OnlyOptionsNote(args: CliArgs) {
+        val given = buildList {
+            if (args.v3Codec != null) add("--codec")
+            if (args.v3OpusKbps != null) add("--opus-kbps")
+            if (args.v3OpusFrame != null) add("--opus-frame")
+            if (args.v3Sync != null) add(if (args.v3Sync) "--sync" else "--no-sync")
+        }
+        if (given.isEmpty()) return
+        val m = given.joinToString(", ") + " set the WFAS v3 stream, and this run uses WFAS v2: they do not apply."
+        if (args.json) json("event" to "notice", "message" to m) else note(yellow("i") + " " + m)
+    }
+
     /** Header lines and notes for a v3 server; called instead of the v2 ones. */
     fun serverHeader(args: CliArgs, app: AppSettings) {
         val unused = v2OnlyOptions(args)
@@ -569,11 +821,18 @@ object Wfas3Cli {
                 "For the legacy protocol, add --legacy-v2."
             if (args.json) json("event" to "notice", "message" to m) else note(yellow("i") + " " + m)
         }
+        val run = Wfas3Desktop.appSettings
+        if (args.json) {
+            json("event" to "v3_server", "device" to Wfas3Settings.deviceName(run), "port" to W3.UDP_PORT,
+                "multicast" to args.multicast, "stream" to streamSettings(run),
+                "this_run_only" to (Wfas3Desktop.runOverride != null), "paired" to Wfas3Desktop.pairs.value.size)
+        }
         if (args.json || args.viz) return
         val pairs = Wfas3Desktop.pairs.value
         say("", args)
         say(bold("  WiFi Audio Streaming") + "  - server mode, " + bold("WFAS v3"), args)
         say("  ${dim("Name")}      ${Wfas3Settings.deviceName(app)}", args)
+        say("  ${dim("Stream")}    ${streamLine(run)}" + (if (Wfas3Desktop.runOverride != null) dim("  (this run)") else ""), args)
         say("  ${dim("Port")}      UDP ${W3.UDP_PORT}" + if (args.multicast) " and ${W3.GROUP_PORT} (multicast)" else "", args)
         say("  ${dim("Multicast")} ${if (args.multicast) green("enabled") else dim("disabled")}", args)
         say("  ${dim("Paired")}    ${pairs.size} device" + (if (pairs.size == 1) "" else "s") +
@@ -603,8 +862,13 @@ object Wfas3Cli {
                     say("  Pairing window closed.", args)
                 }
             }
+            "i", "info", "stats" -> printServerStats(args)
             "l", "list", "peers" -> {
                 val peers = Wfas3Desktop.peers.value
+                if (args.json) {
+                    json("event" to "peers", "peers" to peers.map { peerJson(it) })
+                    return true
+                }
                 if (peers.isEmpty()) say("  No device is connected.", args)
                 peers.forEach { pr ->
                     val tags = buildList {
@@ -625,6 +889,7 @@ object Wfas3Cli {
     /** Prompts for pairing requests, and lines when devices come and go. */
     fun attachServer(args: CliArgs) {
         startAskPrompts(args)
+        startStatsTicker(args, server = true)
         Thread({
             var known = emptyMap<Int, String>()
             while (true) {
@@ -646,7 +911,81 @@ object Wfas3Cli {
     }
 
     fun serverCommandsHint(args: CliArgs): String =
-        "  Commands: q=stop, v <0-100>=volume, p=pair with a code, n=pair with a PIN, c=close pairing, l=connected devices"
+        "  Commands: q=stop, v <0-100>=volume, p=pair with a code, n=pair with a PIN, c=close pairing, " +
+            "l=connected devices, i=session statistics"
+
+    // -- statistics -------------------------------------------------------------------
+
+    private fun peerJson(p: wfas3.Wfas3Peer): Map<String, Any?> = mapOf(
+        "name" to p.name, "number" to p.pair + 1, "streaming" to p.streaming, "microphone" to p.microphone,
+        "synchronised" to p.synchronised, "multicast" to p.multicast
+    )
+
+    private fun lossPct(lost: Long, received: Long): Double =
+        if (lost + received <= 0) 0.0 else Math.round(lost * 10000.0 / (lost + received)) / 100.0
+
+    /** What each connected client reports: received, lost, jitter, buffer. */
+    private fun serverStats(): List<Map<String, Any?>> = Wfas3Desktop.peers.value.map { p ->
+        val i = Wfas3Desktop.sessionInfo(p.session)
+        peerJson(p) + mapOf(
+            "received" to i?.peerReceived,
+            "lost" to i?.peerLost,
+            "loss_pct" to i?.let { lossPct(it.peerLost, it.peerReceived) },
+            "jitter_ms" to i?.let { it.peerJitterUs / 1000.0 },
+            "buffer_ms" to i?.peerBufferMs,
+            "rekeys" to i?.rekeys,
+        )
+    }
+
+    private fun printServerStats(args: CliArgs) {
+        val rows = serverStats()
+        if (args.json) { json("event" to "stats", "role" to "server", "peers" to rows); return }
+        if (rows.isEmpty()) { say("  No device is connected.", args); return }
+        rows.forEach { r ->
+            say("  " + dim("stats") + "  " + bold(r["name"].toString()) + "  " +
+                (if (r["received"] == null) dim("no counters yet") else
+                    "received ${r["received"]}, lost ${r["lost"]} (${r["loss_pct"]}%), " +
+                        "jitter ${"%.1f".format(r["jitter_ms"] as Double)} ms, buffer ${r["buffer_ms"]} ms"), args)
+        }
+    }
+
+    /** The counters of this client's session; null while not connected. */
+    private fun clientStats(): Map<String, Any?>? {
+        val st = Wfas3Desktop.clientState.value as? Wfas3ClientState.Connected ?: return null
+        val i = Wfas3Desktop.sessionInfo(st.session) ?: return null
+        return mapOf(
+            "server" to (Wfas3Desktop.pairs.value.firstOrNull { it.slot == st.pair }?.name),
+            "received" to i.rxReceived,
+            "lost" to i.rxLost,
+            "loss_pct" to lossPct(i.rxLost, i.rxReceived),
+            "jitter_ms" to i.rxJitterUs / 1000.0,
+            "delay_ms" to i.delayMs,
+            "synchronised" to i.synchronised,
+            "clock_offset_ms" to (if (i.timeValid) i.offsetUs / 1000.0 else null),
+            "rekeys" to i.rekeys,
+            "silent" to i.silent,
+        )
+    }
+
+    private fun printClientStats(args: CliArgs) {
+        val s = clientStats()
+        if (args.json) { json("event" to "stats", "role" to "client", "session" to s); return }
+        if (s == null) { say("  " + dim("stats") + "  not connected", args); return }
+        say("  " + dim("stats") + "  received ${s["received"]}, lost ${s["lost"]} (${s["loss_pct"]}%), " +
+            "jitter ${"%.1f".format(s["jitter_ms"] as Double)} ms, delay ${s["delay_ms"]} ms" +
+            (if (s["synchronised"] == true) ", synchronised" else ""), args)
+    }
+
+    /** '--stats N': the counters every N seconds, until the run ends. */
+    private fun startStatsTicker(args: CliArgs, server: Boolean) {
+        val every = args.statsSeconds ?: return
+        Thread({
+            while (true) {
+                try { Thread.sleep(every * 1000L) } catch (_: InterruptedException) { return@Thread }
+                runCatching { if (server) printServerStats(args) else printClientStats(args) }
+            }
+        }, "wfas3-cli-stats").apply { isDaemon = true; start() }
+    }
 
     // -- 'wfas --client' with WFAS v3 -------------------------------------------------
 
@@ -668,6 +1007,15 @@ object Wfas3Cli {
             return null
         }
         val target = args.serverIp
+        // '--connect last': the server played last, and only that one.
+        if (target != null && target.trim().equals("last", ignoreCase = true) &&
+            pairs.none { it.name.equals("last", ignoreCase = true) }) {
+            pairs.firstOrNull { it.slot == app.v3LastPair }?.let { return it to null }
+            val m = "No server was played yet from this device: name one with --connect <name|number>."
+            if (args.json) json("event" to "error", "error" to "no_last_pair", "message" to m) else note(yellow("i") + " " + m)
+            printPairs(Wfas3Desktop.pairs.value, app.v3LastPair)
+            return null
+        }
         if (target != null) {
             findPair(target, pairs)?.let { return it to null }
             val ip = runCatching { java.net.InetAddress.getByName(target.removePrefix("[").substringBefore("]")) }.getOrNull()
@@ -743,9 +1091,21 @@ object Wfas3Cli {
             say("  ${dim("Output")}         ${output.name}", args)
             if (args.mic) say("  ${dim("Mic")}            ${micInput?.name ?: "default"}", args)
             say("", args)
-            say(dim("  Commands: q=disconnect, v <0-100>=volume, m=microphone on/off"), args)
+            say(dim("  Commands: q=disconnect, v <0-100>=volume, m=microphone on/off, s=session statistics"), args)
             say("", args)
         }
+
+        // The server played last is what 'wfas --client' (and '--connect last')
+        // goes back to: remember it from here too, as the app does.
+        Wfas3Desktop.lastPairChanged = { slot ->
+            Thread({
+                runCatching {
+                    val s = SettingsRepository.loadSettings()
+                    if (s.app.v3LastPair != slot) SettingsRepository.saveSettings(s.copy(app = s.app.copy(v3LastPair = slot)))
+                }
+            }, "wfas3-cli-last").apply { isDaemon = true; start() }
+        }
+        startStatsTicker(args, server = false)
 
         val ok = Wfas3Desktop.connect(
             app, pair.slot, output, at, micInput, args.mic,
@@ -773,6 +1133,7 @@ object Wfas3Cli {
                         NetworkHandler_v1.setClientVolume((pct / 100f).coerceIn(0f, 2f))
                         say("  volume: ${pct.toInt()}%", args)
                     }
+                    line.equals("s", true) || line.equals("stats", true) -> printClientStats(args)
                     line.equals("m", true) || line.equals("mic", true) -> {
                         micOn = !micOn
                         Wfas3Desktop.setMicrophone(micOn, micInput)
@@ -791,7 +1152,24 @@ object Wfas3Cli {
                 last = st
                 if (st is Wfas3ClientState.Connected) connectedOnce = true
                 val text = wfas3ClientStateText(st, Wfas3Desktop.pairs.value)
-                if (args.json) json("event" to "state", "state" to st.javaClass.simpleName.lowercase(), "message" to text)
+                if (args.json) {
+                    val conn = st as? Wfas3ClientState.Connected
+                    json(
+                        "event" to "state",
+                        "state" to st.javaClass.simpleName.lowercase(),
+                        "server" to pair.name,
+                        "reason" to when (st) {
+                            is Wfas3ClientState.Waiting -> st.reason
+                            is Wfas3ClientState.Stopped -> st.reason
+                            else -> null
+                        },
+                        "stream" to conn?.config?.let { c ->
+                            mapOf("codec" to (if (c.codec == W3.CODEC_OPUS) "opus" else "pcm"), "sample_rate" to c.sampleRate,
+                                "channels" to c.channels, "latency_ms" to c.latencyMs)
+                        },
+                        "message" to text
+                    )
+                }
                 else if (viz != null) viz.statusMsg = text
                 else if (st !is Wfas3ClientState.Idle) say("  " + (if (st is Wfas3ClientState.Connected) green("+") else dim(".")) + "  " + text, args)
                 if (st is Wfas3ClientState.Stopped) {

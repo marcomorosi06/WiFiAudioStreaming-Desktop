@@ -30,7 +30,7 @@ sealed class ConfigCommand {
 
 object ConfigCli {
 
-    private fun jsonEscape(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    private fun jsonEscape(s: String) = CliJson.escape(s)
 
     private fun jsonValue(field: CfgField, settings: AllSettings, reveal: Boolean = false): String {
         val v = field.getter(settings)

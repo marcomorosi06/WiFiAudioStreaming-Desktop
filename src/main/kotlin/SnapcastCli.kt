@@ -62,20 +62,8 @@ object SnapcastCli {
 
     private val CLEAR_SCREEN = "\u001B[2J\u001B[H"
 
-    private fun jsonEscape(s: String) =
-        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
-    private fun jsonLine(vararg pairs: Pair<String, Any?>) {
-        println(pairs.joinToString(", ", "{", "}") { (k, v) ->
-            val vs = when (v) {
-                null       -> "null"
-                is Boolean -> v.toString()
-                is Number  -> v.toString()
-                else       -> "\"" + jsonEscape(v.toString()) + "\""
-            }
-            "\"$k\": $vs"
-        })
-    }
+    private fun jsonLine(vararg pairs: Pair<String, Any?>) = CliJson.line(*pairs)
 
     // ─────────────────────────────────────────────────────────────────────────
     // Server salvati e ricerca

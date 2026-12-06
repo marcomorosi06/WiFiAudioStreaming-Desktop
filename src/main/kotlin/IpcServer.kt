@@ -301,7 +301,7 @@ object IpcServer {
                     "wfas"     to WfasPolicy.mode.lowercase(),
                     "auth"     to currentSecurity().first.lowercase(),
                     "encrypted" to (NetworkHandler_v1.sessionEncryptedLive.value || Wfas3Desktop.sessionLive)
-                ) + external)
+                ) + v3StatusFields() + external)
             }
             is ControlCommand.Show -> {
                 val ok = GuiRaise.request()
@@ -350,6 +350,34 @@ object IpcServer {
             "show"   -> ControlCommand.Show
             else     -> null
         }
+    }
+
+    /**
+     * WFAS v3 in 'wfas control status': which protocol runs, who is
+     * connected to this server, and where this client is. Names only: no
+     * address, no key.
+     */
+    private fun v3StatusFields(): Map<String, Any?> {
+        val v3 = Wfas3Desktop.v3Enabled
+        if (!v3) return mapOf("protocol" to "v2")
+        val peers = Wfas3Desktop.peers.value
+        val cs = Wfas3Desktop.clientState.value
+        val csPair = when (cs) {
+            is wfas3.Wfas3ClientState.Searching -> cs.pair
+            is wfas3.Wfas3ClientState.Connecting -> cs.pair
+            is wfas3.Wfas3ClientState.Connected -> cs.pair
+            is wfas3.Wfas3ClientState.Waiting -> cs.pair
+            is wfas3.Wfas3ClientState.Stopped -> cs.pair
+            else -> -1
+        }
+        return mapOf(
+            "protocol" to "v3",
+            "v3_serving" to Wfas3Desktop.serving,
+            "v3_clients" to peers.size,
+            "v3_client_names" to peers.joinToString(", ") { it.name },
+            "v3_client_state" to cs.javaClass.simpleName.lowercase(),
+            "v3_server" to Wfas3Desktop.pairs.value.firstOrNull { it.slot == csPair }?.name,
+        )
     }
 
     private fun buildResponse(status: String, data: Map<String, Any?>): String {

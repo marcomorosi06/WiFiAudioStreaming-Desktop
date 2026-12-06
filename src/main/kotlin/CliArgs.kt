@@ -152,6 +152,15 @@ data class CliArgs(
     val v3NoAsk:         Boolean         = false,
     val v3Yes:           Boolean         = false,
     val legacyV2:        Boolean         = false,
+    /** WFAS v3 stream settings of 'wfas --server' for this run only (never saved). */
+    val v3Codec:         String?         = null,
+    val v3OpusKbps:      Int?            = null,
+    val v3OpusFrame:     Int?            = null,
+    val v3Sync:          Boolean?        = null,
+    /** Print the session counters every N seconds (WFAS v3 server and client). */
+    val statsSeconds:    Int?            = null,
+    /** How long 'wfas v3 find' waits for the paired servers, in seconds. */
+    val v3TimeoutSec:    Int?            = null,
     val qr:              Boolean         = false,
     val noQr:            Boolean         = false,
     val qrPlain:         Boolean         = false,
@@ -216,6 +225,8 @@ data class CliArgs(
 
         fun parse(args: Array<String>): CliArgs {
             val isHeadless = GraphicsEnvironment.isHeadless()
+            // A script that asked for JSON gets its usage errors as JSON too.
+            jsonRequested = args.any { it == "--json" }
 
             if (args.isEmpty()) {
                 // Avviato da un terminale: non fare nulla, indica solo come proseguire.
@@ -299,6 +310,12 @@ data class CliArgs(
             var v3NoAsk = false
             var v3Yes = false
             var legacyV2 = false
+            var v3Codec: String? = null
+            var v3OpusKbps: Int? = null
+            var v3OpusFrame: Int? = null
+            var v3Sync: Boolean? = null
+            var statsSeconds: Int? = null
+            var v3TimeoutSec: Int? = null
             var qr              = false
             var noQr            = false
             var qrPlain         = false
@@ -478,6 +495,8 @@ data class CliArgs(
                                 V3Command.Remove(t)
                             }
                             "reset", "erase" -> { i++; V3Command.Reset }
+                            "find", "scan", "look" -> { i++; V3Command.Find }
+                            "doctor", "check", "diagnose" -> { i++; V3Command.Doctor }
                             "use", "protocol" -> {
                                 val v = args.getOrNull(i + 2)?.lowercase()
                                     ?: parseError("'v3 use' needs v3 or v2")
@@ -494,7 +513,7 @@ data class CliArgs(
                                 V3Command.Name(n)
                             }
                             else -> parseError(
-                                "Unknown v3 subcommand '$sub'. Valid: status, pair [code], invite, " +
+                                "Unknown v3 subcommand '$sub'. Valid: status, find, doctor, pair [code], invite, " +
                                         "remove <number|name>, reset, use v3|v2, name [new name]"
                             )
                         }
@@ -504,6 +523,35 @@ data class CliArgs(
                     "--no-ask"    -> v3NoAsk = true
                     "--yes"       -> v3Yes = true
                     "--legacy-v2" -> legacyV2 = true
+                    "--codec" -> {
+                        val v = nextArg(args, i, "--codec") ?: parseError("--codec needs pcm or opus")
+                        i++
+                        v3Codec = when (v.lowercase()) {
+                            "pcm" -> Wfas3Settings.CODEC_PCM
+                            "opus" -> Wfas3Settings.CODEC_OPUS
+                            else -> parseError("--codec needs pcm or opus, got '$v'")
+                        }
+                    }
+                    "--opus-kbps" -> {
+                        v3OpusKbps = nextInt(args, i, "--opus-kbps", Wfas3Settings.OPUS_KBPS_MIN, Wfas3Settings.OPUS_KBPS_MAX); i++
+                        v3Codec = v3Codec ?: Wfas3Settings.CODEC_OPUS
+                    }
+                    "--opus-frame" -> {
+                        val n = nextInt(args, i, "--opus-frame", 120, 960); i++
+                        if (n !in Wfas3Settings.OPUS_FRAMES) parseError("--opus-frame must be one of ${Wfas3Settings.OPUS_FRAMES.joinToString(", ")}, got $n")
+                        v3OpusFrame = n
+                        v3Codec = v3Codec ?: Wfas3Settings.CODEC_OPUS
+                    }
+                    "--sync"    -> v3Sync = true
+                    "--no-sync" -> v3Sync = false
+                    "--stats"   -> {
+                        // The interval is optional: '--stats' alone means every 5 seconds.
+                        val raw = args.getOrNull(i + 1)?.takeIf { it.toIntOrNull() != null }
+                        val n = if (raw != null) { i++; raw.toInt() } else 5
+                        if (n !in 1..3600) parseError("--stats takes an interval of 1 to 3600 seconds, got $n")
+                        statsSeconds = n
+                    }
+                    "--timeout" -> { v3TimeoutSec = nextInt(args, i, "--timeout", 1, 30); i++ }
 
                     "devices", "list-devices" -> {
                         modeExplicit = true
@@ -1008,6 +1056,19 @@ data class CliArgs(
             if (v3Cmd == null && (v3Pin || v3Guest || v3Yes)) {
                 parseError("--pin, --guest and --yes belong to the 'wfas v3' commands, for example 'wfas v3 pair --pin'.")
             }
+            val streamOptions = v3Codec != null || v3OpusKbps != null || v3OpusFrame != null || v3Sync != null
+            if (streamOptions && (runMode != RunMode.CLI_SERVER || v3Cmd != null)) {
+                parseError(
+                    "--codec, --opus-kbps, --opus-frame and --sync set the WFAS v3 stream of 'wfas --server' " +
+                            "for one run. To save them: wfas config set wfas3.codec opus (see 'wfas config list')."
+                )
+            }
+            if (statsSeconds != null && (v3Cmd != null || (runMode != RunMode.CLI_SERVER && runMode != RunMode.CLI_CLIENT))) {
+                parseError("--stats belongs to 'wfas --server' and 'wfas --client'.")
+            }
+            if (v3TimeoutSec != null && v3Cmd !is V3Command.Find) {
+                parseError("--timeout belongs to 'wfas v3 find'.")
+            }
             if (legacyV2 && (runMode == RunMode.GUI || v3Cmd != null)) {
                 parseError(
                     "--legacy-v2 applies to a command line server or client, for one run. In the app, " +
@@ -1175,6 +1236,12 @@ data class CliArgs(
                 v3NoAsk         = v3NoAsk,
                 v3Yes           = v3Yes,
                 legacyV2        = legacyV2,
+                v3Codec         = v3Codec,
+                v3OpusKbps      = v3OpusKbps,
+                v3OpusFrame     = v3OpusFrame,
+                v3Sync          = v3Sync,
+                statsSeconds    = statsSeconds,
+                v3TimeoutSec    = v3TimeoutSec,
                 qr              = qr,
                 noQr            = noQr,
                 qrPlain         = qrPlain,
@@ -1479,10 +1546,16 @@ ENCRYPTION  (optional, requires a key)
             return n
         }
 
+        @Volatile private var jsonRequested = false
+
         private fun parseError(msg: String): Nothing {
-            System.err.println("wfas: $msg")
-            System.err.println("Run 'wfas --help' for usage.")
-            kotlin.system.exitProcess(1)
+            if (jsonRequested) {
+                CliJson.line("status" to "error", "error" to "usage", "message" to msg, "exit" to ExitCode.USAGE_ERROR)
+            } else {
+                System.err.println("wfas: $msg")
+                System.err.println("Run 'wfas --help' for usage.")
+            }
+            kotlin.system.exitProcess(ExitCode.USAGE_ERROR)
         }
     }
 }

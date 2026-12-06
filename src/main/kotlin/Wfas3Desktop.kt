@@ -609,10 +609,40 @@ object Wfas3Desktop : Wfas3Listener {
     val v3Enabled: Boolean get() = !legacyForThisRun && Wfas3Settings.isV3(appSettings)
 
     /**
+     * Stream settings given on the command line for one run ('wfas --server
+     * --codec opus ...'). Applied over the saved settings every time they are
+     * read, so a reload during the run does not undo them; never saved.
+     */
+    data class RunOverride(
+        val codec: String? = null,
+        val opusKbps: Int? = null,
+        val opusFrame: Int? = null,
+        val latencyMs: Int? = null,
+        val sync: Boolean? = null,
+    )
+
+    @Volatile var runOverride: RunOverride? = null
+
+    private fun withRunOverride(app: AppSettings): AppSettings {
+        val o = runOverride ?: return app
+        return app.copy(
+            v3Codec = o.codec ?: app.v3Codec,
+            v3OpusKbps = o.opusKbps ?: app.v3OpusKbps,
+            v3OpusFrameSamples = o.opusFrame ?: app.v3OpusFrameSamples,
+            v3LatencyMs = o.latencyMs ?: app.v3LatencyMs,
+            v3Sync = o.sync ?: app.v3Sync,
+        )
+    }
+
+    /** Counters of a session of this process, for 'wfas ... --stats' and the console. */
+    fun sessionInfo(session: Int): wfas3.Wfas3SessionInfo? = runCatching { engine?.sessionInfo(session) }.getOrNull()
+
+    /**
      * Follow new settings: switching to v2 stops the v3 engine (no v3 port
      * stays open); a running server takes the new stream settings at once.
      */
-    fun configure(app: AppSettings) {
+    fun configure(saved: AppSettings) {
+        val app = withRunOverride(saved)
         val before = appSettings
         appSettings = app
         if (!v3Enabled) {

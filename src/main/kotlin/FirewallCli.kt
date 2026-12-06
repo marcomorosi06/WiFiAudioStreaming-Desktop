@@ -33,8 +33,7 @@ object FirewallCli {
             val suggestion = FirewallHelper.linuxAllowCommand(ports, defaultTcpPorts())
             if (suggestion != null) {
                 if (json) {
-                    val esc = suggestion.replace("\"", "'")
-                    println("{\"status\": \"manual\", \"command\": \"$esc\"}")
+                    CliJson.line("status" to "manual", "command" to suggestion)
                 } else {
                     println("  A firewall is active on this system. Run:")
                     println()
@@ -74,9 +73,8 @@ object FirewallCli {
                         ExitCode.USAGE_ERROR
                     }
                     is FirewallHelper.Result.Failure -> {
-                        val msg = r.reason.replace("\"", "'")
-                        if (json) println("{\"status\": \"error\", \"message\": \"$msg\"}")
-                        else System.err.println("wfas firewall: $msg")
+                        if (json) CliJson.line("status" to "error", "message" to r.reason)
+                        else System.err.println("wfas firewall: ${r.reason}")
                         ExitCode.USAGE_ERROR
                     }
                 }

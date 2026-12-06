@@ -37,20 +37,8 @@ object RtpCli {
     private fun red(t: String)    = Ansi.red(t)
     private fun yellow(t: String) = Ansi.yellow(t)
 
-    private fun jsonEscape(s: String) =
-        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
-    private fun jsonLine(vararg pairs: Pair<String, Any?>) {
-        println(pairs.joinToString(", ", "{", "}") { (k, v) ->
-            val vs = when (v) {
-                null       -> "null"
-                is Boolean -> v.toString()
-                is Number  -> v.toString()
-                else       -> "\"" + jsonEscape(v.toString()) + "\""
-            }
-            "\"$k\": $vs"
-        })
-    }
+    private fun jsonLine(vararg pairs: Pair<String, Any?>) = CliJson.line(*pairs)
 
     /** Il testo di una chiave di traduzione, con la chiave come rete di sicurezza. */
     private fun t(key: String): String = runCatching { Strings.get(key) }.getOrNull()

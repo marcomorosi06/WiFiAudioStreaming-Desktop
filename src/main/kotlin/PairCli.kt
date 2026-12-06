@@ -118,8 +118,7 @@ object PairCli {
     private fun red(t: String)    = Ansi.red(t)
     private fun yellow(t: String) = Ansi.yellow(t)
 
-    private fun jsonEscape(s: String) =
-        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    private fun jsonEscape(s: String) = CliJson.escape(s)
 
     private fun jsonObject(vararg fields: kotlin.Pair<String, Any?>): String =
         "{" + fields.joinToString(", ") { (k, v) ->

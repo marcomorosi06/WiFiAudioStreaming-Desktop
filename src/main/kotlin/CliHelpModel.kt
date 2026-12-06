@@ -39,12 +39,17 @@ object CliHelpModel {
 
     const val TAGLINE = "Stream audio over your local network."
 
+    /** The automation guide: scripts, JSON output, exit codes, recipes. */
+    const val AUTOMATION_GUIDE_URL = "https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/wiki/Automation"
+
     val QUICK: List<Pair<String, String>> = listOf(
         "wfas --server"        to "stream this machine's audio",
         "wfas --client"        to "play audio from a server",
         "wfas --gui"           to "open the desktop app",
         "wfas --connect <ip>"  to "join a specific server",
         "wfas v3 pair"         to "pair with a WFAS v3 server",
+        "wfas v3 doctor"       to "check what WFAS v3 needs here",
+        "wfas --help automation" to "scripts, JSON output, exit codes",
         "wfas rtp listen <src>" to "play someone else's RTP stream",
         "wfas snapcast listen"  to "join a Snapcast multiroom system",
         "wfas snapcast mixer"   to "play and control a Snapcast system"
@@ -66,7 +71,8 @@ object CliHelpModel {
     val LINKS: List<Pair<String, String>> = listOf(
         "Desktop source"   to "https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop",
         "Android app"      to "https://github.com/marcomorosi06/WiFiAudioStreaming-Android",
-        "WFAS v2 protocol" to "https://github.com/marcomorosi06/wfas-protocol"
+        "WFAS v2 protocol" to "https://github.com/marcomorosi06/wfas-protocol",
+        "Automation guide" to AUTOMATION_GUIDE_URL
     )
 
     private val START = HelpTopic(
@@ -1517,8 +1523,25 @@ object CliHelpModel {
                 entries = listOf(
                     HelpEntry(
                         syntax = "v3 status",
-                        brief = "Show the protocol in use, this device's name and its pairings. Aliases: pairs, list.",
-                        tokens = listOf("v3", "wfas3", "status", "pairs")
+                        brief = "Show the protocol in use, this device's name, the stream settings and the pairings. Aliases: pairs, list.",
+                        tokens = listOf("v3", "wfas3", "status", "pairs"),
+                        detail = "The pairing played last is marked: it is what 'wfas --client' and " +
+                                "'--connect last' use."
+                    ),
+                    HelpEntry(
+                        syntax = "v3 find [--timeout <1-30>]",
+                        brief = "Ask the paired servers to answer: which do, and at which address. Alias: scan.",
+                        tokens = listOf("find", "scan"),
+                        detail = "Only the paired servers recognise the question, so nobody else on the " +
+                                "network learns anything. Waits 4 seconds unless --timeout says otherwise. " +
+                                "Exit 0 when at least one answered, 2 when none did."
+                    ),
+                    HelpEntry(
+                        syntax = "v3 doctor",
+                        brief = "Check what WFAS v3 needs on this computer, and say what to do about it. Alias: check.",
+                        tokens = listOf("doctor", "check"),
+                        detail = "Protocol, engine and self-test, the v3 port, where the keys are kept, " +
+                                "paused pairings, the network and the firewall. Exit 0 unless a check fails."
                     ),
                     HelpEntry(
                         syntax = "v3 invite [--pin] [--no-ask] [--mic]",
@@ -1533,11 +1556,12 @@ object CliHelpModel {
                                 "there instead."
                     ),
                     HelpEntry(
-                        syntax = "v3 pair [code] [--pin] [--mic]",
+                        syntax = "v3 pair [code | -] [--pin] [--mic]",
                         brief = "On a client: pair with the server that shows the code or the PIN.",
                         tokens = listOf("pair", "join"),
                         detail = "Without a code it is asked on the terminal, without echo; a code typed " +
-                                "on the command line stays in the shell history. With --pin " +
+                                "on the command line stays in the shell history. With '-' the code is read " +
+                                "from stdin, for scripts: it stays out of the history and the process list. With --pin " +
                                 "it lists the servers with an open PIN window, asks for the PIN and " +
                                 "then for the comparison of the 6-digit codes. --mic asks the server " +
                                 "to accept this device's microphone."
@@ -1590,6 +1614,12 @@ object CliHelpModel {
                         tokens = listOf("--yes")
                     ),
                     HelpEntry(
+                        syntax = "--timeout <1-30>",
+                        brief = "How long 'v3 find' waits for the paired servers, in seconds.",
+                        default = "4",
+                        tokens = listOf("--timeout")
+                    ),
+                    HelpEntry(
                         syntax = "--legacy-v2",
                         brief = "Run this server or client with WFAS v2, without changing the setting.",
                         tokens = listOf("--legacy-v2"),
@@ -1602,10 +1632,48 @@ object CliHelpModel {
             HelpBlock(
                 heading = "Server and client",
                 intro = "'wfas --server' serves the paired devices, until it is stopped. Its console " +
-                        "adds p (pairing code), n (PIN), c (close the window) and l (connected " +
-                        "devices). 'wfas --client' plays a paired server: the last one used, the only " +
-                        "one, or the one named with --connect <name|number|address>. UDP 14114 is the " +
-                        "v3 port, and 14115 carries multicast."
+                        "adds p (pairing code), n (PIN), c (close the window), l (connected " +
+                        "devices) and i (session statistics). 'wfas --client' plays a paired server: the " +
+                        "last one used, the only one, or the one named with --connect <name|number|address|last>; " +
+                        "its console adds s (session statistics). UDP 14114 is the v3 port, and 14115 " +
+                        "carries multicast."
+            ),
+            HelpBlock(
+                heading = "Stream of a v3 server, for one run",
+                intro = "These set the stream of 'wfas --server' for this run only; the saved settings " +
+                        "stay as they are (save them with 'wfas config set wfas3.<key>'). --latency also " +
+                        "sets the v3 latency of the server, from 20 to 1000 ms.",
+                entries = listOf(
+                    HelpEntry(
+                        syntax = "--codec pcm|opus",
+                        brief = "Uncompressed PCM, or Opus.",
+                        tokens = listOf("--codec")
+                    ),
+                    HelpEntry(
+                        syntax = "--opus-kbps <32-510>",
+                        brief = "Opus bitrate; implies --codec opus.",
+                        tokens = listOf("--opus-kbps")
+                    ),
+                    HelpEntry(
+                        syntax = "--opus-frame <120|240|480|960>",
+                        brief = "Opus frame in samples at 48 kHz (2.5 to 20 ms); implies --codec opus.",
+                        tokens = listOf("--opus-frame")
+                    ),
+                    HelpEntry(
+                        syntax = "--sync | --no-sync",
+                        brief = "Synchronised playback across the clients, or not.",
+                        tokens = listOf("--sync", "--no-sync")
+                    ),
+                    HelpEntry(
+                        syntax = "--stats [seconds]",
+                        brief = "Print the WFAS v3 session counters every few seconds (server and client).",
+                        default = "5",
+                        tokens = listOf("--stats"),
+                        detail = "Received and lost packets, jitter, buffer and delay; with --json one " +
+                                "'stats' event each time. The console commands i (server) and s (client) " +
+                                "print them once."
+                    )
+                )
             )
         ),
         examples = listOf(
@@ -1614,13 +1682,56 @@ object CliHelpModel {
             "wfas v3 invite --pin"            to "pair with a PIN and a code comparison",
             "wfas v3 status"                  to "list the pairings",
             "wfas --client --connect Office"  to "play the paired server named Office",
+            "wfas v3 find --json"             to "which paired servers answer, for a script",
+            "echo \"\$CODE\" | wfas v3 pair -"   to "pair from a script, the code on stdin",
+            "wfas --server --codec opus --opus-kbps 192 --sync" to "an Opus, synchronised stream for this run",
             "wfas --server --legacy-v2"       to "serve an old device with WFAS v2, for this run"
         ),
-        seeAlso = listOf("security", "server", "client")
+        seeAlso = listOf("security", "server", "client", "automation")
+    )
+
+    private val AUTOMATION = HelpTopic(
+        key = "automation",
+        title = "Automation and scripting",
+        tagline = "JSON output, exit codes, recipes",
+        aliases = listOf("scripting", "scripts", "json", "exit-codes"),
+        intro = "Every command can be driven by a script. With --json, stdout carries one complete " +
+                "JSON object per line (JSON Lines) and nothing else; messages for people go to stderr. " +
+                "A command that ends prints one result object with \"command\", \"status\" and, on " +
+                "errors, a stable \"error\" code and the \"exit\" code; a server or a client running " +
+                "prints \"event\" objects as things happen. Usage errors are JSON too when --json is " +
+                "given. \"schema\" names the version of the output: fields are added, never changed " +
+                "in meaning without a new schema.\n\n" +
+                "The full guide, with recipes for shell, PowerShell, Python, systemd and Home " +
+                "Assistant: " + AUTOMATION_GUIDE_URL,
+        blocks = listOf(
+            HelpBlock(
+                heading = "Exit codes",
+                intro = "0 done; 1 usage error or not confirmed; 2 not found (no pairing, no server " +
+                        "answered, window expired); 3 disconnected; 4 resource error (port in use, " +
+                        "engine, storage, audio device); 5 refused by a running instance's control channel."
+            ),
+            HelpBlock(
+                heading = "Good habits",
+                intro = "Never put a secret on the command line: 'wfas v3 pair -' reads the code from " +
+                        "stdin, and 'wfas control' authenticates through the local control channel. " +
+                        "Check the exit code before reading the output. Use --quiet for human output " +
+                        "without the banners, and 'wfas v3 doctor --json' in a health check."
+            )
+        ),
+        examples = listOf(
+            "wfas v3 status --json"                         to "pairings and stream settings, as JSON",
+            "wfas v3 find --timeout 2 --json"               to "which paired servers answer now",
+            "wfas --client --connect last --json"           to "play the server used last; events on stdout",
+            "wfas --server --stats 10 --json"               to "serve, with counters every 10 seconds",
+            "wfas control status"                           to "ask the running instance how it is doing",
+            "wfas v3 doctor --json"                         to "a health check for monitoring"
+        ),
+        seeAlso = listOf("v3", "runtime", "reference")
     )
 
     val topics: List<HelpTopic> = listOf(
-        START, SERVER, CLIENT, PROTOCOLS, RECEIVE, NETWORK, V3, SECURITY, CONFIG, RUNTIME, REFERENCE
+        START, SERVER, CLIENT, PROTOCOLS, RECEIVE, NETWORK, V3, AUTOMATION, SECURITY, CONFIG, RUNTIME, REFERENCE
     )
 
     fun byKey(raw: String): HelpTopic? {

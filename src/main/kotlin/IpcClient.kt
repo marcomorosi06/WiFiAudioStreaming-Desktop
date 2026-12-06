@@ -222,7 +222,7 @@ object IpcClient {
         is ControlCommand.Stop   -> "{\"cmd\": \"stop\"}"
         is ControlCommand.Status -> "{\"cmd\": \"status\"}"
         is ControlCommand.PairInvite -> "{\"cmd\": \"pair\", \"rekey\": ${cmd.forceNewKey}}"
-        is ControlCommand.DeepLink   -> "{\"cmd\": \"deeplink\", \"uri\": \"${cmd.uri.replace("\"", "\\\"")}\"}"
+        is ControlCommand.DeepLink   -> "{\"cmd\": \"deeplink\", \"uri\": \"${CliJson.escape(cmd.uri)}\"}"
         is ControlCommand.Show       -> "{\"cmd\": \"show\"}"
     }
 
@@ -379,7 +379,7 @@ object IpcClient {
     }
 
     private fun printError(msg: String, args: CliArgs) {
-        if (args.json) println("{\"status\": \"error\", \"message\": \"${msg.replace("\"", "\\\"")}\"}")
+        if (args.json) CliJson.line("status" to "error", "message" to msg)
         else System.err.println("  ✗  $msg")
     }
 

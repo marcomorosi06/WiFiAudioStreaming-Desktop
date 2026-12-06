@@ -239,6 +239,14 @@ object Changelog {
                     )
                 ),
                 ChangelogItem(
+                    icon = Icons.Outlined.Terminal,
+                    title = Bilingual("A command line for scripts", "Una riga di comando per gli script"),
+                    body = Bilingual(
+                        "'wfas v3 find' tells which paired servers answer and where; 'wfas v3 doctor' checks what WFAS v3 needs on this computer and says how to fix it. With --json every command writes JSON Lines with stable error codes and documented exit codes, usage errors included. 'wfas --server' takes --codec, --opus-kbps, --opus-frame and --sync for one run, --stats prints the session counters, 'wfas --client --connect last' plays the server used last, and 'wfas v3 pair -' reads the code from stdin. 'wfas control status' now says who is connected with WFAS v3. A full guide: 'wfas --help automation'.",
+                        "'wfas v3 find' dice quali server abbinati rispondono e dove; 'wfas v3 doctor' controlla cosa serve a WFAS v3 su questo computer e come sistemarlo. Con --json ogni comando scrive JSON Lines con codici di errore stabili e codici di uscita documentati, errori di sintassi compresi. 'wfas --server' accetta --codec, --opus-kbps, --opus-frame e --sync per una singola esecuzione, --stats stampa i contatori della sessione, 'wfas --client --connect last' riproduce il server usato per ultimo e 'wfas v3 pair -' legge il codice da stdin. 'wfas control status' ora dice chi \u00e8 connesso con WFAS v3. Una guida completa: 'wfas --help automation'."
+                    )
+                ),
+                ChangelogItem(
                     icon = Icons.Outlined.QrCode2,
                     title = Bilingual("Listen in a browser with a QR code", "Ascolta nel browser con un QR code"),
                     body = Bilingual(

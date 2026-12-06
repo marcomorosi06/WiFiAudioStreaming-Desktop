@@ -82,19 +82,8 @@ private fun out(msg: String, args: CliArgs) {
 
 private fun err(msg: String) = System.err.println(msg)
 
-private fun jsonLine(vararg pairs: Pair<String, Any?>) {
-    val body = pairs.joinToString(", ") { (k, v) ->
-        val vStr = when (v) {
-            null       -> "null"
-            is String  -> "\"${v.replace("\"", "\\\"")}\""
-            is Boolean -> v.toString()
-            is Number  -> v.toString()
-            else       -> "\"$v\""
-        }
-        "\"$k\": $vStr"
-    }
-    println("{$body}")
-}
+// One escaping for every JSON line: device names and paths may hold any character.
+private fun jsonLine(vararg pairs: Pair<String, Any?>) = CliJson.line(*pairs)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Port availability check
@@ -595,11 +584,14 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     if (v3) {
         // The UDP port itself is checked when it opens; the engine says why if it cannot.
         if (Wfas3Desktop.ensure(settings.app) == null) {
-            if (args.json) jsonLine("event" to "error", "message" to Wfas3Desktop.failureText())
-            else err(red("!") + " " + Wfas3Desktop.failureText())
+            if (args.json) jsonLine("event" to "error", "message" to Wfas3Desktop.failureText(), "exit" to ExitCode.RESOURCE_ERROR)
+            else err(red("!") + " " + Wfas3Desktop.failureText() + dim("  (more with: wfas v3 doctor)"))
             kotlin.system.exitProcess(ExitCode.RESOURCE_ERROR)
         }
+        // --codec, --opus-kbps, --opus-frame, --sync, --latency: this run only.
+        Wfas3Cli.applyServerFlags(args)
     } else {
+        Wfas3Cli.v3OnlyOptionsNote(args)
         assertPortFree(args.port,    "streaming", args)
         assertPortFree(args.micPort, "mic",       args)
     }

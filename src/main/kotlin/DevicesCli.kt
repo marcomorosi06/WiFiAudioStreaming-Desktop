@@ -29,8 +29,7 @@ object DevicesCli {
     private fun green(t: String)  = Ansi.green(t)
     private fun yellow(t: String) = Ansi.yellow(t)
 
-    private fun jsonEscape(s: String) =
-        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    private fun jsonEscape(s: String) = CliJson.escape(s)
 
     private class Probe(
         val info: Mixer.Info,
