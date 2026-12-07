@@ -1,0 +1,14 @@
+WiFi Audio Streaming (Desktop)
+Copyright (c) 2025-2026 Marco Morosi and contributors.
+
+Licensed under the EUPL v. 1.2 (EUPL-1.2): see LICENSE.txt in this
+folder, or https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12
+
+Source code: https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop
+
+This program includes software by others under their own licences. Which
+licence covers which part, with the versions, is in licenses/README.txt; the
+texts are in the folder licenses/.
+
+The program is provided "as is", without warranty of any kind (EUPL-1.2,
+articles 7 and 8).

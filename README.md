@@ -300,13 +300,16 @@ The packages contain FFmpeg as built by Bytedeco **without GPL components**
   when its jar is pinned.
 - `./gradlew pinFfmpegNatives` checks the jars of all five release platforms
   the same way and writes the lock: run it when the FFmpeg version changes
-  (together with `third_party_licenses.txt` and
+  (together with `src/main/resources/licenses/README.txt` and
   `scripts/package-third-party-sources.sh`), read the result and commit it.
 - For a local experiment with another FFmpeg jar, `-Pffmpeg.unpinned=true`
   skips the pin, never the licence check. Never release such a build.
-- `python3 scripts/check-licence-texts.py` checks the licence texts the app
-  ships against `licenses/SOURCES.txt` and `third_party_licenses.txt`;
+- `python3 scripts/check-licence-copies.py` checks the licence texts the app
+  ships against `scripts/licence-copies.lock`, `licenses/files.txt` and
+  `licenses/README.txt` (every build does the same, `verifyLicenceCopies`);
   `--online` also compares them with the upstream files at the pinned commits.
+- Before packaging, `checkLicenceInventory` checks every jar and every native
+  file of the JavaCPP jars against `licence-inventory.lock`.
 - `./gradlew check` also checks that the help and the parser of `wfas` agree.
 
 The release workflow runs all of this before building, and packs the source
@@ -365,11 +368,11 @@ The **app** is EUPL, but the protocols are not locked up: the **WFAS v3** refere
 
 The packages contain open-source components, each under its own licence. The
 complete list, with versions, copyrights and licences, is
-**[`src/main/resources/third_party_licenses.txt`](src/main/resources/third_party_licenses.txt)**;
-the full text of every licence it names is in
+**[`src/main/resources/licenses/README.txt`](src/main/resources/licenses/README.txt)**;
+the full text of every licence it names is in the same folder,
 [`src/main/resources/licenses/`](src/main/resources/licenses/). Both are inside the
 app too: Settings → *Open-source licenses*, or `wfas --licenses`.
-[`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) summarises them.
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) summarises them.
 
 In particular, the app uses **[FFmpeg](https://ffmpeg.org)** 6.1.1 for AAC/Opus
 audio encoding, as built by the [JavaCPP Presets](https://github.com/bytedeco/javacpp-presets)

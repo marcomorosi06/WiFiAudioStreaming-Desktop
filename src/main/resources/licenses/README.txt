@@ -4,13 +4,17 @@ WiFi Audio Streaming (Desktop) - licences and third-party notices
 Copyright (c) 2025-2026 Marco Morosi and contributors.
 
 The source code of WiFi Audio Streaming is licensed under the European Union
-Public Licence v1.2 (EUPL-1.2), in LICENSE.md of the source repository:
-https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop
+Public Licence v1.2 (EUPL-1.2): its text is licenses/wifi-audio-streaming/LICENSE.txt
+(LICENSE.md of the source repository), and licenses/wifi-audio-streaming/NOTICE.txt
+is the notice of the app. Source: https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop
 
 The app ships with the third-party components listed below. Each keeps its
 own licence. The full text of every licence named here is inside the app, in
-the folder "licenses/" next to this file (in the WiFiAudioStreaming jar);
-licenses/SOURCES.txt says where each text was copied from. The complete
+the folder "licenses/" that holds this file (in the WiFiAudioStreaming jar);
+licenses/files.txt lists every file of it, and Settings > About > Open-source
+licences shows each one. Where each text was copied from (repository, commit,
+SHA-256) is pinned in scripts/licence-copies.lock of the source repository,
+and every build checks the texts against it. The complete
 source code of the third-party components that require it is attached to
 every release as wifi-audio-streaming-<version>-third-party-sources.tar
 (section 9).
@@ -118,6 +122,7 @@ libswresample, libswscale, and their JNI wrappers (libjni*).
                                      GPL-3.0 with the GCC Runtime Library
                                      Exception 3.1, which allows it in
                                      programs under any licence
+                                                        licenses/gcc/
 
   The source code of SRT (MPL-2.0) and of every library above is in the
   third-party source archive of each release (section 9); the source of SRT
@@ -135,6 +140,12 @@ libswresample, libswscale, and their JNI wrappers (libjni*).
                                                MIT  licenses/libdrm/
 
 Bytedeco JavaCPP, JavaCV and JavaCPP Presets 1.5.10
+  On Windows, the JavaCPP jar as published also carries the Microsoft
+  Visual C++ runtime and the Universal CRT (vcruntime140, msvcp140,
+  concrt140, vcomp140, ucrtbase, api-ms-win-*). The app does not ship them:
+  the build removes them from that jar. Windows 10 and 11 include the
+  Universal CRT, and the Visual C++ runtime is the one the Java runtime of
+  the app already brings.
   Java code, JNI glue (libjnijavacpp) and the Java bindings of the presets
   (artoolkitplus, flycapture, leptonica, libdc1394, libfreenect,
   libfreenect2, librealsense, librealsense2, openblas, opencv, tesseract,
@@ -200,7 +211,7 @@ licenses/<project>/.
     arch core-common 2.2.0, lifecycle 2.8.4 and 2.8.5)
     Copyright JetBrains s.r.o. and The Android Open Source Project
                                                 licenses/compose-multiplatform/
-  Ktor 3.0.3 (ktor-network, ktor-io, ktor-http, ktor-utils)
+  Ktor 3.0.3 (ktor-network, ktor-io, ktor-utils)
     ............................................ licenses/ktor/
   ZXing Core 3.5.3 (pairing QR codes: encoding, and decoding from the
     webcam) .................................... licenses/zxing/
@@ -268,7 +279,9 @@ against MANIFEST.sha256 there. Compiled into it:
   GCC runtime (libgcc, libssp) ..... GPL-3.0 with the GCC Runtime Library
                                      Exception 3.1, which allows it in
                                      programs under any licence
+                                                        licenses/gcc/
   mingw-w64 runtime (CRT) .......... ZPL-2.1 and public domain
+                                                        licenses/mingw-w64/
 
   audio_engine.dll (the app's own audio engine, EUPL) is built by the same
   toolchain and contains the same mingw-w64 runtime start-up code and, where
@@ -331,7 +344,7 @@ wifi-audio-streaming-<version>-third-party-sources.tar, with:
   - the source of the AppImage runtime, libfuse 3.15.0 and squashfuse 0.5.2;
   - ffmpeg-natives.lock: the FFmpeg jars of the packages, with their
     SHA-256, which these sources are for;
-  - SOURCES.txt: where every file in it comes from, with its SHA-256.
+  - SOURCES.txt: where every file in the archive comes from, with its SHA-256.
 It stays available for as long as that release is offered. The source of
 the app itself is the repository at the tag of the release; it includes the
 complete source of libwfas3 and of everything section 5 lists

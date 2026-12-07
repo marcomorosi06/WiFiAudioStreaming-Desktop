@@ -5,13 +5,15 @@ under the **EUPL v1.2** (see `LICENSE.md`), except for the two sound files
 described below.
 
 This page summarises the licences of what the desktop packages contain. The
-complete, authoritative list — every component with its version, copyright and
-licence — is
-**[`src/main/resources/third_party_licenses.txt`](src/main/resources/third_party_licenses.txt)**,
-and the full text of every licence it names is in
-**[`src/main/resources/licenses/`](src/main/resources/licenses/)**
-([`SOURCES.txt`](src/main/resources/licenses/SOURCES.txt) records where each text
-was copied from). Both are inside the app: Settings → *Open-source licenses*,
+complete, authoritative list (every component with its version, copyright and
+licence) is
+**[`src/main/resources/licenses/README.txt`](src/main/resources/licenses/README.txt)**,
+and the full text of every licence it names is in the same folder,
+**[`src/main/resources/licenses/`](src/main/resources/licenses/)**, listed in
+[`files.txt`](src/main/resources/licenses/files.txt). Where each text was copied
+from (repository, commit, SHA-256) is pinned in
+[`scripts/licence-copies.lock`](scripts/licence-copies.lock). All of it is inside
+the app: Settings > *Open-source licenses* (every text, readable offline),
 `wfas --licenses`, and the `licenses/` folder of the WiFiAudioStreaming jar.
 
 ## Not under the EUPL
@@ -59,12 +61,20 @@ was copied from). Both are inside the app: Settings → *Open-source licenses*,
   before it writes the lock. So a GPL or non-free FFmpeg cannot reach a package
   by mistake, and the jar packaged is the one the notes and the sources
   describe.
-- **The licence texts are the upstream ones.**
-  [`scripts/check-licence-texts.py`](scripts/check-licence-texts.py) checks that
-  every file in `src/main/resources/licenses/` is the one `SOURCES.txt` records,
-  that every licence `third_party_licenses.txt` names is there, and, with
-  `--online`, that each text copied from GitHub is the upstream file at the
-  pinned commit. The release workflow runs it before building.
+- **The licence texts are the upstream ones.** Every text copied from another
+  project is pinned in [`scripts/licence-copies.lock`](scripts/licence-copies.lock)
+  (commit and SHA-256 of the text, line endings made LF). Gradle
+  (`verifyLicenceCopies`, run by every build) checks each copy against it, and
+  that every file of `licenses/` is in `files.txt` and named in `README.txt`;
+  [`scripts/check-licence-copies.py`](scripts/check-licence-copies.py) does the
+  same and, with `--online`, reads each text upstream again at the pinned commit
+  (the release workflow runs it).
+- **Every jar and native library has its licence.** Before any package is made,
+  Gradle (`checkLicenceInventory`) compares every jar of the package, with its
+  exact version, and every native file inside the JavaCPP jars with
+  [`licence-inventory.lock`](licence-inventory.lock): a component missing there,
+  marked `UNKNOWN`, or pointing to a text that is not in `licenses/` stops the
+  build.
 - **The sources go with the binaries.** The release workflow packs the
   third-party sources (below) in the same run, and the release is made only if
   both the packages and the sources were made.

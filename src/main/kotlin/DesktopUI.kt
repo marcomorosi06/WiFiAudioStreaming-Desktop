@@ -1197,36 +1197,55 @@ fun SettingsScreen(
     val linuxFirewall = remember { FirewallHelper.detectLinuxFirewall() }
     val clipboard = LocalClipboardManager.current
     var showLicensesDialog by remember { mutableStateOf(false) }
-    val licensesText = remember {
-        runCatching {
-            Strings::class.java.classLoader
-                .getResourceAsStream("third_party_licenses.txt")
-                ?.bufferedReader()?.use { it.readText() }
-        }.getOrNull() ?: "See THIRD_PARTY_LICENSES.md in the project repository."
-    }
+    // Settings > About > Open-source licences: every file of the folder
+    // licenses/ inside the jar, in the order of its files.txt. Nothing is
+    // fetched: the texts ship with the app.
+    var openLicence by remember { mutableStateOf<String?>(null) }
+    val licenceFiles = remember { LicenceTexts.files() }
     val settingsScope = rememberCoroutineScope()
 
     if (showLicensesDialog) {
         AlertDialog(
-            onDismissRequest = { showLicensesDialog = false },
+            onDismissRequest = { showLicensesDialog = false; openLicence = null },
             icon = { Icon(Icons.Outlined.Gavel, contentDescription = null) },
-            title = { Text(stringResource("licenses_dialog_title")) },
+            title = { Text(openLicence ?: stringResource("licenses_dialog_title")) },
             text = {
-                OutlinedTextField(
-                    value = licensesText,
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 420.dp)
-                )
+                val shown = openLicence
+                if (shown == null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource("licenses_dialog_hint"), style = MaterialTheme.typography.bodySmall)
+                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 420.dp)) {
+                            items(licenceFiles) { f ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clickable { openLicence = f }
+                                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                                ) {
+                                    Text(f.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium)
+                                    val folder = f.substringBeforeLast('/', "")
+                                    if (folder.isNotEmpty()) {
+                                        Text(folder, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = LicenceTexts.text(shown) ?: stringResource("licenses_text_missing"),
+                        onValueChange = {},
+                        readOnly = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 420.dp)
+                    )
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    showLicensesDialog = false
-                    openUrl("https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/THIRD_PARTY_LICENSES.md")
-                }) { Text(stringResource("license_read_full")) }
+                TextButton(onClick = { showLicensesDialog = false; openLicence = null }) { Text(stringResource("close")) }
             },
             dismissButton = {
-                TextButton(onClick = { showLicensesDialog = false }) { Text(stringResource("close")) }
+                if (openLicence != null) {
+                    TextButton(onClick = { openLicence = null }) { Text(stringResource("licenses_all")) }
+                }
             }
         )
     }

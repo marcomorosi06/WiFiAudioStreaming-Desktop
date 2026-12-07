@@ -8,7 +8,7 @@
 #
 # Written by './gradlew pinFfmpegNatives', which checks the licence of every
 # jar before pinning it. Run it when the FFmpeg version changes (together with
-# third_party_licenses.txt and the source archive script), read the result and
+# licenses/README.txt and the source archive script), read the result and
 # commit it. Do not edit the hashes by hand.
 #
 # platform       jar                                        sha256

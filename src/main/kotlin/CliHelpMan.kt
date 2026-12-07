@@ -102,7 +102,7 @@ object CliHelpMan {
 
         "Other bundled components include JavaCV/JavaCPP, JetBrains Compose Multiplatform, Kotlin " +
         "and kotlinx.coroutines, Ktor, Bouncy Castle, dorkbox SystemTray, JNA and SLF4J. Run " +
-        "'wfas --licenses' for the full attribution list, or see THIRD_PARTY_LICENSES.md in the " +
+        "'wfas --licenses' for the full attribution list, or see THIRD_PARTY_NOTICES.md in the " +
         "project repository."
     )
 

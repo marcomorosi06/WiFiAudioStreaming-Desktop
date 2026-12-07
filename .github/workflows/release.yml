@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
 
       - name: Compare the licence texts with upstream
-        run: python3 scripts/check-licence-texts.py --online
+        run: python3 scripts/check-licence-copies.py --online
 
       - name: Check that the FFmpeg natives are pinned
         shell: bash
@@ -86,19 +86,19 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.TEMURIN_VERSION }}
 
-      # The licence notes shipped in the app need every licence text, each the
-      # one SOURCES.txt records: stop here rather than package an app without
-      # them (scripts/check-licence-texts.py; the "licences" job also compares
-      # them with upstream). The FFmpeg natives are checked by Gradle itself,
-      # before any package is made (verifyFfmpegNatives, scripts/ffmpeg-natives.lock).
+      # The licence texts shipped in the app must be the ones
+      # scripts/licence-copies.lock pins, each listed in files.txt and named in
+      # README.txt: stop here rather than package an app without them (Gradle
+      # checks the same in verifyLicenceCopies; the "licences" job also compares
+      # them with upstream). Every jar and native file is checked against
+      # licence-inventory.lock before any package is made (checkLicenceInventory),
+      # and the FFmpeg natives by verifyFfmpegNatives (scripts/ffmpeg-natives.lock).
       - name: Check third-party licence texts
         shell: bash
         run: |
           set -e
-          L=src/main/resources/licenses
           PY="$(command -v python3 || command -v python)"
-          "$PY" scripts/check-licence-texts.py
-          grep -q 'opencore-amr-0.1.6.tar.gz' "$L/SOURCES.txt" || { echo "::error::OpenCORE AMR licence files not checked against the upstream tarball: run scripts/fetch-missing-license-texts.sh and commit the result"; exit 1; }
+          "$PY" scripts/check-licence-copies.py
 
       # Establish isolated Gradle build environment with security validation
       - name: Setup Gradle

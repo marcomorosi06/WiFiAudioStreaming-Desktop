@@ -4,6 +4,11 @@ import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import java.time.LocalDateTime
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 
 plugins {
     kotlin("jvm") version "2.1.0"
@@ -266,6 +271,56 @@ dependencies {
     implementation("org.slf4j:slf4j-nop:2.0.9")
 }
 
+// --- Microsoft runtime DLLs: not shipped ------------------------------------
+// The Windows jar of JavaCPP (org.bytedeco:javacpp:<v>:windows-x86_64) carries
+// the Microsoft Visual C++ runtime (vcruntime140, msvcp140, concrt140,
+// vcomp140) and the Universal CRT (ucrtbase, api-ms-win-*). They are
+// proprietary Microsoft files, redistributable only under the Visual Studio
+// licence terms, with no text that can be pinned. The packages leave them
+// out: every jar of runtimeClasspath goes through this transform, which
+// rewrites only the JavaCPP Windows jars, without those files (entries in a
+// fixed order with a fixed time, so the result is reproducible). At run time
+// Windows 10 and 11 provide the Universal CRT, and the Visual C++ runtime is
+// the one the Java runtime of the app already loads.
+val msRuntimeStripped = Attribute.of("wfas.msRuntimeStripped", Boolean::class.javaObjectType)
+
+abstract class StripMicrosoftRuntime : TransformAction<TransformParameters.None> {
+    @get:InputArtifact
+    abstract val inputArtifact: Provider<FileSystemLocation>
+
+    override fun transform(outputs: TransformOutputs) {
+        val input = inputArtifact.get().asFile
+        if (!Regex("^javacpp-.+-windows-[^-]+\\.jar$").matches(input.name)) {
+            outputs.file(inputArtifact)
+            return
+        }
+        val microsoft = Regex("(^|/)(api-ms-win-[^/]+|ucrtbase|vcruntime140(_1)?|msvcp140(_[0-9a-z_]+)?|concrt140|vcomp140)\\.dll$", RegexOption.IGNORE_CASE)
+        val out = outputs.file(input.name)
+        ZipFile(input).use { zin ->
+            ZipOutputStream(out.outputStream()).use { zout ->
+                zin.entries().asSequence().filter { !microsoft.containsMatchIn(it.name) }.sortedBy { it.name }.forEach { e ->
+                    val n = ZipEntry(e.name)
+                    // A local time, so no time zone gets into the jar.
+                    n.setTimeLocal(LocalDateTime.of(1980, 2, 1, 0, 0))
+                    zout.putNextEntry(n)
+                    if (!e.isDirectory) zin.getInputStream(e).use { it.copyTo(zout) }
+                    zout.closeEntry()
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    attributesSchema { attribute(msRuntimeStripped) }
+    artifactTypes.getByName("jar") { attributes.attribute(msRuntimeStripped, false) }
+    registerTransform(StripMicrosoftRuntime::class) {
+        from.attribute(msRuntimeStripped, false).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "jar")
+        to.attribute(msRuntimeStripped, true).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "jar")
+    }
+}
+configurations.named("runtimeClasspath") { attributes.attribute(msRuntimeStripped, true) }
+
 // ─── Packaging Compose Desktop ────────────────────────────────────────────────
 compose.desktop {
     application {
@@ -519,7 +574,7 @@ if (isWindows) {
 
 // --- FFmpeg natives: pinned, and checked for their licence -------------------
 // FFmpeg comes prebuilt from Bytedeco (org.bytedeco:ffmpeg, the build without
-// GPL components). The licence notes (third_party_licenses.txt, section 2) and
+// GPL components). The licence notes (src/main/resources/licenses/README.txt, section 2) and
 // the source archive of every release (scripts/package-third-party-sources.sh)
 // describe exactly that build, so the packages take no other:
 //   - the jar of each platform must have the SHA-256 pinned in
@@ -677,3 +732,284 @@ tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageT
 tasks.named("check") {
     dependsOn(verifyFfmpegNatives)
 }
+
+// ---------------------------------------------------------------------------
+// Licences. Every licence text copied from another project is pinned in
+// scripts/licence-copies.lock (commit and SHA-256 of the text, line endings
+// made LF); verifyLicenceCopies checks the copies on every build, and that
+// every file of src/main/resources/licenses is listed in files.txt and named
+// in README.txt. scripts/check-licence-copies.py does the same and, with
+// --online, reads each text upstream again (the release workflow runs it).
+
+abstract class VerifyLicenceCopies : DefaultTask() {
+    @get:InputFile
+    abstract val lock: RegularFileProperty
+
+    @get:InputDirectory
+    abstract val folder: DirectoryProperty
+
+    @get:Internal
+    abstract val root: DirectoryProperty
+
+    @TaskAction
+    fun verify() {
+        val base = folder.get().asFile
+        val top = root.get().asFile
+        fun lfSha(b: ByteArray): String {
+            val t = String(b, Charsets.ISO_8859_1).replace("\r\n", "\n").replace("\r", "\n")
+            return MessageDigest.getInstance("SHA-256").digest(t.toByteArray(Charsets.ISO_8859_1))
+                .joinToString("") { x: Byte -> "%02x".format(x) }
+        }
+        val problems = mutableListOf<String>()
+        val locked = mutableSetOf<String>()
+        val pending = mutableListOf<String>()
+        lock.get().asFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.forEach { line ->
+            val f = line.split(Regex("\\s+"))
+            if (f.size != 6) {
+                problems += "licence-copies.lock: a line needs 6 fields: $line"
+                return@forEach
+            }
+            val rel = f[5].substringAfter("resources/licenses/")
+            locked += rel
+            if (f[2] == "-" || f[4] == "-") {
+                pending += f[0]
+                return@forEach
+            }
+            val copy = File(base, rel)
+            if (!copy.isFile) problems += "${f[0]}: licenses/$rel is missing"
+            else if (lfSha(copy.readBytes()) != f[4]) problems += "${f[0]}: licenses/$rel is not the upstream ${f[3]} the lock pins"
+        }
+        // The program's own licence and the WFAS v3 module's texts: copies of
+        // files of this repository (the module itself is only read).
+        val own = mapOf(
+            "wifi-audio-streaming/LICENSE.txt" to "LICENSE.md",
+            "wfas3/LICENSE" to "src/main/native/wfas3/core/LICENSE",
+            "wfas3/NOTICE" to "src/main/native/wfas3/core/NOTICE"
+        )
+        for ((rel, original) in own) {
+            val a = File(base, rel)
+            val b = File(top, original)
+            if (!a.isFile || !b.isFile || lfSha(a.readBytes()) != lfSha(b.readBytes())) problems += "licenses/$rel is not $original"
+        }
+        val written = setOf("README.txt", "files.txt", "wifi-audio-streaming/NOTICE.txt")
+        val onDisk = base.walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }.toSet()
+        val listed = File(base, "files.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toSet()
+        val readme = File(base, "README.txt").readText()
+        // A file is named in README.txt by its path or by the path of a folder that holds it.
+        fun named(rel: String): Boolean {
+            if (readme.contains(rel)) return true
+            val parts = rel.split('/').dropLast(1)
+            return (1..parts.size).any { readme.contains(parts.take(it).joinToString("/") + "/") }
+        }
+        (onDisk - listed).forEach { problems += "licenses/$it is not in licenses/files.txt" }
+        (listed - onDisk).forEach { problems += "licenses/files.txt lists $it, which is not there" }
+        onDisk.filter { it !in setOf("README.txt", "files.txt") && !named(it) }.forEach { problems += "licenses/$it is not named in licenses/README.txt" }
+        onDisk.filter { it !in locked && it !in own && it !in written }.forEach { problems += "licenses/$it is neither pinned nor one of the program's own files" }
+        if (pending.isNotEmpty()) {
+            logger.warn("Licence texts not pinned yet (a release is refused until they are): $pending. " +
+                "Run scripts/check-licence-copies.py --fetch NAME --commit COMMIT.")
+        }
+        if (problems.isNotEmpty()) throw GradleException("Licence texts:\n  " + problems.joinToString("\n  "))
+    }
+}
+
+val verifyLicenceCopies by tasks.registering(VerifyLicenceCopies::class) {
+    group = "verification"
+    description = "Check the licence texts against scripts/licence-copies.lock, README.txt and files.txt"
+    lock.set(file("scripts/licence-copies.lock"))
+    folder.set(file("src/main/resources/licenses"))
+    root.set(layout.projectDirectory)
+}
+
+tasks.named("processResources") { dependsOn(verifyLicenceCopies) }
+
+// ---------------------------------------------------------------------------
+// The licence inventory: every jar the packages carry (runtimeClasspath, with
+// its exact version) and every native file inside the jars of JavaCPP, each
+// with the licence texts that cover it, in licence-inventory.lock. A package
+// is refused when it would carry something the inventory does not name, names
+// with UNKNOWN, or names with a text that is not in src/main/resources/licenses.
+//
+// -PwriteLicenceInventory=true adds to the file what this platform resolves,
+// and the platform jars of the other release platforms (entries already there
+// are kept; licences are guessed from the rules below, and UNKNOWN where no
+// rule fits): read it, fix every UNKNOWN by hand (and add the text it needs),
+// and commit it. One run on any machine covers all five release platforms.
+
+val skiaTexts = listOf(
+    "skiko/LICENSE", "skia/LICENSE", "harfbuzz/COPYING", "freetype/FTL.TXT", "freetype/LICENSE.TXT", "icu/LICENSE",
+    "libjpeg-turbo/LICENSE.md", "libjpeg-turbo/README.ijg", "libpng/LICENSE", "libwebp/COPYING", "libwebp/PATENTS",
+    "expat/COPYING", "zlib/LICENSE", "wuffs/LICENSE", "piex/LICENSE", "dng-sdk/LICENSE", "dng-sdk/NOTICE",
+    "dng-sdk/LICENSE.source_code", "dng-sdk/LICENSE.technology"
+).joinToString(",")
+val ffmpegTexts = "ffmpeg/LICENSE.md,ffmpeg/COPYING.LGPLv3,ffmpeg/COPYING.GPLv3"
+val apache = "apache-2.0/LICENSE-2.0.txt"
+
+val inventoryGuesses: List<Pair<Regex, String>> = listOf(
+    // Native files inside the JavaCPP jars, by name. These rules come first:
+    // the id of a native file starts with the id of the jar that holds it.
+    Regex("!/.*/(lib)?jnijavacpp[^/]*$") to "bytedeco-javacpp/LICENSE.txt",
+    Regex("!/.*/(lib)?jni[^/]*$") to "bytedeco-javacpp-presets/LICENSE.txt",
+    Regex("!/.*/(lib)?(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)[^/]*$") to ffmpegTexts,
+    Regex("!/.*/libasound[^/]*$") to "alsa-lib/COPYING",
+    Regex("!/.*/libdrm[^/]*$") to "libdrm/LICENSE-xf86drm.c.txt",
+    Regex("!/.*/lib(bcm_host|vcos|vchiq_arm)[^/]*$") to "raspberrypi-userland/LICENCE",
+    Regex("!/.*/(libstdc\\+\\+|libgcc_s)[^/]*$") to "gcc/COPYING.RUNTIME,gcc/COPYING3",
+    // Any other native file (libva and libva-drm included, if a jar carries
+    // them): a person reads it and adds its text.
+    Regex("!/") to "UNKNOWN",
+    Regex("^org\\.jetbrains\\.kotlinx:kotlinx-coroutines") to "kotlinx-coroutines/LICENSE.txt,kotlinx-coroutines/NOTICE.txt",
+    Regex("^org\\.jetbrains\\.kotlinx:kotlinx-datetime") to "kotlinx-datetime/LICENSE.txt",
+    Regex("^org\\.jetbrains\\.kotlinx:kotlinx-io") to "kotlinx-io/LICENSE",
+    Regex("^org\\.jetbrains\\.kotlinx:kotlinx-serialization") to "kotlinx-serialization/LICENSE.txt",
+    Regex("^org\\.jetbrains\\.kotlinx:atomicfu") to "kotlinx-atomicfu/LICENSE.txt",
+    Regex("^org\\.jetbrains\\.kotlin:") to "$apache,kotlin/NOTICE.txt,kotlin/boost_LICENSE.txt,kotlin/guava_license.txt,kotlin/gwt_license.txt",
+    Regex("^org\\.jetbrains\\.skiko:") to skiaTexts,
+    Regex("^(org\\.jetbrains\\.compose|org\\.jetbrains\\.androidx|androidx)[.:]") to "$apache,compose-multiplatform/LICENSE.txt",
+    Regex("^org\\.jetbrains:annotations:") to "jetbrains-annotations/LICENSE.txt",
+    Regex("^io\\.ktor:") to "ktor/LICENSE",
+    Regex("^com\\.google\\.zxing:") to "zxing/LICENSE,zxing/NOTICE",
+    Regex("^net\\.java\\.dev\\.jna:") to "jna/LICENSE,jna/AL2.0,jna/libffi-LICENSE",
+    Regex("^com\\.dorkbox:(Collections|Desktop|Executor|JNA|OS|SystemTray|Updates|Utilities):") to "DORKBOX",
+    Regex("^org\\.javassist:") to "javassist/License.html",
+    Regex("^com\\.fasterxml\\.uuid:") to "java-uuid-generator/LICENSE,java-uuid-generator/NOTICE",
+    Regex("^org\\.bouncycastle:") to "bouncycastle/LICENSE.html",
+    Regex("^org\\.slf4j:slf4j-api:2\\.0\\.16$") to "slf4j/LICENSE-slf4j-api-2.0.16.txt",
+    Regex("^org\\.slf4j:slf4j-nop:2\\.0\\.9$") to "slf4j/LICENSE-slf4j-nop-2.0.9.txt",
+    Regex("^org\\.bytedeco:javacpp:") to "bytedeco-javacpp/LICENSE.txt",
+    Regex("^org\\.bytedeco:javacv:") to "bytedeco-javacv/LICENSE.txt",
+    Regex("^org\\.bytedeco:ffmpeg:") to "bytedeco-javacpp-presets/LICENSE.txt,$ffmpegTexts",
+    // Java bindings only: the other presets JavaCV brings carry no natives here.
+    Regex("^org\\.bytedeco:") to "bytedeco-javacpp-presets/LICENSE.txt",
+)
+
+abstract class LicenceInventory : DefaultTask() {
+    @get:Internal
+    abstract val inventory: RegularFileProperty
+
+    @get:Internal
+    abstract val licences: DirectoryProperty
+
+    @get:Input
+    abstract val write: Property<Boolean>
+
+    @get:Internal
+    abstract val artifacts: ListProperty<Pair<String, File>>
+
+    @get:Internal
+    abstract val guesses: ListProperty<Pair<Regex, String>>
+
+    @TaskAction
+    fun run() {
+        val nativeName = Regex(".*\\.(so(\\.[0-9.]+)?|dll|dylib)$")
+        val current = linkedMapOf<String, String>()
+        for ((id, file) in artifacts.get()) {
+            current[id] = ""
+            if (id.startsWith("org.bytedeco:") && id.count { it == ':' } >= 3) {
+                ZipFile(file).use { zip ->
+                    zip.entries().asSequence().filter { !it.isDirectory && nativeName.matches(it.name) }
+                        .forEach { current["$id!/${it.name}"] = "" }
+                }
+            }
+        }
+        val lockFile = inventory.get().asFile
+        val known = linkedMapOf<String, String>()
+        if (lockFile.isFile) {
+            lockFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.forEach {
+                val parts = it.split(Regex("\\s+"), limit = 2)
+                known[parts[0]] = parts.getOrElse(1) { "UNKNOWN" }
+            }
+        }
+        val base = licences.get().asFile
+        // dorkbox: the texts copied from each jar, in licenses/dorkbox/<Artifact>-<version>/.
+        fun resolve(id: String, guess: String): String {
+            if (guess != "DORKBOX") return guess
+            val (_, artifact, version) = id.split(':')
+            val dir = File(base, "dorkbox/$artifact-$version")
+            val texts = dir.listFiles()?.filter { it.isFile }?.map { "dorkbox/$artifact-$version/${it.name}" }?.sorted()
+            return if (texts.isNullOrEmpty()) "UNKNOWN" else texts.joinToString(",")
+        }
+        if (write.get()) {
+            for (id in current.keys) {
+                if (id !in known) {
+                    val guess = guesses.get().firstOrNull { it.first.containsMatchIn(id) }?.second ?: "UNKNOWN"
+                    known[id] = resolve(id, guess)
+                }
+            }
+            lockFile.writeText(
+                "# The licence inventory of the packages (build.gradle.kts, checkLicenceInventory):\n" +
+                    "# each jar and each native file inside a JavaCPP jar, with the texts in\n" +
+                    "# src/main/resources/licenses that cover it. Made with -PwriteLicenceInventory=true\n" +
+                    "# on each platform, read and corrected by hand: no line may say UNKNOWN.\n" +
+                    known.entries.sortedBy { it.key }.joinToString("") { "${it.key} ${it.value}\n" }
+            )
+            logger.lifecycle("Wrote ${lockFile.name}: read it, fix every UNKNOWN, then commit it.")
+            return
+        }
+        if (!lockFile.isFile) {
+            throw GradleException("licence-inventory.lock is missing: make it with -PwriteLicenceInventory=true, read it and commit it")
+        }
+        val problems = mutableListOf<String>()
+        for (id in current.keys) {
+            val lic = known[id]
+            when {
+                lic == null -> problems += "$id is not in licence-inventory.lock"
+                lic.split(',').any { it.trim() == "UNKNOWN" } -> problems += "$id has no licence in licence-inventory.lock (UNKNOWN)"
+                else -> lic.split(',').map { it.trim() }.filter { !File(base, it).isFile }
+                    .forEach { problems += "$id: licenses/$it is missing" }
+            }
+        }
+        if (problems.isNotEmpty()) throw GradleException("Licence inventory:\n  " + problems.joinToString("\n  "))
+        logger.lifecycle("Licence inventory: ${current.size} entries, each covered.")
+    }
+}
+
+val checkLicenceInventory by tasks.registering(LicenceInventory::class) {
+    group = "verification"
+    description = "Check every shipped jar and native file against licence-inventory.lock (-PwriteLicenceInventory=true to add)"
+    inventory.set(file("licence-inventory.lock"))
+    licences.set(file("src/main/resources/licenses"))
+    write.set((findProperty("writeLicenceInventory") as String?)?.toBoolean() == true)
+    guesses.set(inventoryGuesses)
+    outputs.upToDateWhen { false }
+    artifacts.set(provider {
+        // The artifacts as the packages get them (after StripMicrosoftRuntime),
+        // with group:name:version[:classifier] read from the component and the
+        // file name.
+        fun ids(conf: Configuration): List<Pair<String, File>> = conf.incoming.artifacts.artifacts.mapNotNull { r ->
+            val c = r.id.componentIdentifier as? ModuleComponentIdentifier ?: return@mapNotNull null
+            val base = "${c.module}-${c.version}"
+            val name = r.file.name
+            val classifier = if (name.startsWith("$base-") && name.endsWith(".jar")) name.removePrefix("$base-").removeSuffix(".jar") else null
+            "${c.group}:${c.module}:${c.version}" + (classifier?.let { ":$it" } ?: "") to r.file
+        }
+        val main = ids(configurations.getByName("runtimeClasspath"))
+        // With -PwriteLicenceInventory=true, the platform jars of the other
+        // release platforms too (FFmpeg and JavaCPP natives, Skiko runtime),
+        // so one run on one machine writes the inventory of all five.
+        val extra = if ((findProperty("writeLicenceInventory") as String?)?.toBoolean() != true) emptyList() else {
+            val coords = mutableListOf<String>()
+            main.forEach { (id, _) ->
+                val p = id.split(':')
+                if (p[0] == "org.bytedeco" && p[1] in setOf("ffmpeg", "javacpp") && p.size == 4) {
+                    ffmpegReleasePlatforms.forEach { coords += "${p[0]}:${p[1]}:${p[2]}:$it" }
+                }
+                if (p[0] == "org.jetbrains.skiko" && p[1].startsWith("skiko-awt-runtime-")) {
+                    listOf("linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64")
+                        .forEach { coords += "${p[0]}:skiko-awt-runtime-$it:${p[2]}" }
+                }
+            }
+            coords.distinct().flatMap { c ->
+                ids(configurations.detachedConfiguration(dependencies.create(c)).apply {
+                    isTransitive = false
+                    attributes.attribute(msRuntimeStripped, true)
+                })
+            }
+        }
+        (main + extra).distinctBy { it.first }
+    })
+}
+
+tasks.matching {
+    it.name.startsWith("package") || it.name.startsWith("createDistributable") || it.name.startsWith("createReleaseDistributable")
+}.configureEach { dependsOn(checkLicenceInventory, verifyLicenceCopies) }

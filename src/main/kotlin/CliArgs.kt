@@ -1300,12 +1300,11 @@ WiFi Audio Streaming ${VERSION} - Stream audio over your local network.
         }
 
         fun printLicenses() {
-            val text = runCatching {
-                CliArgs::class.java.getResourceAsStream("/third_party_licenses.txt")
-                    ?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
+            // licenses/README.txt: which licence covers which part, with the
+            // versions; the texts are in the same folder inside the app.
+            val text = LicenceTexts.text("README.txt")
             if (text.isNullOrBlank()) {
-                println("Third-party licenses: see THIRD_PARTY_LICENSES.md in the project repository.")
+                println("Third-party licenses: see THIRD_PARTY_NOTICES.md in the project repository.")
             } else {
                 println(text)
             }

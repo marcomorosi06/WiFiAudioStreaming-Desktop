@@ -1,0 +1,153 @@
+# Licence texts copied into the program from the projects whose code it
+# carries, byte for byte (only line endings may differ: the SHA-256 is of the
+# text with its line endings made LF). The build checks every copy against the
+# SHA-256 here (task verifyLicenceCopies); scripts/check-licence-copies.py
+# --online also checks that the upstream file, at the pinned commit, is the one
+# pinned, and says when it has changed upstream since. The release workflow
+# runs both and refuses a tag otherwise.
+#
+# repository is a git repository (commit: the commit), maven:GROUP:ARTIFACT
+# (commit: the version; file: the path in the jar on Maven Central) or
+# tarball:URL (commit: the SHA-256 of the archive; file: the path in it, "*/"
+# for its top folder). An upstream file written FILE#Lstart-Lend is an excerpt.
+#
+# A line whose commit and SHA-256 are "-" is not pinned yet: its copy is made
+# with scripts/check-licence-copies.py --fetch NAME --commit COMMIT, which
+# prints the line to put here. A release is refused while any line is not
+# pinned.
+#
+# Taken over from the former licenses/SOURCES.txt (same files, same commits).
+# The licences of the program itself and of the WFAS v3 module are not here:
+# verifyLicenceCopies checks that licenses/wifi-audio-streaming/LICENSE.txt is
+# LICENSE.md, and licenses/wfas3/ the module's LICENSE and NOTICE.
+#
+# name repository commit upstream-file sha256 copy
+alsa-lib https://github.com/alsa-project/alsa-lib.git f70653fda79742cd1ff93e7a521ae3a333d21882 COPYING 32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b src/main/resources/licenses/alsa-lib/COPYING
+apache-2.0 https://github.com/JetBrains/kotlin.git 5dd9cea66ee526f0251c9b1d2543229202622f6b license/LICENSE.txt cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 src/main/resources/licenses/apache-2.0/LICENSE-2.0.txt
+appimage-type2-runtime https://github.com/AppImage/type2-runtime.git dd6cebedcbddde9c82f89b011e8e1d40b6e43868 LICENSE aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1 src/main/resources/licenses/appimage-type2-runtime/LICENSE
+bouncycastle https://github.com/bcgit/bc-java.git eacda831fbe15b272933e40841d8b0827b556fae LICENSE.html afaf5bd0b0d869dc86b71711e1b775b204948634c9710a35a9a70d1613a2ab14 src/main/resources/licenses/bouncycastle/LICENSE.html
+bytedeco-javacpp-presets https://github.com/bytedeco/javacpp-presets.git e4d04dec6447ae154a05b140b145c580948f8273 LICENSE.txt 7af2c71123acc752ac8697f64b654b3624a93b481dab26937910a56d6c44f3bb src/main/resources/licenses/bytedeco-javacpp-presets/LICENSE.txt
+bytedeco-javacpp https://github.com/bytedeco/javacpp.git 2559658a7a223965a6c5068863746f3df8acac9b LICENSE.txt 7af2c71123acc752ac8697f64b654b3624a93b481dab26937910a56d6c44f3bb src/main/resources/licenses/bytedeco-javacpp/LICENSE.txt
+bytedeco-javacv https://github.com/bytedeco/javacv.git 12ddb8b1b099c0bbba0baae378c4ce1f121bef84 LICENSE.txt 7af2c71123acc752ac8697f64b654b3624a93b481dab26937910a56d6c44f3bb src/main/resources/licenses/bytedeco-javacv/LICENSE.txt
+compose-multiplatform https://github.com/JetBrains/compose-multiplatform.git 5615795d108d2a3810e9adf198c6a0c8b83ade09 LICENSE.txt f9a85c61ba4fe8bacc300053b3384b5fc7d9f585a08dc7b9a465b7c0716c4f50 src/main/resources/licenses/compose-multiplatform/LICENSE.txt
+dorkbox-Collections maven:com.dorkbox:Collections 2.4 LICENSE 289ad0da08012169c29c011fbe925c610e94737cb3fab0f3f9461547435cf7b3 src/main/resources/licenses/dorkbox/Collections-2.4/LICENSE
+dorkbox-Collections maven:com.dorkbox:Collections 2.4 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/Collections-2.4/LICENSE.Apachev2
+dorkbox-Collections maven:com.dorkbox:Collections 2.4 LICENSE.MIT a1701637c92e9286837e3b54bdf2495be5bfb2da3384c3659006c2df2eeda0c8 src/main/resources/licenses/dorkbox/Collections-2.4/LICENSE.MIT
+dorkbox-Collections maven:com.dorkbox:Collections 2.4 LICENSE.blob 0fe3d707572cc9aecdf0a7d2d36a85d8084714448ee61afb9b324d48a03945d7 src/main/resources/licenses/dorkbox/Collections-2.4/LICENSE.blob
+dorkbox-Desktop maven:com.dorkbox:Desktop 1.1 LICENSE 03050df57473f8a85258e5de356dc58fc27c327c45a45ad1b63a2cd42bf03340 src/main/resources/licenses/dorkbox/Desktop-1.1/LICENSE
+dorkbox-Desktop maven:com.dorkbox:Desktop 1.1 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/Desktop-1.1/LICENSE.Apachev2
+dorkbox-Desktop maven:com.dorkbox:Desktop 1.1 LICENSE.CC0 6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03 src/main/resources/licenses/dorkbox/Desktop-1.1/LICENSE.CC0
+dorkbox-Desktop maven:com.dorkbox:Desktop 1.1 LICENSE.MIT a1701637c92e9286837e3b54bdf2495be5bfb2da3384c3659006c2df2eeda0c8 src/main/resources/licenses/dorkbox/Desktop-1.1/LICENSE.MIT
+dorkbox-Desktop maven:com.dorkbox:Desktop 1.1 LICENSE.blob 940688294c64df88a1859706e74629b2e606613b175e9829162196043f240e2b src/main/resources/licenses/dorkbox/Desktop-1.1/LICENSE.blob
+dorkbox-Executor maven:com.dorkbox:Executor 3.13 LICENSE 868a0642e6dfc56c87538e3a5ec26795b08f1aa3f5b7c3cdd13f97b0397171c9 src/main/resources/licenses/dorkbox/Executor-3.13/LICENSE
+dorkbox-Executor maven:com.dorkbox:Executor 3.13 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/Executor-3.13/LICENSE.Apachev2
+dorkbox-Executor maven:com.dorkbox:Executor 3.13 LICENSE.CC0 6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03 src/main/resources/licenses/dorkbox/Executor-3.13/LICENSE.CC0
+dorkbox-Executor maven:com.dorkbox:Executor 3.13 LICENSE.MIT a1701637c92e9286837e3b54bdf2495be5bfb2da3384c3659006c2df2eeda0c8 src/main/resources/licenses/dorkbox/Executor-3.13/LICENSE.MIT
+dorkbox-Executor maven:com.dorkbox:Executor 3.13 LICENSE.blob bf03857ecde0a7fac66f2cc99850472e03d2b247f7541f0b8059776d95cbe3bc src/main/resources/licenses/dorkbox/Executor-3.13/LICENSE.blob
+dorkbox-JNA maven:com.dorkbox:JNA 1.2 LICENSE 93636caadbfa51221ebcb191efa6e20ea0182735bbcbb346c8e1b670b3239e4f src/main/resources/licenses/dorkbox/JNA-1.2/LICENSE
+dorkbox-JNA maven:com.dorkbox:JNA 1.2 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/JNA-1.2/LICENSE.Apachev2
+dorkbox-JNA maven:com.dorkbox:JNA 1.2 LICENSE.MIT a1701637c92e9286837e3b54bdf2495be5bfb2da3384c3659006c2df2eeda0c8 src/main/resources/licenses/dorkbox/JNA-1.2/LICENSE.MIT
+dorkbox-JNA maven:com.dorkbox:JNA 1.2 LICENSE.blob b89ee00189f6db52489c473234648ca137c81231b907176daef6d74f2a1775d8 src/main/resources/licenses/dorkbox/JNA-1.2/LICENSE.blob
+dorkbox-OS maven:com.dorkbox:OS 1.8 LICENSE e497b9e9a784ce09dd11141d7970545e42edd04ea9cbf75dd14a3ae50e316110 src/main/resources/licenses/dorkbox/OS-1.8/LICENSE
+dorkbox-OS maven:com.dorkbox:OS 1.8 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/OS-1.8/LICENSE.Apachev2
+dorkbox-OS maven:com.dorkbox:OS 1.8 LICENSE.blob 8a2a8371b7002bd8c760fd8197f59f076f0bb1e5a40a66dc5eb3db382cfbf94d src/main/resources/licenses/dorkbox/OS-1.8/LICENSE.blob
+dorkbox-SystemTray maven:com.dorkbox:SystemTray 4.4 LICENSE bfbda69ddad5876cae9b2cdb1eeb4c0ec4ae6d8577308beae604b79f2ebe8b86 src/main/resources/licenses/dorkbox/SystemTray-4.4/LICENSE
+dorkbox-SystemTray maven:com.dorkbox:SystemTray 4.4 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/SystemTray-4.4/LICENSE.Apachev2
+dorkbox-SystemTray maven:com.dorkbox:SystemTray 4.4 LICENSE.BSD3 bf4ff0ce1e8841722e85ca61fafbd116dda14a2c7418ffc1051c5f076493bc09 src/main/resources/licenses/dorkbox/SystemTray-4.4/LICENSE.BSD3
+dorkbox-SystemTray maven:com.dorkbox:SystemTray 4.4 LICENSE.CC0 6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03 src/main/resources/licenses/dorkbox/SystemTray-4.4/LICENSE.CC0
+dorkbox-SystemTray maven:com.dorkbox:SystemTray 4.4 LICENSE.MIT a1701637c92e9286837e3b54bdf2495be5bfb2da3384c3659006c2df2eeda0c8 src/main/resources/licenses/dorkbox/SystemTray-4.4/LICENSE.MIT
+dorkbox-SystemTray maven:com.dorkbox:SystemTray 4.4 LICENSE.blob 12e28c5588923cce50d69206511a2c6585fea8be3201688c72565288cc1aa144 src/main/resources/licenses/dorkbox/SystemTray-4.4/LICENSE.blob
+dorkbox-Updates maven:com.dorkbox:Updates 1.1 LICENSE ddd534aaa6444baddf8e6e81e1e02359bda594e468748c8a85e0335855346a2e src/main/resources/licenses/dorkbox/Updates-1.1/LICENSE
+dorkbox-Updates maven:com.dorkbox:Updates 1.1 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/Updates-1.1/LICENSE.Apachev2
+dorkbox-Updates maven:com.dorkbox:Updates 1.1 LICENSE.blob f3458dbd7cad6a3e8a755d86c7676cb4970f5294fda4f744cc8ce2f998c2e65a src/main/resources/licenses/dorkbox/Updates-1.1/LICENSE.blob
+dorkbox-Utilities maven:com.dorkbox:Utilities 1.46 LICENSE 836f62ca31adfde8b83c1a3c6c69e3fde730210876c180926e0348371bebed6b src/main/resources/licenses/dorkbox/Utilities-1.46/LICENSE
+dorkbox-Utilities maven:com.dorkbox:Utilities 1.46 LICENSE.Apachev2 1b64c725684886157776ac3189536fb826a5ee3614321a589580243d92c2458e src/main/resources/licenses/dorkbox/Utilities-1.46/LICENSE.Apachev2
+dorkbox-Utilities maven:com.dorkbox:Utilities 1.46 LICENSE.BSD3 bf4ff0ce1e8841722e85ca61fafbd116dda14a2c7418ffc1051c5f076493bc09 src/main/resources/licenses/dorkbox/Utilities-1.46/LICENSE.BSD3
+dorkbox-Utilities maven:com.dorkbox:Utilities 1.46 LICENSE.blob ddbe494499542072fa82ea2ca4adbdb29ca92e9cbde1763a33090a00a4f4cea9 src/main/resources/licenses/dorkbox/Utilities-1.46/LICENSE.blob
+expat https://github.com/libexpat/libexpat.git 441f98d02deafd9b090aea568282b28f66a50e36 expat/COPYING 122f2c27000472a201d337b9b31f7eb2b52d091b02857061a8880371612d9534 src/main/resources/licenses/expat/COPYING
+ffmpeg https://github.com/FFmpeg/FFmpeg.git e38092ef9395d7049f871ef4d5411eb410e283e0 COPYING.GPLv3 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 src/main/resources/licenses/ffmpeg/COPYING.GPLv3
+ffmpeg https://github.com/FFmpeg/FFmpeg.git e38092ef9395d7049f871ef4d5411eb410e283e0 COPYING.LGPLv3 da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768 src/main/resources/licenses/ffmpeg/COPYING.LGPLv3
+ffmpeg https://github.com/FFmpeg/FFmpeg.git e38092ef9395d7049f871ef4d5411eb410e283e0 LICENSE.md cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2 src/main/resources/licenses/ffmpeg/LICENSE.md
+fiat-crypto https://github.com/mit-plv/fiat-crypto.git 3d2880ef2803faa9385589a81a835d5828eb3d38 AUTHORS ad74c036a6afaedc418fed65f171c877c2f74a4c70938a03930aa11c98a20508 src/main/resources/licenses/fiat-crypto/AUTHORS
+fiat-crypto https://github.com/mit-plv/fiat-crypto.git 3d2880ef2803faa9385589a81a835d5828eb3d38 COPYRIGHT 6c935d087a2992d0f092665400a2fa99c98db58d96fbe29368f8f48182bed9aa src/main/resources/licenses/fiat-crypto/COPYRIGHT
+fiat-crypto https://github.com/mit-plv/fiat-crypto.git 3d2880ef2803faa9385589a81a835d5828eb3d38 LICENSE-APACHE 9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f src/main/resources/licenses/fiat-crypto/LICENSE-APACHE
+fiat-crypto https://github.com/mit-plv/fiat-crypto.git 3d2880ef2803faa9385589a81a835d5828eb3d38 LICENSE-BSD-1 0c1240e29b4a2c528bcc3ccc38a98b1dba5e3e6b465da910208935f082e2ced6 src/main/resources/licenses/fiat-crypto/LICENSE-BSD-1
+fiat-crypto https://github.com/mit-plv/fiat-crypto.git 3d2880ef2803faa9385589a81a835d5828eb3d38 LICENSE-MIT 0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13 src/main/resources/licenses/fiat-crypto/LICENSE-MIT
+freetype https://github.com/freetype/freetype.git 920c5502cc3ddda88f6c7d85ee834ac611bb11cc docs/FTL.TXT 08c135755dd589039470f1fdbb400daaabaaa50d0b366d19cebff4d22986baa1 src/main/resources/licenses/freetype/FTL.TXT
+freetype https://github.com/freetype/freetype.git 920c5502cc3ddda88f6c7d85ee834ac611bb11cc LICENSE.TXT 2e3bbb7d7c5c396368dd0853a790ec29ce5b8647163dde42a0493fb0d6556b2b src/main/resources/licenses/freetype/LICENSE.TXT
+hacl-star https://github.com/cryspen/hacl-packages.git 05c3d8fb321ed65e3db3a6a8b853019e86fb40a2 LICENSE-APACHE c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 src/main/resources/licenses/hacl-star/LICENSE-APACHE
+hacl-star https://github.com/cryspen/hacl-packages.git 05c3d8fb321ed65e3db3a6a8b853019e86fb40a2 LICENSE 677b936639501a8ac8988780239f426f81a394254f6528f03938f26f89e06b74 src/main/resources/licenses/hacl-star/LICENSE-MIT
+harfbuzz https://github.com/harfbuzz/harfbuzz.git b74a7ecc93e283d059df51ee4f46961a782bcdb8 COPYING ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64 src/main/resources/licenses/harfbuzz/COPYING
+icu https://github.com/unicode-org/icu.git 2d029329c82c7792b985024b2bdab5fc7278fbc8 LICENSE 17510cf7a58b4879b887ec05a45d72cf1b73544dd9ec7e72f20110ed104229ee src/main/resources/licenses/icu/LICENSE
+java-uuid-generator maven:com.fasterxml.uuid:java-uuid-generator 4.2.0 META-INF/LICENSE b6e7f3020a3f69ed4373f5915fa80fd5f4f3270faef2ae725fa7342f38cafa94 src/main/resources/licenses/java-uuid-generator/LICENSE
+java-uuid-generator maven:com.fasterxml.uuid:java-uuid-generator 4.2.0 META-INF/NOTICE 02c379bb78c1da03130643ab62b5ad89b7b870a88e7d93bc667ca96037dd56af src/main/resources/licenses/java-uuid-generator/NOTICE
+javassist https://github.com/jboss-javassist/javassist.git 049c06e9d6c8ebd737fc1124b811cb75568f6c6b License.html 7f0b8dadfa3b7af523e2db7cc1d872e924ec8d6f7c9b8245721dc6692a64d324 src/main/resources/licenses/javassist/License.html
+jetbrains-annotations https://github.com/JetBrains/java-annotations.git 5d06c0c48e0a4fe44b2bc0d5d3e8b113c7a57de2 LICENSE.txt 8c1e966c7855fb54027bcaf6ebe7a43abe4785791e8cf9148c363761d493d097 src/main/resources/licenses/jetbrains-annotations/LICENSE.txt
+jna https://github.com/java-native-access/jna.git 4962fd7758493b7395e86578705d8a32f6238872 AL2.0 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594 src/main/resources/licenses/jna/AL2.0
+jna https://github.com/java-native-access/jna.git 4962fd7758493b7395e86578705d8a32f6238872 LGPL2.1 eea173a556abac0370461e57e12aab266894ea6be3874c2be05fd87871f75449 src/main/resources/licenses/jna/LGPL2.1
+jna https://github.com/java-native-access/jna.git 4962fd7758493b7395e86578705d8a32f6238872 LICENSE 521bb271ac56e0e29a1b1b688b94af17d00d378fc8e63478d8c8b2a7c4a229d0 src/main/resources/licenses/jna/LICENSE
+jna https://github.com/java-native-access/jna.git 4962fd7758493b7395e86578705d8a32f6238872 native/libffi/LICENSE 2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388 src/main/resources/licenses/jna/libffi-LICENSE
+kotlin https://github.com/JetBrains/kotlin.git 5dd9cea66ee526f0251c9b1d2543229202622f6b license/NOTICE.txt 0b09a83d3ef7795c7dec65e815866597c066c53898f2852a76599b8f5552941a src/main/resources/licenses/kotlin/NOTICE.txt
+kotlin https://github.com/JetBrains/kotlin.git 5dd9cea66ee526f0251c9b1d2543229202622f6b license/third_party/boost_LICENSE.txt 8d8291caf1cee26d23acf3eb67c9f9a2d58f1c681b16a4fbe8cbfb9e3c0b5a9b src/main/resources/licenses/kotlin/boost_LICENSE.txt
+kotlin https://github.com/JetBrains/kotlin.git 5dd9cea66ee526f0251c9b1d2543229202622f6b license/third_party/guava_license.txt cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 src/main/resources/licenses/kotlin/guava_license.txt
+kotlin https://github.com/JetBrains/kotlin.git 5dd9cea66ee526f0251c9b1d2543229202622f6b license/third_party/gwt_license.txt cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 src/main/resources/licenses/kotlin/gwt_license.txt
+kotlinx-atomicfu https://github.com/Kotlin/kotlinx-atomicfu.git 7e640bab1db140a398f735be97e3f07f97019ac0 LICENSE.txt f4def61b03500df363b99b1781d37b345d335129d33e28d7193de2e6bdb33e96 src/main/resources/licenses/kotlinx-atomicfu/LICENSE.txt
+kotlinx-coroutines https://github.com/Kotlin/kotlinx.coroutines.git d8d6f8f37978b8e202d93b34f23f101df9c5724d LICENSE.txt b1febe6399dffb10d19d35e7663ab16300c93cb0476a94115df1cc0097a8ffd8 src/main/resources/licenses/kotlinx-coroutines/LICENSE.txt
+kotlinx-coroutines https://github.com/Kotlin/kotlinx.coroutines.git d8d6f8f37978b8e202d93b34f23f101df9c5724d license/NOTICE.txt 421d45acbd92670b4131621a28fcbb41ba0b747d3a336cb13fca38c0685426c4 src/main/resources/licenses/kotlinx-coroutines/NOTICE.txt
+kotlinx-datetime https://github.com/Kotlin/kotlinx-datetime.git bc8adee2b9e3659e8e1c38fc09f3a4a1bdf85276 LICENSE.txt cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 src/main/resources/licenses/kotlinx-datetime/LICENSE.txt
+kotlinx-io https://github.com/Kotlin/kotlinx-io.git 1dae118ca5640a25e62b61f61a380c0b7dfa0617 LICENSE 9e29096c161f416b13ff13696307880761a7f43aee10ca2823f8ba17c708f4ed src/main/resources/licenses/kotlinx-io/LICENSE
+kotlinx-serialization https://github.com/Kotlin/kotlinx.serialization.git d4d066d72a9f92f06c640be5a36a22f75d0d7659 LICENSE.txt c5accbbd8546e94c34aed24afe689a617627d18eed5a6c48277e48db57c23851 src/main/resources/licenses/kotlinx-serialization/LICENSE.txt
+ktor https://github.com/ktorio/ktor.git e18c901e4583a84c07140c32a1df173f55e5f12c LICENSE 883b820629750db15375940d0581ea74bad8b685c8b0ef5b098c3cc631c74515 src/main/resources/licenses/ktor/LICENSE
+lame https://github.com/rbrito/lame.git 5af1d9d8ae0a1b1ffb8202e19b3e7a1b8712cdf2 COPYING bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd src/main/resources/licenses/lame/COPYING
+lame https://github.com/rbrito/lame.git 5af1d9d8ae0a1b1ffb8202e19b3e7a1b8712cdf2 LICENSE 0b2c80d6f682d33e9e44ae56a15914fd17f40c29c1aa1146f4ad610fa55a3a33 src/main/resources/licenses/lame/LICENSE
+libaom https://github.com/m-ab-s/aom.git b681eac83963950afc7be55df56c22fa5210aaa2 LICENSE 4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2 src/main/resources/licenses/libaom/LICENSE
+libaom https://github.com/m-ab-s/aom.git b681eac83963950afc7be55df56c22fa5210aaa2 PATENTS 661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61 src/main/resources/licenses/libaom/PATENTS
+libdrm https://github.com/freedesktop-unofficial-mirror/mesa__drm.git 0d78b37b1cac304ce5e84d1207f0a43abd29c000 xf86drm.c#L9-L32 2c6cd40ad6584f081f95c01b67c13ee968cee011729eb5c4a3425e6df2c59d2b src/main/resources/licenses/libdrm/LICENSE-xf86drm.c.txt
+libfuse tarball:https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz 70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0 */LGPL2.txt dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551 src/main/resources/licenses/libfuse/LGPL2.txt
+libfuse tarball:https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz 70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0 */LICENSE b8832d9caaa075bbbd2aef24efa09f8b7ab66a832812d88c602da0c7b4397fad src/main/resources/licenses/libfuse/LICENSE
+libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo.git 8162eddf041e0be26f5c671bb6528723c55fed9d LICENSE.md ee1eaf194d5924b6360af8a6ba6a4e1554037091f7505943300cdeec65f1aebb src/main/resources/licenses/libjpeg-turbo/LICENSE.md
+libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo.git 8162eddf041e0be26f5c671bb6528723c55fed9d README.ijg 4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb src/main/resources/licenses/libjpeg-turbo/README.ijg
+libpng https://github.com/pnggroup/libpng.git ed217e3e601d8e462f7fd1e04bed43ac42212429 LICENSE 7317e078e2d3b5d7ba5a6159e650945153262b44b76f6700f8e9edb261c5143e src/main/resources/licenses/libpng/LICENSE
+libvpx https://github.com/webmproject/libvpx.git 10b9492dcf05b652e2e4b370e205bd605d421972 LICENSE 8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615 src/main/resources/licenses/libvpx/LICENSE
+libvpx https://github.com/webmproject/libvpx.git 10b9492dcf05b652e2e4b370e205bd605d421972 PATENTS cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c src/main/resources/licenses/libvpx/PATENTS
+libwebp https://github.com/webmproject/libwebp.git ca332209cb5567c9b249c86788cb2dbf8847e760 COPYING 5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf src/main/resources/licenses/libwebp/COPYING
+libwebp https://github.com/webmproject/libwebp.git ca332209cb5567c9b249c86788cb2dbf8847e760 PATENTS cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c src/main/resources/licenses/libwebp/PATENTS
+libxml2 https://github.com/GNOME/libxml2.git b48e77cf4f6fa0792c5f4b639707a2b0675e461b Copyright c5c63674f8a83c4d2e385d96d1c670a03cb871ba2927755467017317878574bd src/main/resources/licenses/libxml2/Copyright
+mfx-dispatch https://github.com/lu-zero/mfx_dispatch.git 7e4d221c36c630c1250b23a5dfa15657bc04c10c LICENSE f03bff2bd2f916104d12d50caeaab41875086943ea8b88983eafa5d84890593c src/main/resources/licenses/mfx-dispatch/LICENSE
+mimalloc https://github.com/microsoft/mimalloc.git 8c532c32c3c96e5ba1f2283e032f69ead8add00f LICENSE 19c99805e7a44a34b297a75d1edea9985e300066dfc024d5c99d4236d4573b5d src/main/resources/licenses/mimalloc/LICENSE
+musl https://github.com/kraj/musl.git 0784374d561435f7c787a555aeab8ede699ed298 COPYRIGHT f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af src/main/resources/licenses/musl/COPYRIGHT
+nv-codec-headers https://github.com/FFmpeg/nv-codec-headers.git 1889e62e2d35ff7aa9baca2bceb14f053785e6f1 include/ffnvcodec/nvEncodeAPI.h#L1-L26 d16e880f3cb8cad439b6d9d3ee898f4e588a5078ec2e3267806e13b1f7ea995b src/main/resources/licenses/nv-codec-headers/LICENSE-nvEncodeAPI.h.txt
+openh264 https://github.com/cisco/openh264.git 34a0d2d3e233e1764cc243c7c68ca46bb2479972 LICENSE dd5c1c9668512530fa5a96e4c29ac4033d70a7eeb0eed7a42fddb6dd794ebdbb src/main/resources/licenses/openh264/LICENSE
+openssl https://github.com/openssl/openssl.git cf2877791ce7508684109664f467c9e40987692f LICENSE.txt 7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a src/main/resources/licenses/openssl/LICENSE.txt
+opus-1.5.2 https://github.com/xiph/opus.git ddbe48383984d56acd9e1ab6a090c54ca6b735a6 AUTHORS f9fd849e652219ce98e008303370b352d37663d0ffb27b8dc514ad93c9c7438b src/main/resources/licenses/opus-1.5.2/AUTHORS
+opus-1.5.2 https://github.com/xiph/opus.git ddbe48383984d56acd9e1ab6a090c54ca6b735a6 COPYING 01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551 src/main/resources/licenses/opus-1.5.2/COPYING
+opus https://github.com/xiph/opus.git e85ed7726db5d677c9c0677298ea0cb9c65bdd23 COPYING 8338ce8d922bb4416ce3dd1e5680173332435e3f0755007ac7801ccd674fe682 src/main/resources/licenses/opus/COPYING
+piex https://github.com/google/piex.git f1e15dd837c04347504149f71db67a78fbeddc73 LICENSE 58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd src/main/resources/licenses/piex/LICENSE
+raspberrypi-userland https://github.com/raspberrypi/userland.git 96a7334ae9d5fc9db7ac92e59852377df63f1848 LICENCE bee6f1249175683d8610651706e1aa7dffcbfd3f9c4c05bc1e5ab34f313c2db5 src/main/resources/licenses/raspberrypi-userland/LICENCE
+skia https://github.com/JetBrains/skia.git 6bfb13368ba034a003c43f36aa2a5e63dc966508 LICENSE 5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd src/main/resources/licenses/skia/LICENSE
+skiko https://github.com/JetBrains/skiko.git 6d73ad7f670db5fa49587a1c4caeb865f97e036e LICENSE c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 src/main/resources/licenses/skiko/LICENSE
+slf4j maven:org.slf4j:slf4j-api 2.0.16 META-INF/LICENSE.txt 6fbe2eaf44b193b8a40eed9208f52848572224ad8d7672dd09418aa174847e73 src/main/resources/licenses/slf4j/LICENSE-slf4j-api-2.0.16.txt
+slf4j maven:org.slf4j:slf4j-nop 2.0.9 META-INF/LICENSE.txt 6fbe2eaf44b193b8a40eed9208f52848572224ad8d7672dd09418aa174847e73 src/main/resources/licenses/slf4j/LICENSE-slf4j-nop-2.0.9.txt
+speex https://github.com/xiph/speex.git 5dceaaf3e23ee7fd17c80cb5f02a838fd6c18e01 COPYING 2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01 src/main/resources/licenses/speex/COPYING
+squashfuse https://github.com/vasi/squashfuse.git 775b4cc72ab47641637897f11ce0da15d5c1f115 LICENSE 9e909cc8a8ba27b1a649c964cf9eda37de911f3138c2b64e6d2f01703904ac13 src/main/resources/licenses/squashfuse/LICENSE
+srt https://github.com/Haivision/srt.git 09f35c0f1743e23f514cb41444504a7faeacf89e LICENSE fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85 src/main/resources/licenses/srt/LICENSE
+svt-av1 https://github.com/AOMediaCodec/SVT-AV1.git 59645eea34e2815b627b8293aa3af254eddd0d69 LICENSE.md 0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6 src/main/resources/licenses/svt-av1/LICENSE.md
+svt-av1 https://github.com/AOMediaCodec/SVT-AV1.git 59645eea34e2815b627b8293aa3af254eddd0d69 PATENTS.md 20678ab10402659106dc4c147c97b2a6e94b5c0695415e15a8f195ebc3547922 src/main/resources/licenses/svt-av1/PATENTS.md
+vo-amrwbenc https://github.com/mstorsjo/vo-amrwbenc.git 080af7540562e4adfbd3312837fe5fc6771c4cd0 COPYING 8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb src/main/resources/licenses/vo-amrwbenc/COPYING
+vo-amrwbenc https://github.com/mstorsjo/vo-amrwbenc.git 080af7540562e4adfbd3312837fe5fc6771c4cd0 NOTICE e2ae60e14bece975eeab49210fcaf4ee529b77e6ca13e7d6556b6bb203897b31 src/main/resources/licenses/vo-amrwbenc/NOTICE
+vulkan-headers https://github.com/KhronosGroup/Vulkan-Headers.git 07ff4233bc69e573ae0a6b4b48ad16451ac4e37f LICENSE.md ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc src/main/resources/licenses/vulkan-headers/LICENSE.md
+winpthreads https://github.com/mingw-w64/mingw-w64.git dbbc8e99d9b85408f2c0a5565cb689c44eef0650 mingw-w64-libraries/winpthreads/COPYING 63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177 src/main/resources/licenses/winpthreads/COPYING
+wuffs https://github.com/google/wuffs-mirror-release-c.git e3f919ccfe3ef542cfc983a82146070258fb57f8 LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 src/main/resources/licenses/wuffs/LICENSE
+zlib https://github.com/madler/zlib.git 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf LICENSE 845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243 src/main/resources/licenses/zlib/LICENSE
+zstd https://github.com/facebook/zstd.git 794ea1b0afca0f020f4e57b6732332231fb23c70 LICENSE 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8 src/main/resources/licenses/zstd/LICENSE
+zxing https://github.com/zxing/zxing.git f0f1a94439db0300ff0c4618f4e0a41aa630aeac LICENSE 3f62881f0566227a24b12e5a754cc79f39aaa94883038e95c94812e1f50af42f src/main/resources/licenses/zxing/LICENSE
+zxing https://github.com/zxing/zxing.git f0f1a94439db0300ff0c4618f4e0a41aa630aeac NOTICE 4db4b60aace29ec6c5c4f13ca9cac1930d3c0c54bcc67dceead0c10771120e66 src/main/resources/licenses/zxing/NOTICE
+opencore-amr tarball:https://sourceforge.net/projects/opencore-amr/files/opencore-amr/opencore-amr-0.1.6.tar.gz/download 483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1 */LICENSE 8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb src/main/resources/licenses/opencore-amr/LICENSE
+dng-sdk https://android.googlesource.com/platform/external/dng_sdk c8d0c9b1d16bfda56f15165d39e0ffa360a11123 LICENSE 012e875468ac2f9a2070ee25a950588afa2735b4b2d961f491e3d72c8f572306 src/main/resources/licenses/dng-sdk/LICENSE
+dng-sdk https://android.googlesource.com/platform/external/dng_sdk c8d0c9b1d16bfda56f15165d39e0ffa360a11123 NOTICE b60660d2a5a3ee1a49366400e7e9b01c1872356d6f08942f095d356a44deb5f6 src/main/resources/licenses/dng-sdk/NOTICE
+dng-sdk https://android.googlesource.com/platform/external/dng_sdk c8d0c9b1d16bfda56f15165d39e0ffa360a11123 LICENSE.source_code 0c993758dd78dbb15ce6aae8aee79639b428d8ebeca6d416019939dc90fdc08f src/main/resources/licenses/dng-sdk/LICENSE.source_code
+dng-sdk https://android.googlesource.com/platform/external/dng_sdk c8d0c9b1d16bfda56f15165d39e0ffa360a11123 LICENSE.technology 4731d85e841e1d8b5dbf7e0ba07e0b524c012f9371db3508551f996cb40c8fe6 src/main/resources/licenses/dng-sdk/LICENSE.technology
+gcc https://github.com/gcc-mirror/gcc.git 2d280e7eafc086e9df85f50ed1a6526d6a3a204d COPYING3 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 src/main/resources/licenses/gcc/COPYING3
+gcc https://github.com/gcc-mirror/gcc.git 2d280e7eafc086e9df85f50ed1a6526d6a3a204d COPYING.RUNTIME 9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74 src/main/resources/licenses/gcc/COPYING.RUNTIME
+mingw-w64 https://github.com/mingw-w64/mingw-w64.git de62c283f3383bd825c98518cb0a42ba071d4ac2 COPYING 99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f src/main/resources/licenses/mingw-w64/COPYING
+mingw-w64 https://github.com/mingw-w64/mingw-w64.git de62c283f3383bd825c98518cb0a42ba071d4ac2 COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt e9b2dc02451ea29092a1f25fa0f3c07207ed421f1807dffb0c4e6dce69dee7bd src/main/resources/licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt
