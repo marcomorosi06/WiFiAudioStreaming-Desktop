@@ -3,7 +3,7 @@
 # its SHA-256. build.gradle.kts (verifyFfmpegNatives) refuses to package any
 # other jar, and any jar whose libraries are not "LGPL version 3 or later" or
 # were configured with --enable-gpl or --enable-nonfree.
-# scripts/package-third-party-sources.sh copies this file into the source
+# scripts/package-sources.sh copies this file into the source
 # archive of every release: it names the binaries those sources are for.
 #
 # Written by './gradlew pinFfmpegNatives', which checks the licence of every

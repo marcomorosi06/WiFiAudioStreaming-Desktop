@@ -1,312 +1,454 @@
-name: Desktop Multi-Platform Build
+name: Release packages
+
+# For every v* tag:
+#   0. checks: the tag names the program's version (v<displayVersion> of
+#      build.gradle.kts, a "## <version> - <date>" section in CHANGELOG.md, the
+#      latest entry of Changelog.kt); the WFAS v3 module is the pinned one
+#      (MANIFEST.sha256); every licence text is pinned and still the upstream
+#      one (scripts/check-licence-copies.py --online); the pinned files are
+#      there; the Gradle wrapper is Gradle's. If any fails, nothing else runs;
+#   1. packages: every package is built TWICE, by two independent jobs on fresh
+#      machines, from different folders, with another time zone, umask and
+#      locale. Gradle checks every download strictly
+#      (scripts/gradle-verification-metadata.xml), the licence inventory and the
+#      FFmpeg natives are checked before packaging;
+#   2. reproducible: the two builds of each system must agree, byte for byte:
+#        Linux    the .deb, the .rpm, the portable .zip and .tar.gz, and the
+#                 program folder;
+#        Windows  the portable .zip and .tar.gz, and the program folder;
+#        macOS    the portable .zip and .tar.gz, the program folder, and every
+#                 file of the .app inside the .dmg; the .dmg container itself
+#                 holds a fresh volume id and dates by design;
+#      otherwise a diffoscope report, and no draft;
+#   sources: meanwhile, the complete Corresponding Source (FFmpeg's included,
+#      LGPL-3.0: scripts/package-sources.sh);
+#   3. draft: only then the packages of the first build, the source archive and
+#      SHA256SUMS go into a draft release of the tag (a normal release, not a
+#      pre-release). Publish it by hand after reading it.
 
 on:
   push:
     tags:
-      - 'v*'
-  # Allows manual triggering from the GitHub Actions tab
+      - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v* tag to build and check"
+        required: true
 
-# Ensure only one build workflow runs at a time for the same reference
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 # Actions are pinned to a commit: a tag can be moved to other code after the
-# fact, a commit cannot. The comment names the tag each SHA was resolved from
-# (2026-11-15); update both together.
+# fact, a commit cannot. The comment names the release each SHA was taken from.
 env:
-  # The Java runtime bundled in every package. Pinned, so that the source code
-  # the "sources" job attaches (OpenJDK17U-jdk-sources_<version>) is exactly the
-  # one of the runtime shipped.
-  TEMURIN_VERSION: '17.0.20+8'
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  NAME: wifi-audio-streaming-desktop
+  # The Java runtime bundled in every package. Pinned, so that the source
+  # archive (OpenJDK17U-jdk-sources_<version>) is exactly the one of the runtime.
+  TEMURIN_VERSION: "17.0.20+8"
   # AppImage tooling, pinned with SHA-256: appimagetool, and the runtime it puts
-  # at the start of every .AppImage (its source goes in the "sources" archive).
-  APPIMAGETOOL_VERSION: '1.9.1'
+  # at the start of every .AppImage (its source goes in the source archive).
+  APPIMAGETOOL_VERSION: "1.9.1"
   APPIMAGETOOL_SHA256_X86_64: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
   APPIMAGETOOL_SHA256_AARCH64: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
-  APPIMAGE_RUNTIME_VERSION: '20251108'
+  APPIMAGE_RUNTIME_VERSION: "20251108"
   APPIMAGE_RUNTIME_SHA256_X86_64: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
   APPIMAGE_RUNTIME_SHA256_AARCH64: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
 
 jobs:
-  # Before anything is built: the licence texts the app ships must be the
-  # upstream ones at the pinned commits, and the help must document exactly
-  # the options the parser accepts.
-  licences:
-    name: Check licences
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+  checks:
+    name: Check the tag, the WFAS module and the licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
 
-      - name: Compare the licence texts with upstream
-        run: python3 scripts/check-licence-copies.py --online
-
-      - name: Check that the FFmpeg natives are pinned
-        shell: bash
+      - name: Check the tag names the program's version
         run: |
-          set -e
+          app="$(sed -n 's/^val appVersion = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' build.gradle.kts)"
+          [ -n "$app" ] || { echo "::error::no appVersion in build.gradle.kts"; exit 1; }
+          # displayVersion: the major of appVersion minus 4 (build.gradle.kts).
+          ver="$(( ${app%%.*} - 4 )).${app#*.}"
+          if [ "$TAG" != "v$ver" ]; then
+            echo "::error::Tag $TAG does not name the version $ver (appVersion $app, major minus 4): the tag must be v$ver"
+            exit 1
+          fi
+          if ! grep -q "^## $ver - [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section \"## $ver - <YYYY-MM-DD>\""
+            exit 1
+          fi
+          latest="$(sed -n 's/^ *version = "\(.*\)",$/\1/p' src/main/kotlin/Changelog.kt | head -n 1)"
+          if [ "$latest" != "$ver" ]; then
+            echo "::error::The latest entry of src/main/kotlin/Changelog.kt is $latest, not $ver"
+            exit 1
+          fi
+          echo "Version $ver (installers: $app)"
+
+      - name: Check the WFAS v3 module is the pinned one
+        run: |
+          ( cd src/main/native/wfas3 && sha256sum --strict --quiet -c MANIFEST.sha256 )
+          ( cd src/main/native/wfas3/core/third_party && sha256sum --strict --quiet -c MANIFEST.sha256 )
+
+      - name: Check the licence texts, online
+        run: python3 -I scripts/check-licence-copies.py --online
+
+      - name: Check the pinned files are there
+        run: |
+          for f in scripts/gradle-verification-metadata.xml licence-inventory.lock scripts/ffmpeg-sources.lock scripts/ffmpeg-natives.lock; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing: make it as BUILDING.md, \"Releasing\", says, read it and commit it"
+              exit 1
+            fi
+          done
+          if grep -q " UNKNOWN$" licence-inventory.lock; then
+            echo "::error::licence-inventory.lock still has UNKNOWN lines"
+            exit 1
+          fi
           for p in linux-x86_64 linux-arm64 macosx-x86_64 macosx-arm64 windows-x86_64; do
-            grep -q -E "^$p[[:space:]]+ffmpeg-[^[:space:]]+-$p\.jar[[:space:]]+[0-9a-f]{64}$" scripts/ffmpeg-natives.lock ||
-              { echo "::error::scripts/ffmpeg-natives.lock pins no FFmpeg jar for $p: run ./gradlew pinFfmpegNatives and commit the lock"; exit 1; }
+            grep -q -E "^${p}[[:space:]]+ffmpeg-[^[:space:]]+-${p}\.jar[[:space:]]+[0-9a-f]{64}$" scripts/ffmpeg-natives.lock ||
+              { echo "::error::scripts/ffmpeg-natives.lock pins no FFmpeg jar for $p"; exit 1; }
           done
 
-  # Compile and package the desktop applications across OS platforms
-  build:
-    name: Build on ${{ matrix.os }}
-    needs: licences
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+
+  packages:
+    name: Build ${{ matrix.os }}, ${{ matrix.build }}
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple Silicon (arm64). macos-15-intel builds the
-        # Intel (x86_64) packages (issue #34); GitHub retires its Intel macOS
-        # runners in fall 2027, together with the macOS 15 image.
-        os: [windows-latest, ubuntu-latest, macos-latest, macos-15-intel, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-
-    # Minimal token permissions for the job. Everything not defined here is dropped
-    permissions:
-      contents: read
-
+        os: [linux-x64, linux-arm64, windows-x64, macos-arm64, macos-x64]
+        build: [first, second]
+        include:
+          - os: linux-x64
+            runner: ubuntu-24.04
+            system: linux
+          - os: linux-arm64
+            runner: ubuntu-24.04-arm
+            system: linux
+          - os: windows-x64
+            runner: windows-2025
+            system: windows
+          # macOS 15 Apple Silicon, and Intel (GitHub retires its Intel macOS
+          # runners in fall 2027, together with the macOS 15 image).
+          - os: macos-arm64
+            runner: macos-15
+            system: macos
+          - os: macos-x64
+            runner: macos-15-intel
+            system: macos
+          # The second build runs from another folder, time zone, umask and locale.
+          - build: first
+            dir: wfas
+            tz: UTC
+            umask: "0022"
+            lang: C.UTF-8
+          - build: second
+            dir: rebuild/another-folder
+            tz: Pacific/Auckland
+            umask: "0002"
+            lang: en_US.UTF-8
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    env:
+      TZ: ${{ matrix.tz }}
+      LANG: ${{ matrix.lang }}
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
+          path: ${{ matrix.dir }}
 
-      # Java 17 (Eclipse Temurin, exact version): jpackage bundles it in the packages
-      - name: Setup Java 17
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      # Java 17 (Eclipse Temurin, exact version): jpackage bundles it in the packages.
+      - name: JDK ${{ env.TEMURIN_VERSION }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: ${{ env.TEMURIN_VERSION }}
 
-      # The licence texts shipped in the app must be the ones
-      # scripts/licence-copies.lock pins, each listed in files.txt and named in
-      # README.txt: stop here rather than package an app without them (Gradle
-      # checks the same in verifyLicenceCopies; the "licences" job also compares
-      # them with upstream). Every jar and native file is checked against
-      # licence-inventory.lock before any package is made (checkLicenceInventory),
-      # and the FFmpeg natives by verifyFfmpegNatives (scripts/ffmpeg-natives.lock).
-      - name: Check third-party licence texts
-        shell: bash
+      - name: Linux build tools
+        if: matrix.system == 'linux'
         run: |
-          set -e
-          PY="$(command -v python3 || command -v python)"
-          "$PY" scripts/check-licence-copies.py
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake build-essential rpm fakeroot cpio rpm2cpio
+          # rpmbuild: dates and build host from SOURCE_DATE_EPOCH, not from now.
+          {
+            echo '%use_source_date_epoch_as_buildtime 1'
+            echo '%clamp_mtime_to_source_epoch 1'
+            echo '%source_date_epoch_from_changelog 0'
+            echo '%_buildhost reproducible'
+          } > "$HOME/.rpmmacros"
 
-      # Establish isolated Gradle build environment with security validation
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-        with:
-          validate-wrappers: true # Verifies integrity of the wrapper file to prevent malicious dependency injection
-          cache-provider: basic   # Abides by standard open-source caching rules
-          # Prevents cache poisoning if workflow ever runs on external/forked PR contexts
-          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+      # Windows: MinGW-w64 of MSYS2 UCRT64 (already on the runner), as BUILDING.md
+      # says for a build by hand; CMake uses its gcc and mingw32-make.
+      - name: Windows build tools (MSYS2 UCRT64)
+        if: matrix.system == 'windows'
+        run: |
+          /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make
+          echo "C:\\msys64\\ucrt64\\bin" >> "$GITHUB_PATH"
 
-      # Native audio engine is built from source via CMake; ensure a toolchain on Linux
-      - name: Install build tools (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential
+      - name: Check the macOS CLI installer quoting
+        if: matrix.system == 'macos'
+        run: ./gradlew --no-daemon checkMacCliInstaller
 
-      - name: Check macOS CLI installer quoting
-        if: runner.os == 'macOS'
-        run: ./gradlew checkMacCliInstaller
+      - name: Build the program and the packages (dependencies verified strictly)
+        run: |
+          umask ${{ matrix.umask }}
+          # Every date written into the packages is the date of the tagged commit.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cp scripts/gradle-verification-metadata.xml gradle/verification-metadata.xml
+          tasks="checkHelpCoverage checkLicenceInventory verifyFfmpegNatives createReleaseDistributable packagePortableArchives"
+          # Windows: no installer, only the program folder and the portable archives.
+          if [ "${{ matrix.system }}" != windows ]; then tasks="$tasks packageDistributionForCurrentOS"; fi
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache --dependency-verification=strict $tasks
 
-      # Windows: nessun installer, solo l'app impacchettata. Le altre piattaforme
-      # producono anche i formati nativi (dmg / deb / rpm).
-      - name: Build Packages (Windows)
-        if: runner.os == 'Windows'
-        run: ./gradlew checkHelpCoverage createReleaseDistributable packagePortableArchives
-
-      - name: Build Packages (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: ./gradlew checkHelpCoverage createReleaseDistributable packageDistributionForCurrentOS packagePortableArchives
-
-      # Build a portable AppImage from the unpacked distributable (Linux only)
-      - name: Build AppImage (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
+      - name: Build the AppImage
+        if: matrix.system == 'linux'
         run: |
           set -e
           export APPIMAGE_EXTRACT_AND_RUN=1
-          APP_VER="$(cat build/display-version.txt 2>/dev/null || true)"
-          if [ -z "$APP_VER" ]; then APP_VER="${GITHUB_REF_NAME#v}"; fi
-          if [ -z "$APP_VER" ]; then APP_VER="dev"; fi
-          OUT="build/packages"; mkdir -p "$OUT"
-          APPDIR="$RUNNER_TEMP/AppDir"; rm -rf "$APPDIR"; mkdir -p "$APPDIR"
-
-          # Copy the unpacked app (folder name resolved dynamically)
-          APP_SRC="$(find build/compose/binaries/main-release/app -maxdepth 1 -mindepth 1 -type d | head -n1)"
-          cp -r "$APP_SRC/." "$APPDIR/"
-          LAUNCHER_NAME="$(ls "$APPDIR/bin" | head -n1)"
-
-          # Icon
-          cp src/main/resources/app_icon.png "$APPDIR/wifi-audio-streaming.png"
-          cp src/main/resources/app_icon.png "$APPDIR/.DirIcon"
-
-          # Desktop entry
-          cat > "$APPDIR/wifi-audio-streaming.desktop" <<EOF
-          [Desktop Entry]
-          Type=Application
-          Name=WiFi Audio Streaming
-          Exec=AppRun
-          Icon=wifi-audio-streaming
-          Categories=AudioVideo;
-          Terminal=false
-          EOF
-
-          # AppRun launcher
-          cat > "$APPDIR/AppRun" <<EOF
-          #!/bin/sh
-          HERE="\$(dirname "\$(readlink -f "\$0")")"
-          exec "\$HERE/bin/$LAUNCHER_NAME" "\$@"
-          EOF
-          chmod +x "$APPDIR/AppRun"
-
-          # Pick appimagetool and the AppImage runtime for the runner architecture,
-          # both pinned and checked (the runtime ends up inside every .AppImage)
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          ver="$(cat build/display-version.txt)"
+          out="build/packages"
+          appdir="$RUNNER_TEMP/AppDir"
+          rm -rf "$appdir"
+          mkdir -p "$out" "$appdir"
+          src="$(find build/compose/binaries/main-release/app -maxdepth 1 -mindepth 1 -type d | head -n 1)"
+          cp -r "$src/." "$appdir/"
+          launcher="$(ls "$appdir/bin" | head -n 1)"
+          cp src/main/resources/app_icon.png "$appdir/wifi-audio-streaming.png"
+          cp src/main/resources/app_icon.png "$appdir/.DirIcon"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=WiFi Audio Streaming' 'Exec=AppRun' \
+            'Icon=wifi-audio-streaming' 'Categories=AudioVideo;' 'Terminal=false' > "$appdir/wifi-audio-streaming.desktop"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' "exec \"\$HERE/bin/$launcher\" \"\$@\"" > "$appdir/AppRun"
+          chmod +x "$appdir/AppRun"
           case "$(uname -m)" in
-            aarch64|arm64) AITARCH=aarch64; AIT_SHA="$APPIMAGETOOL_SHA256_AARCH64"; RT_SHA="$APPIMAGE_RUNTIME_SHA256_AARCH64" ;;
-            *) AITARCH=x86_64; AIT_SHA="$APPIMAGETOOL_SHA256_X86_64"; RT_SHA="$APPIMAGE_RUNTIME_SHA256_X86_64" ;;
+            aarch64|arm64) arch=aarch64; tool_sha="$APPIMAGETOOL_SHA256_AARCH64"; rt_sha="$APPIMAGE_RUNTIME_SHA256_AARCH64" ;;
+            *) arch=x86_64; tool_sha="$APPIMAGETOOL_SHA256_X86_64"; rt_sha="$APPIMAGE_RUNTIME_SHA256_X86_64" ;;
           esac
-          curl -fL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${AITARCH}.AppImage"
-          echo "${AIT_SHA}  appimagetool" | sha256sum -c -
-          curl -fL -o appimage-runtime "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-${AITARCH}"
-          echo "${RT_SHA}  appimage-runtime" | sha256sum -c -
-          chmod +x appimagetool
-          ARCH=$AITARCH ./appimagetool --runtime-file appimage-runtime "$APPDIR" "$OUT/WiFi-Audio-Streaming-${APP_VER}-linux-${AITARCH}.AppImage"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/appimagetool" -- "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${arch}.AppImage"
+          echo "${tool_sha}  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/appimage-runtime" -- "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-${arch}"
+          echo "${rt_sha}  $RUNNER_TEMP/appimage-runtime" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          ARCH=$arch "$RUNNER_TEMP/appimagetool" --runtime-file "$RUNNER_TEMP/appimage-runtime" "$appdir" "$out/WiFi-Audio-Streaming-${ver}-linux-${arch}.AppImage"
+          py="$(command -v python3)"
+          "$py" scripts/tree-manifest.py "$appdir" > "$RUNNER_TEMP/manifest-appimage.txt"
 
-      - name: Rename dmg per architecture (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
+      - name: Collect the packages and their manifests
         run: |
-          set -e
-          APP_VER="$(cat build/display-version.txt 2>/dev/null || true)"
-          if [ -z "$APP_VER" ]; then APP_VER="${GITHUB_REF_NAME#v}"; fi
-          if [ -z "$APP_VER" ]; then APP_VER="dev"; fi
-          case "$(uname -m)" in
-            arm64|aarch64) MACARCH=arm64 ;;
-            *) MACARCH=x64 ;;
-          esac
-          DMG_DIR="build/compose/binaries/main/dmg"
-          for f in "$DMG_DIR"/*.dmg; do
-            [ -e "$f" ] || continue
-            mv "$f" "$DMG_DIR/WiFi-Audio-Streaming-${APP_VER}-macos-${MACARCH}.dmg"
+          out="$GITHUB_WORKSPACE/out"
+          mkdir -p "$out"
+          py="$(command -v python3 || command -v python)"
+          ver="$(cat build/display-version.txt)"
+          for d in build/compose/binaries/main/deb build/compose/binaries/main/rpm build/compose/binaries/main/dmg build/packages; do
+            [ -d "$d" ] || continue
+            find "$d" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' \
+              -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.AppImage' \) -exec cp {} "$out/" \;
           done
-          ls -la "$DMG_DIR"
+          # The .dmg carries the architecture in its name.
+          for f in "$out"/*.dmg; do
+            [ -e "$f" ] || continue
+            case "${{ matrix.os }}" in macos-arm64) a=arm64 ;; *) a=x64 ;; esac
+            mv "$f" "$out/WiFi-Audio-Streaming-${ver}-macos-${a}.dmg"
+          done
+          ls -la "$out"
+          test -n "$(ls "$out")"
+          # The program folder, as built.
+          "$py" scripts/tree-manifest.py build/compose/binaries/main-release/app > "$out/manifest-program.txt"
+          [ -f "$RUNNER_TEMP/manifest-appimage.txt" ] && cp "$RUNNER_TEMP/manifest-appimage.txt" "$out/"
+          # What each installer installs.
+          installed="$RUNNER_TEMP/installed"
+          mkdir -p "$installed"
+          case "${{ matrix.system }}" in
+            linux)
+              mkdir "$installed/deb" "$installed/rpm"
+              dpkg-deb -x "$out"/*.deb "$installed/deb"
+              ( cd "$installed/rpm" && rpm2cpio "$out"/*.rpm | cpio -idm --quiet )
+              "$py" scripts/tree-manifest.py "$installed" > "$out/manifest-installed.txt"
+              ;;
+            macos)
+              hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$out"/*.dmg
+              cp -R "$RUNNER_TEMP/dmg/"*.app "$installed/"
+              hdiutil detach "$RUNNER_TEMP/dmg"
+              "$py" scripts/tree-manifest.py "$installed" > "$out/manifest-installed.txt"
+              ;;
+          esac
+          ( cd "$out" && { sha256sum -- * 2> /dev/null || shasum -a 256 -- *; } > "$RUNNER_TEMP/sha256.txt" )
+          mv "$RUNNER_TEMP/sha256.txt" "$out/sha256.txt"
+          wc -l "$out"/manifest-*.txt
 
-      # Upload built binaries as artifacts for later use in the release job
-      - name: Upload Desktop Artifacts
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - name: Keep the packages
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: desktop-artifacts-${{ matrix.os }}
-          path: |
-            build/compose/binaries/main/deb/*.deb
-            build/compose/binaries/main/rpm/*.rpm
-            build/compose/binaries/main/dmg/*.dmg
-            build/packages/*.zip
-            build/packages/*.tar.gz
-            build/packages/*.AppImage
-          retention-days: 30
-          if-no-files-found: ignore # Matrix platforms only compile their relative target outputs
-
-  # Source code of the third-party components in the packages (FFmpeg and its
-  # libraries, the Java runtime, the AppImage runtime): their licences ask to
-  # keep it available next to the binaries. Independent of the build above.
-  sources:
-    name: Pack third-party sources
-    needs: licences
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Pack the sources
-        shell: bash
-        run: |
-          set -e
-          name="wifi-audio-streaming-${GITHUB_REF_NAME}-third-party-sources.tar"
-          bash scripts/package-third-party-sources.sh "$RUNNER_TEMP/$name"
-          mkdir -p sources-out
-          mv "$RUNNER_TEMP/$name" "sources-out/$name"
-
-      - name: Upload the source archive
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: third-party-sources
-          path: sources-out/*.tar
-          retention-days: 30
+          name: out-${{ matrix.os }}-${{ matrix.build }}
+          path: out/
           if-no-files-found: error
 
-  # Download assets, make draft release
-  release:
-    name: Create Release
-    runs-on: ubuntu-latest
-    needs: [build, sources]
-    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') }}
-
-    # Explicitly granted scopes required for secure artifact attestation and drafting releases
-    permissions:
-      contents: write         # Required to construct releases and append assets
-      id-token: write         # Required to map OIDC identity tokens for provenance signatures
-      attestations: write     # Required to attach the final build provenance claims
-
+  reproducible:
+    name: Compare the two ${{ matrix.os }} builds
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux-x64, linux-arm64, windows-x64, macos-arm64, macos-x64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Fetch both builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: out-${{ matrix.os }}-*
+          path: builds
+
+      - name: Compare
+        run: |
+          a=builds/out-${{ matrix.os }}-first
+          b=builds/out-${{ matrix.os }}-second
+          bad=0
+          for m in manifest-program.txt manifest-installed.txt manifest-appimage.txt; do
+            [ -f "$a/$m" ] || continue
+            if cmp -s "$a/$m" "$b/$m"; then
+              echo "same: $m ($(wc -l < "$a/$m") files)"
+            else
+              echo "::error::${{ matrix.os }}: $m differs between the two builds"
+              diff "$a/$m" "$b/$m" | head -n 50 || true
+              bad=1
+            fi
+          done
+          # Byte for byte: every package but the .dmg (fresh volume id) and the
+          # .AppImage (its squashfs is not compared; its content is, above).
+          for f in "$a"/*.deb "$a"/*.rpm "$a"/*.zip "$a"/*.tar.gz; do
+            [ -f "$f" ] || continue
+            n=$(basename "$f")
+            if cmp -s "$f" "$b/$n"; then echo "same: $n"; else echo "::error::$n differs between the two builds"; bad=1; fi
+          done
+          {
+            echo "### ${{ matrix.os }}: the two builds $( [ $bad = 0 ] && echo agree || echo DIFFER )"
+            echo
+            echo '```'
+            cat "$a/sha256.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $bad
+
+      - name: Explain the difference
+        if: failure()
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends diffoscope-minimal
+          a=builds/out-${{ matrix.os }}-first
+          b=builds/out-${{ matrix.os }}-second
+          for f in "$a"/*.deb "$a"/*.rpm "$a"/*.zip "$a"/*.tar.gz; do
+            [ -f "$f" ] || continue
+            diffoscope --text "diffoscope-$(basename "$f").txt" "$f" "$b/$(basename "$f")" || true
+          done
+          head -c 60000 diffoscope-*.txt >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || true
+
+      - name: Upload the diffoscope reports
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diffoscope-${{ matrix.os }}
+          path: diffoscope-*.txt
+          if-no-files-found: ignore
+
+  sources:
+    name: Pack the Corresponding Source
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
 
-      # Aggregate the outputs from every matrix configuration into one directory
-      - name: Download All Artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          path: ./release-assets
-          pattern: desktop-artifacts-*
-          merge-multiple: true
+      - name: Pack the source
+        run: bash scripts/package-sources.sh "$NAME-${TAG#v}-source.tar.xz"
 
-      # The third-party source archive goes in the same release as the packages
-      - name: Download the Third-Party Source Archive
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - name: Keep the source
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: third-party-sources
-          path: ./release-assets
+          name: source
+          path: ${{ env.NAME }}-*-source.tar.xz
+          if-no-files-found: error
 
-      # Generates Sigstore-backed build certificates asserting where and how your desktop binaries were built
-      - name: Generate Build Provenance Attestation
+  draft:
+    name: Draft the release
+    needs: [reproducible, sources]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Fetch the first builds and the source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{out-*-first,source}"
+          path: fetched
+
+      - name: Collect the files of the release
+        run: |
+          mkdir draft
+          find fetched -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' -o -name '*.zip' \
+            -o -name '*.tar.gz' -o -name '*.AppImage' -o -name '*-source.tar.xz' \) -exec cp {} draft/ \;
+          cd draft
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      # Sigstore-backed statements of where and how these files were built.
+      - name: Attest the build provenance
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
-          subject-path: |
-            ./release-assets/**/*.deb
-            ./release-assets/**/*.rpm
-            ./release-assets/**/*.dmg
-            ./release-assets/**/*.zip
-            ./release-assets/**/*.tar.gz
-            ./release-assets/**/*.AppImage
-            ./release-assets/**/*-third-party-sources.tar
+          subject-path: draft/*
 
-      # Create Draft release
-      - name: Create Draft Release
+      - name: Draft the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ github.ref_name }}
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Turn on recursive globbing for this shell execution
-          shopt -s globstar
-
-          gh release create "${RELEASE_VERSION}" \
-            --draft \
-            --title "Desktop Release ${RELEASE_VERSION}" \
-            --generate-notes \
-            ./release-assets/**/*.*
+          cd draft
+          {
+            echo "WiFi Audio Streaming ${TAG#v} for the desktop. What changed: CHANGELOG.md, section ${TAG#v}."
+            echo
+            echo "Reproducible: in [this run]($RUN_URL) every package was built twice, independently, and the two builds agree:"
+            echo "the .deb, the .rpm and the portable .zip and .tar.gz byte for byte, and the program folder file by file;"
+            echo "for the .dmg and the .AppImage, every file they contain (the .dmg container holds a fresh volume id and"
+            echo "dates by design, and the .AppImage container is not compared). Windows has no installer: use the .zip."
+            echo
+            echo "Check a download with \`sha256sum -c SHA256SUMS --ignore-missing\`."
+            echo "\`$NAME-${TAG#v}-source.tar.xz\` is the complete source of these packages, FFmpeg's included: keep it in the release."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > ../notes.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::A release of $TAG exists already: delete it (or its draft) to make a new one"
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "${TAG#v}" --notes-file ../notes.md -- *

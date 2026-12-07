@@ -16,7 +16,7 @@ licences shows each one. Where each text was copied from (repository, commit,
 SHA-256) is pinned in scripts/licence-copies.lock of the source repository,
 and every build checks the texts against it. The complete
 source code of the third-party components that require it is attached to
-every release as wifi-audio-streaming-<version>-third-party-sources.tar
+every release as wifi-audio-streaming-desktop-<version>-source.tar.xz
 (section 9).
 
 This file describes the packages published after v1.2. Sections: 1 content
@@ -337,7 +337,8 @@ into these FFmpeg libraries.
 
 Each release on https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/releases
 has, next to the packages, the archive
-wifi-audio-streaming-<version>-third-party-sources.tar, with:
+wifi-audio-streaming-desktop-<version>-source.tar.xz, with:
+  - the source of the app itself at the tag of the release;
   - the JavaCPP Presets 1.5.10 build scripts and patch, and the source of
     FFmpeg 6.1.1 and of every library section 2 lists;
   - the source of OpenJDK as built for Eclipse Temurin 17.0.20+8;
@@ -345,6 +346,8 @@ wifi-audio-streaming-<version>-third-party-sources.tar, with:
   - ffmpeg-natives.lock: the FFmpeg jars of the packages, with their
     SHA-256, which these sources are for;
   - SOURCES.txt: where every file in the archive comes from, with its SHA-256.
+  Every FFmpeg source in it is checked against its SHA-256 in
+  scripts/ffmpeg-sources.lock of the source repository.
 It stays available for as long as that release is offered. The source of
 the app itself is the repository at the tag of the release; it includes the
 complete source of libwfas3 and of everything section 5 lists

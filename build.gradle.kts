@@ -2,6 +2,8 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.gradle.api.tasks.bundling.Compression
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneOffset
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import java.util.zip.ZipEntry
@@ -17,14 +19,27 @@ plugins {
 }
 
 group = "com.wifiaudiostreaming"
-version = "7.0"
 
+// Versions. appVersion is the number the installers carry (.deb, .rpm, .dmg):
+// it was moved 4 majors ahead in the past, and an installer only upgrades to
+// a higher number, so it stays there. The version of the program, shown in the
+// app, in CHANGELOG.md and in the tag (v<version>), is displayVersion: the
+// same number with the major 4 lower (5.3.0 -> 1.3.0). The release workflow
+// checks that the tag, displayVersion, CHANGELOG.md and Changelog.kt agree.
 val appVersion = "5.3.0"
 
 val displayVersion = appVersion.split(".").let { p ->
     val major = ((p.getOrNull(0)?.toIntOrNull() ?: 0) - 4).coerceAtLeast(0)
     (listOf(major.toString()) + p.drop(1)).joinToString(".")
 }
+version = displayVersion
+
+// The year written into the man page: from SOURCE_DATE_EPOCH (the date of the
+// tagged commit, set by the release workflow) when there is one, so two builds
+// of the same tag write the same page whenever and wherever they run.
+val buildYear: String = System.getenv("SOURCE_DATE_EPOCH")?.toLongOrNull()
+    ?.let { Instant.ofEpochSecond(it).atZone(ZoneOffset.UTC).year.toString() }
+    ?: LocalDate.now().year.toString()
 
 tasks.register("generateDisplayVersionFile") {
     val outFile = layout.buildDirectory.file("display-version.txt")
@@ -180,12 +195,24 @@ val compileNative by tasks.registering(Exec::class) {
 
     workingDir = nativeBuildDir
 
+    // Reproducible native libraries: the folders of the sources and of the
+    // build are mapped to fixed names in everything the compiler writes
+    // (__FILE__, debug paths), Windows DLLs get no link time stamp, and on
+    // macOS ZERO_AR_DATE keeps dates out of the archives. Passed from here, so
+    // no file of the WFAS v3 module changes.
+    val srcPath = nativeSrcDir.absolutePath.replace("\\", "/")
+    val buildPath = nativeBuildDir.absolutePath.replace("\\", "/")
+    val prefixMap = "-ffile-prefix-map=$srcPath=/src -ffile-prefix-map=$buildPath=/build"
     val cmakeArgs = mutableListOf(
         cmakePath,
         nativeSrcDir.absolutePath,
         "-DJAVA_HOME=$javaHome",
-        "-DCMAKE_BUILD_TYPE=Release"
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_C_FLAGS=$prefixMap"
     )
+    if (isMac) cmakeArgs += "-DCMAKE_OBJC_FLAGS=$prefixMap"
+    if (isWindows) cmakeArgs += "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--no-insert-timestamp"
+    if (isMac) environment("ZERO_AR_DATE", "1")
 
     if (isWindows) {
         cmakeArgs += findWindowsGenerator(cmakePath)
@@ -203,6 +230,7 @@ val buildNative by tasks.registering(Exec::class) {
 
     val cmakePath = if (isLinux) "cmake" else findCmakeExecutable()
     workingDir = nativeBuildDir
+    if (isMac) environment("ZERO_AR_DATE", "1")
     commandLine(cmakePath, "--build", ".", "--config", "Release", "--parallel")
 }
 
@@ -447,7 +475,7 @@ val generateMan by tasks.registering(JavaExec::class) {
     args(
         manPageSrc.absolutePath,
         displayVersion,
-        LocalDate.now().year.toString(),
+        buildYear,
         file("src/main/kotlin/CliArgs.kt").absolutePath
     )
     inputs.files(
@@ -575,7 +603,7 @@ if (isWindows) {
 // --- FFmpeg natives: pinned, and checked for their licence -------------------
 // FFmpeg comes prebuilt from Bytedeco (org.bytedeco:ffmpeg, the build without
 // GPL components). The licence notes (src/main/resources/licenses/README.txt, section 2) and
-// the source archive of every release (scripts/package-third-party-sources.sh)
+// the source archive of every release (scripts/package-sources.sh)
 // describe exactly that build, so the packages take no other:
 //   - the jar of each platform must have the SHA-256 pinned in
 //     scripts/ffmpeg-natives.lock;
@@ -1013,3 +1041,13 @@ val checkLicenceInventory by tasks.registering(LicenceInventory::class) {
 tasks.matching {
     it.name.startsWith("package") || it.name.startsWith("createDistributable") || it.name.startsWith("createReleaseDistributable")
 }.configureEach { dependsOn(checkLicenceInventory, verifyLicenceCopies) }
+
+// ---------------------------------------------------------------------------
+// Reproducible builds: archives (the jars and the portable .zip and .tar.gz)
+// without file times and in a fixed order, so the same tag gives the same
+// files anywhere. The release workflow builds every package twice and
+// compares them.
+tasks.withType<AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}

@@ -127,7 +127,7 @@ object Changelog {
 
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
-            version = "1.3",
+            version = "1.3.0",
             date = Bilingual("November 2026", "Novembre 2026"),
             headline = Bilingual(
                 "Pair your devices once and they just connect. Plus Snapcast and RTP listening, and a new look.",

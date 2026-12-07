@@ -82,8 +82,9 @@ the app: Settings > *Open-source licenses* (every text, readable offline),
 ## Source code
 
 Every release has, next to the packages,
-`wifi-audio-streaming-<version>-third-party-sources.tar`, made by
-[`scripts/package-third-party-sources.sh`](scripts/package-third-party-sources.sh):
+`wifi-audio-streaming-desktop-<version>-source.tar.xz`, made by
+[`scripts/package-sources.sh`](scripts/package-sources.sh): the program itself at
+the release tag,
 the JavaCPP Presets build scripts and patches with the source of FFmpeg and of
 every library compiled into it, the OpenJDK source of the bundled Eclipse
 Temurin runtime, and the source of the AppImage runtime with libfuse and

@@ -240,7 +240,9 @@ It has been tested end to end on real hardware, an ESP32 streaming audio from an
 
 # 🛠️ Building from Source
 
-Requires **JDK 17 or newer**.
+Requires **JDK 17 or newer**. [`BUILDING.md`](BUILDING.md) has the details, what
+the build checks about licences, and how releases are made and checked
+(reproducible builds). Security reports: [`SECURITY.md`](SECURITY.md).
 
 ```bash
 git clone https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop.git
@@ -301,7 +303,7 @@ The packages contain FFmpeg as built by Bytedeco **without GPL components**
 - `./gradlew pinFfmpegNatives` checks the jars of all five release platforms
   the same way and writes the lock: run it when the FFmpeg version changes
   (together with `src/main/resources/licenses/README.txt` and
-  `scripts/package-third-party-sources.sh`), read the result and commit it.
+  `scripts/package-sources.sh`), read the result and commit it.
 - For a local experiment with another FFmpeg jar, `-Pffmpeg.unpinned=true`
   skips the pin, never the licence check. Never release such a build.
 - `python3 scripts/check-licence-copies.py` checks the licence texts the app
@@ -378,7 +380,7 @@ In particular, the app uses **[FFmpeg](https://ffmpeg.org)** 6.1.1 for AAC/Opus
 audio encoding, as built by the [JavaCPP Presets](https://github.com/bytedeco/javacpp-presets)
 1.5.10 without GPL components: it is under the **GNU LGPL version 3 or later**,
 loaded at run time as separate shared libraries that you can replace. Every
-release has, next to the packages, `wifi-audio-streaming-<version>-third-party-sources.tar`:
+release has, next to the packages, `wifi-audio-streaming-desktop-<version>-source.tar.xz`:
 the source code of FFmpeg and of the libraries compiled into it, of the bundled
 Java runtime (Eclipse Temurin, GPL-2.0 with the Classpath Exception) and of the
-AppImage runtime, made by [`scripts/package-third-party-sources.sh`](scripts/package-third-party-sources.sh).
+AppImage runtime, made by [`scripts/package-sources.sh`](scripts/package-sources.sh).

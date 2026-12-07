@@ -74,3 +74,5 @@ venv/
 *.tmp
 *.log
 local.properties
+### Gradle dependency verification: kept in scripts/, copied here only by the release build ###
+/gradle/verification-metadata.xml

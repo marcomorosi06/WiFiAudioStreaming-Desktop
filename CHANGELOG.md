@@ -39,6 +39,32 @@ the versions before 1.3.0 are on the GitHub releases page and in the app
   and shows each one, offline; `wfas --licenses` prints `licenses/README.txt`.
 - `THIRD_PARTY_LICENSES.md` is now `THIRD_PARTY_NOTICES.md`.
 
+### Releases, reproducible and checked
+
+- Every package is built twice by the release workflow, on independent
+  machines with another folder, time zone, umask and locale, and the two
+  builds must agree (BUILDING.md, "Releasing"); otherwise a diffoscope report
+  and no release.
+- Jars and portable archives have no file times and a fixed order; the
+  native libraries are built with `-ffile-prefix-map`, without link time
+  stamps on Windows and with `ZERO_AR_DATE` on macOS; .deb and .rpm take
+  their dates from the tagged commit; the man page takes its year from it.
+- Gradle checks every download of a release build against
+  `scripts/gradle-verification-metadata.xml` (`--dependency-verification=strict`);
+  `scripts/write-gradle-verification.sh` writes it, for all five platforms.
+- The release carries `wifi-audio-streaming-desktop-<version>-source.tar.xz`:
+  the program, the JavaCPP Presets at the commit of their tag, every FFmpeg
+  source (checked against `scripts/ffmpeg-sources.lock`), the Temurin source
+  and the AppImage runtime sources. It replaces the
+  `-third-party-sources.tar` archive and `scripts/package-third-party-sources.sh`.
+- Before building, the workflow checks the tag against the version, the
+  CHANGELOG and `Changelog.kt`, the WFAS v3 module against its manifests,
+  the licence texts online, and the pinned files. Drafts are normal
+  releases, with `SHA256SUMS` and a build provenance attestation.
+- Version numbers: 1.3.0 in the app, the CHANGELOG and the tag (`v1.3.0`);
+  the installers keep the number 5.3.0 (BUILDING.md, "Versions").
+- New `BUILDING.md` and `SECURITY.md`.
+
 ### Fixes
 
 - "Close to tray" is now off by default: closing the window quits the app
