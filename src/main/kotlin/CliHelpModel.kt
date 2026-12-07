@@ -1047,7 +1047,9 @@ object CliHelpModel {
                                 "table. Also lists the network interfaces by name and display name, " +
                                 "which is what --usb-iface expects. When the window opens instead, it " +
                                 "prints the WFAS v3 trace on the terminal (events, sessions, counters; " +
-                                "never keys, codes or audio); the variable WFAS3_TRACE=1 does the same."
+                                "never keys, codes or audio); the variable WFAS3_TRACE=1 does the same. " +
+                                "Started through the wfas command, it also lets the Java runtime print " +
+                                "its own warnings (such as native access), which are hidden otherwise."
                     ),
                     HelpEntry(
                         syntax = "--json",

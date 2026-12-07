@@ -28,6 +28,13 @@ object CliPathInstaller {
 
     private val WINDOWS_VM_OPTIONS = listOf("-XX:UseAVX=2")
 
+    /**
+     * Passed by the shims unless --debug is among the arguments: without it,
+     * JDK 24 and later print a warning on every start because the app loads
+     * its JNI libraries (AudioEngine, wfas3, FFmpeg) with System.load.
+     */
+    private const val NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
+
     sealed class InstallResult {
         object Success   : InstallResult()
         /** The user dismissed the macOS administrator prompt: not an error. */
@@ -124,9 +131,7 @@ object CliPathInstaller {
         val javaExe: String,
         val classPath: String,
         val resourcesDir: String,
-        val appDir: String?,
-        /** True when javaExe is known to be JDK 17+ (accepts --enable-native-access). */
-        val modernJava: Boolean
+        val appDir: String?
     )
 
     private fun resolveLinuxInstallPaths(): LinuxPaths? {
@@ -140,10 +145,9 @@ object CliPathInstaller {
             val appDir = File(root, "lib/app")
             if (!appDir.isDirectory) return null
             val bundledJava = File(root, "lib/runtime/bin/java")
-            val bundled = bundledJava.exists()
-            val javaExe = if (bundled) bundledJava.absolutePath else "java"
+            val javaExe = if (bundledJava.exists()) bundledJava.absolutePath else "java"
             val resDir = File(appDir, "resources").takeIf { it.isDirectory }?.absolutePath ?: ""
-            return LinuxPaths(javaExe, "${appDir.absolutePath}/*", resDir, appDir.absolutePath, bundled)
+            return LinuxPaths(javaExe, "${appDir.absolutePath}/*", resDir, appDir.absolutePath)
         }
 
         // 1. jpackage.app-path — set by the JPackage native launcher (RPM/DEB/distributable).
@@ -168,7 +172,7 @@ object CliPathInstaller {
             val libDir  = appDir?.parentFile
             val javaExe = libDir?.let { File(it, "runtime/bin/java") }
             if (javaExe != null && javaExe.exists()) {
-                return LinuxPaths(javaExe.absolutePath, "${appDir!!.absolutePath}/*", resourcesDirProp, appDir.absolutePath, true)
+                return LinuxPaths(javaExe.absolutePath, "${appDir!!.absolutePath}/*", resourcesDirProp, appDir.absolutePath)
             }
         }
 
@@ -202,13 +206,18 @@ object CliPathInstaller {
             ?: cpEntries.firstOrNull { it.isDirectory && File(it, "version.properties").exists() }
                 ?.absolutePath
             ?: ""
-        return LinuxPaths(javaExe, cp, resDir, null, Runtime.version().feature() >= 17)
+        return LinuxPaths(javaExe, cp, resDir, null)
     }
 
-    /** Body of the Linux shim; values are single-quoted so no path can break the script. */
+    /**
+     * Body of the Linux shim; values are single-quoted so no path can break the script.
+     * The app needs Java 17 or later, which always accepts --enable-native-access: it
+     * keeps the JVM quiet about the JNI libraries the app loads (JDK 24 and later warn
+     * on every start). With --debug the shim leaves it out, so those warnings show.
+     */
     internal fun linuxShimScript(p: LinuxPaths): String {
         val opts = buildString {
-            if (p.modernJava) append("--enable-native-access=ALL-UNNAMED ")
+            append("\$WFAS_NATIVE ")
             if (p.appDir != null) append("\"-Dskiko.library.path=\$WFAS_APPDIR\" ")
             append("-Dcompose.application.configure.swing.globals=true ")
             append("\"-Dcompose.application.resources.dir=\$WFAS_RESDIR\" ")
@@ -219,6 +228,8 @@ object CliPathInstaller {
             "WFAS_CP=${shellQuote(p.classPath)}\n" +
             "WFAS_RESDIR=${shellQuote(p.resourcesDir)}\n" +
             (if (p.appDir != null) "WFAS_APPDIR=${shellQuote(p.appDir)}\n" else "") +
+            "WFAS_NATIVE=$NATIVE_ACCESS\n" +
+            "for WFAS_ARG in \"\$@\"; do [ \"\$WFAS_ARG\" = --debug ] && WFAS_NATIVE=; done\n" +
             "if [ \$# -eq 0 ]; then\n" +
             "    exec \"\$WFAS_JAVA\" $opts --cli-no-args\n" +
             "else\n" +
@@ -288,7 +299,9 @@ object CliPathInstaller {
             val legacy = body.contains("MainKt --help")
             val missingVmOptions = isWindows && !body.contains("WFAS_VMOPTS")
             val brokenAppDir = isLinux && isBrokenLinuxShim(body)
-            if (!legacy && !missingVmOptions && !brokenAppDir) return
+            // Shims written before WFAS_NATIVE let the JVM warn on every start.
+            val noNativeAccess = !body.contains("WFAS_NATIVE")
+            if (!legacy && !missingVmOptions && !brokenAppDir && !noNativeAccess) return
             install()
         }
     }
@@ -326,10 +339,12 @@ object CliPathInstaller {
                 "set \"WFAS_RESDIR=$resourcesDir\"\r\n" +
                 "set \"WFAS_APPDIR=$appDir\"\r\n" +
                 "set \"WFAS_VMOPTS=${WINDOWS_VM_OPTIONS.joinToString(" ")}\"\r\n" +
+                "set \"WFAS_NATIVE=$NATIVE_ACCESS\"\r\n" +
+                "for %%A in (%*) do if /I \"%%~A\"==\"--debug\" set \"WFAS_NATIVE=\"\r\n" +
                 "if \"%~1\"==\"\" (\r\n" +
-                "    \"%WFAS_JAVA%\" %WFAS_VMOPTS% \"-Dskiko.library.path=%WFAS_APPDIR%\" -Dcompose.application.configure.swing.globals=true \"-Dcompose.application.resources.dir=%WFAS_RESDIR%\" -cp \"%WFAS_CP%\" MainKt --cli-no-args\r\n" +
+                "    \"%WFAS_JAVA%\" %WFAS_VMOPTS% %WFAS_NATIVE% \"-Dskiko.library.path=%WFAS_APPDIR%\" -Dcompose.application.configure.swing.globals=true \"-Dcompose.application.resources.dir=%WFAS_RESDIR%\" -cp \"%WFAS_CP%\" MainKt --cli-no-args\r\n" +
                 ") else (\r\n" +
-                "    \"%WFAS_JAVA%\" %WFAS_VMOPTS% \"-Dskiko.library.path=%WFAS_APPDIR%\" -Dcompose.application.configure.swing.globals=true \"-Dcompose.application.resources.dir=%WFAS_RESDIR%\" -cp \"%WFAS_CP%\" MainKt %*\r\n" +
+                "    \"%WFAS_JAVA%\" %WFAS_VMOPTS% %WFAS_NATIVE% \"-Dskiko.library.path=%WFAS_APPDIR%\" -Dcompose.application.configure.swing.globals=true \"-Dcompose.application.resources.dir=%WFAS_RESDIR%\" -cp \"%WFAS_CP%\" MainKt %*\r\n" +
                 ")\r\n"
             )
         }.onFailure { return InstallResult.Failure("Cannot write wfas.bat: ${it.message}") }
