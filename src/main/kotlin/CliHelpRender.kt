@@ -158,7 +158,7 @@ object CliHelp {
         out.add(bold("More help"))
         val tw = CliHelpModel.topics.maxOf { it.title.length } + 2
         CliHelpModel.topics.forEachIndexed { i, t ->
-            out.add("  " + bold((i + 1).toString()) + "  " + t.title.padEnd(tw) + dim(t.tagline))
+            out.add(" " + bold((i + 1).toString().padStart(2)) + "  " + t.title.padEnd(tw) + dim(t.tagline))
         }
         out.add("")
         out.add("  " + bold("a") + "  " + "Everything at once".padEnd(tw) + dim("same as 'wfas --help all'"))
@@ -284,17 +284,31 @@ object CliHelp {
         try {
             var topic: HelpTopic? = null
             var scroll = 0
+            // Menu numbers can have two digits (more than 9 sections): a digit
+            // that could still start a longer valid number waits for the next
+            // digit, or for ENTER to open it as it is.
+            var pending: Int? = null
+            val count = CliHelpModel.topics.size
             while (true) {
                 val lines = if (topic == null) renderMenu(version) else renderTopic(topic, version)
                 val viewport = max(TerminalSize.rows - 2, 6)
                 val maxScroll = max(0, lines.size - viewport)
                 if (scroll > maxScroll) scroll = maxScroll
-                draw(lines, scroll, viewport, topic != null, maxScroll, ansi)
+                draw(lines, scroll, viewport, topic != null, maxScroll, ansi, pending)
 
                 val key = keys.read() ?: return
-                if (key.length == 1 && key[0] in '1'..'9') {
-                    val idx = key[0] - '1'
-                    if (idx < CliHelpModel.topics.size) { topic = CliHelpModel.topics[idx]; scroll = 0 }
+                if (topic == null && key.length == 1 && key[0] in '0'..'9') {
+                    val n = (pending ?: 0) * 10 + (key[0] - '0')
+                    if (n == 0) { pending = null; continue }
+                    if (pending == null && n * 10 <= count) { pending = n; continue }
+                    pending = null
+                    if (n <= count) { topic = CliHelpModel.topics[n - 1]; scroll = 0 }
+                    continue
+                }
+                if (topic == null && pending != null) {
+                    val n = pending!!
+                    pending = null
+                    if (key == "ENTER" || key == "RIGHT") { topic = CliHelpModel.topics[n - 1]; scroll = 0 }
                     continue
                 }
                 when (key) {
@@ -324,25 +338,28 @@ object CliHelp {
 
     private fun draw(
         lines: List<String>, scroll: Int, viewport: Int,
-        inTopic: Boolean, maxScroll: Int, ansi: Boolean
+        inTopic: Boolean, maxScroll: Int, ansi: Boolean, pending: Int?
     ) {
         val sb = StringBuilder()
         if (ansi) sb.append("$ESC[2J$ESC[H") else sb.append('\n')
         val end = min(lines.size, scroll + viewport)
         for (i in scroll until end) sb.append(lines[i].trimEnd()).append('\n')
         for (i in end until scroll + viewport) sb.append('\n')
-        sb.append(footer(inTopic, scroll, maxScroll))
+        sb.append(footer(inTopic, scroll, maxScroll, pending))
         print(sb)
         System.out.flush()
     }
 
-    private fun footer(inTopic: Boolean, scroll: Int, maxScroll: Int): String {
+    private fun footer(inTopic: Boolean, scroll: Int, maxScroll: Int, pending: Int?): String {
         val parts = ArrayList<String>()
         if (inTopic) {
             if (maxScroll > 0) parts.add("space scrolls")
             parts.add("b back")
+        } else if (pending != null) {
+            parts.add("${pending}_  next digit, or enter opens $pending")
         } else {
-            parts.add("1-9 open a section")
+            val count = CliHelpModel.topics.size
+            parts.add(if (count > 9) "1-$count (then enter) open a section" else "1-$count open a section")
             parts.add("a everything")
         }
         parts.add("q quit")
@@ -406,7 +423,7 @@ object CliHelp {
         }
 
         private fun fromWindows(vk: Int, ch: Int): String? {
-            if (ch in 49..57) return (ch - 48).toString()
+            if (ch in 48..57) return (ch - 48).toString()
             return when (vk) {
                 38 -> "UP"
                 40 -> "DOWN"
@@ -447,7 +464,7 @@ object CliHelp {
                 if (b == 32) return "SPACE"
                 if (b == 10 || b == 13) return "ENTER"
                 val c = b.toChar()
-                if (c in '1'..'9') return c.toString()
+                if (c in '0'..'9') return c.toString()
                 if (c.isLetter()) return c.uppercaseChar().toString()
             }
         }

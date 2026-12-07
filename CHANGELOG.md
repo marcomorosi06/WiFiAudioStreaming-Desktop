@@ -38,3 +38,11 @@ the versions before 1.3.0 are on the GitHub releases page and in the app
 - Settings > Open-source licenses now lists every licence text inside the app
   and shows each one, offline; `wfas --licenses` prints `licenses/README.txt`.
 - `THIRD_PARTY_LICENSES.md` is now `THIRD_PARTY_NOTICES.md`.
+
+### Fixes
+
+- "Close to tray" is now off by default: closing the window quits the app
+  unless you turn it on in Settings. A choice you already saved is kept.
+- `wfas --help`: the menu has more than nine sections, but only 1-9 could be
+  opened. Sections 10 and up open by typing their number (a "1" waits for a
+  second digit, or for Enter to open section 1), and the key 0 is read.

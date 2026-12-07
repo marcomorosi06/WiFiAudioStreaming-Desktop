@@ -107,7 +107,7 @@ data class AppSettings(
     val disconnectionSoundEnabled: Boolean = true,
     val useNativeEngine: Boolean = true,
     val startMinimizedToTray: Boolean = false,
-    val closeToTray: Boolean = true,
+    val closeToTray: Boolean = false,
     val autoUpdateCheckEnabled: Boolean = true,
     val securityMode: String = "OFF",
     val authKey: String = "",
@@ -486,7 +486,7 @@ object SettingsRepository {
         val useNativeEngine = prefs.getBoolean(USE_NATIVE_ENGINE_KEY, true)
         val micRoutingMode = prefs.get(MIC_ROUTING_MODE_KEY, "OFF")
         val startMinimizedToTray = prefs.getBoolean(START_MINIMIZED_TRAY_KEY, false)
-        val closeToTray = prefs.getBoolean(CLOSE_TO_TRAY_KEY, true)
+        val closeToTray = prefs.getBoolean(CLOSE_TO_TRAY_KEY, false)
         val autoUpdateCheckEnabled = prefs.getBoolean(AUTO_UPDATE_CHECK_KEY, true)
         val securityMode = prefs.get(SECURITY_MODE_KEY, "OFF")
         val authKey = prefs.get(AUTH_KEY_KEY, "")
