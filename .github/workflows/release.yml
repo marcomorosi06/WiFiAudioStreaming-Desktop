@@ -245,9 +245,9 @@ jobs:
             aarch64|arm64) arch=aarch64; tool_sha="$APPIMAGETOOL_SHA256_AARCH64"; rt_sha="$APPIMAGE_RUNTIME_SHA256_AARCH64" ;;
             *) arch=x86_64; tool_sha="$APPIMAGETOOL_SHA256_X86_64"; rt_sha="$APPIMAGE_RUNTIME_SHA256_X86_64" ;;
           esac
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/appimagetool" -- "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${arch}.AppImage"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o "$RUNNER_TEMP/appimagetool" -- "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${arch}.AppImage"
           echo "${tool_sha}  $RUNNER_TEMP/appimagetool" | sha256sum -c -
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/appimage-runtime" -- "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-${arch}"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o "$RUNNER_TEMP/appimage-runtime" -- "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-${arch}"
           echo "${rt_sha}  $RUNNER_TEMP/appimage-runtime" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/appimagetool"
           ARCH=$arch "$RUNNER_TEMP/appimagetool" --runtime-file "$RUNNER_TEMP/appimage-runtime" "$appdir" "$out/WiFi-Audio-Streaming-${ver}-linux-${arch}.AppImage"

@@ -57,6 +57,11 @@ the versions before 1.3.0 are on the GitHub releases page and in the app
   source (checked against `scripts/ffmpeg-sources.lock`), the Temurin source
   and the AppImage runtime sources. It replaces the
   `-third-party-sources.tar` archive and `scripts/package-third-party-sources.sh`.
+  Sources whose projects moved them come from those projects' own archives
+  (zlib, OpenSSL; libxml2 2.9.12 as GNOME's `.tar.xz`, also checked against
+  GNOME's `.sha256sum`); the lock records where each came from. Every download
+  has time limits, so a server that does not answer stops the script with an
+  error.
 - Before building, the workflow checks the tag against the version, the
   CHANGELOG and `Changelog.kt`, the WFAS v3 module against its manifests,
   the licence texts online, and the pinned files. Drafts are normal

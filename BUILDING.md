@@ -123,7 +123,14 @@ TEMURIN_VERSION=17.0.20+8 bash scripts/package-sources.sh --write-lock /tmp/wifi
   `scripts/`, not in `gradle/`: there Gradle would check every build, and an
   IDE asks for sources and javadoc no release needs. The release copies it
   into `gradle/` (ignored by git). Nothing is trusted by name or pattern.
-- `scripts/package-sources.sh --write-lock` writes `scripts/ffmpeg-sources.lock`.
+- `scripts/package-sources.sh --write-lock` writes `scripts/ffmpeg-sources.lock`:
+  for each source, its SHA-256, the place it came from and the name it is kept
+  under. Where a project moved its releases (zlib, OpenSSL, libxml2), the
+  script takes them from that project's own archive (`alternatives()`); libxml2
+  2.9.12 now exists only as GNOME's `.tar.xz`, checked against GNOME's
+  `.sha256sum` too. Every download gives up after 20 s without a connection,
+  60 s below 1 KiB/s or 30 min in all, so a dead server stops the script with
+  an error instead of hanging.
 - `licence-inventory.lock` must have no `UNKNOWN` line.
 
 Run them again whenever a dependency, the Gradle plugins or the JavaCPP

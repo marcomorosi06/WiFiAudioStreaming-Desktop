@@ -347,7 +347,10 @@ wifi-audio-streaming-desktop-<version>-source.tar.xz, with:
     SHA-256, which these sources are for;
   - SOURCES.txt: where every file in the archive comes from, with its SHA-256.
   Every FFmpeg source in it is checked against its SHA-256 in
-  scripts/ffmpeg-sources.lock of the source repository.
+  scripts/ffmpeg-sources.lock of the source repository. libxml2 2.9.12 is
+  there as libxml2-2.9.12.tar.xz, the same release as the .tar.gz the
+  FFmpeg build script names: the project left xmlsoft.org and GNOME now
+  publishes its releases only as .tar.xz.
 It stays available for as long as that release is offered. The source of
 the app itself is the repository at the tag of the release; it includes the
 complete source of libwfas3 and of everything section 5 lists

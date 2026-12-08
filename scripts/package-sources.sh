@@ -36,10 +36,14 @@
 # never in these packages) are left out.
 #
 # A source whose project moved it (zlib.net keeps only its latest release at
-# the top, OpenSSL moves old releases to old/) is taken from that project's
-# official archive instead: see alternatives(). Every download is checked
-# against its SHA-256 in scripts/ffmpeg-sources.lock; a source that changed
-# stops the script. --write-lock records the SHA-256 of what it downloads now
+# the top, OpenSSL moves old releases to old/, libxml2 left xmlsoft.org and
+# GNOME keeps its releases only as .tar.xz) is taken from that project's
+# official archive instead: see alternatives(); where the project publishes a
+# checksum, the file is checked against it too. Every download is checked
+# against its SHA-256 in scripts/ffmpeg-sources.lock, which also records where
+# it came from and under which name it is kept, so later runs take the same
+# file; a source that changed stops the script. Every download has time limits,
+# so a server that does not answer stops the script with an error. --write-lock records the SHA-256 of what it downloads now
 # into that file: run it once (and again when the Presets move), read the file,
 # and commit it.
 #
@@ -150,11 +154,14 @@ expand() {
     printf '%s' "$s"
 }
 
-declare -A EXPECTED
+declare -A EXPECTED LOCKED_NAME LOCKED_URL
 if [[ -f "$LOCK" ]]; then
-    while read -r sha file _; do
+    while read -r sha file kept url _; do
         [[ -z "$sha" || "$sha" == \#* ]] && continue
+        [[ "$sha" =~ ^[0-9a-f]{64}$ && -n "$url" ]] || die "scripts/ffmpeg-sources.lock: bad line for $file (sha256 script-file kept-as url)"
         EXPECTED[$file]="$sha"
+        LOCKED_NAME[$file]="$kept"
+        LOCKED_URL[$file]="$url"
     done < "$LOCK"
 elif ! $WRITE; then
     die "scripts/ffmpeg-sources.lock is missing: run with --write-lock once, read it and commit it"
@@ -174,34 +181,76 @@ done < <(grep -E '^download ' "$SCRIPT")
 FFMPEG_VERSION_USED="${VARS[FFMPEG_VERSION]:-}"
 [[ -n "$FFMPEG_VERSION_USED" ]] || die "no FFMPEG_VERSION in ffmpeg/cppbuild.sh"
 
-# Official places a source moves to when its project publishes a newer one (the
-# URL of the build script then stops working). Only the projects' own sites:
-# every file is still checked against its SHA-256.
+# Official places a source moves to when its project publishes a newer one or
+# leaves the site the build script names (that URL then stops working). Only the
+# projects' own sites, and every file is still checked against its SHA-256.
+# Each line: URL, the name the file is kept under in ffmpeg-sources/, and the
+# URL of the checksum the project publishes for it ("-" when it publishes none).
 alternatives() {
     local file="$1" v
     case "$file" in
         zlib-*.tar.gz)
             v="${file#zlib-}"; v="${v%.tar.gz}"
-            echo "https://zlib.net/fossils/$file"
-            echo "https://github.com/madler/zlib/releases/download/v$v/$file"
+            echo "https://zlib.net/fossils/$file $file -"
+            echo "https://github.com/madler/zlib/releases/download/v$v/$file $file -"
             ;;
         openssl-*.tar.gz)
             v="${file#openssl-}"; v="${v%.tar.gz}"
-            echo "https://www.openssl.org/source/old/${v%.*}/$file"
-            echo "https://github.com/openssl/openssl/releases/download/openssl-$v/$file"
+            echo "https://www.openssl.org/source/old/${v%.*}/$file $file -"
+            echo "https://github.com/openssl/openssl/releases/download/openssl-$v/$file $file -"
+            ;;
+        libxml2-*.tar.gz)
+            # libxml2 left xmlsoft.org for GNOME (2022); GNOME keeps its releases
+            # only as .tar.xz, with a .sha256sum next to each.
+            v="${file#libxml2-}"; v="${v%.tar.gz}"
+            echo "https://download.gnome.org/sources/libxml2/${v%.*}/libxml2-$v.tar.xz libxml2-$v.tar.xz https://download.gnome.org/sources/libxml2/${v%.*}/libxml2-$v.sha256sum"
             ;;
     esac
 }
 
+# Every download gives up on a server that does not answer (20 s to connect, 60 s
+# below 1 KiB/s, 30 min in all) instead of waiting for ever, and retries 3 times.
+CURL=(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5
+      --connect-timeout 20 --speed-limit 1024 --speed-time 60 --max-time 1800)
+
+# Downloads source $1 (the URL of the build script) whose script name is $2. With
+# a lock entry for it, only the place and name the lock records are accepted
+# (the URL it records is tried first). Prints "URL NAME" of what it kept.
 fetch() {
-    local url="$1" file="$2" https="${1/#http:\/\//https://}" alt
-    for alt in "$https" $(alternatives "$file"); do
-        if curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$TOP/ffmpeg-sources/$file" -- "$alt"; then
-            echo "$alt"
-            return 0
+    local url="$1" file="$2" locked_url="${LOCKED_URL[$2]:-}" locked_name="${LOCKED_NAME[$2]:-}"
+    local candidates alt name sums sum
+    candidates="$(
+        [[ -n "$locked_url" ]] && echo "$locked_url $locked_name -"
+        echo "${url/#http:\/\//https://} $file -"
+        alternatives "$file"
+    )"
+    # The same URL only once (the lock's is usually the script's own).
+    candidates="$(awk '!seen[$1]++' <<< "$candidates")"
+    while read -r alt name sums; do
+        [[ -n "$alt" ]] || continue
+        if [[ -n "$locked_name" && "$name" != "$locked_name" ]]; then
+            echo "    skipped $alt (the lock keeps $file as $locked_name)" >&2
+            continue
         fi
-        echo "    $alt failed" >&2
-    done
+        [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "unexpected file name $name"
+        rm -f "$TOP/ffmpeg-sources/$name"
+        echo "    trying $alt" >&2
+        if ! "${CURL[@]}" -o "$TOP/ffmpeg-sources/$name" -- "$alt"; then
+            echo "    $alt failed" >&2
+            rm -f "$TOP/ffmpeg-sources/$name"
+            continue
+        fi
+        if [[ "$sums" != "-" ]]; then
+            # The project's own checksum: a second check, besides the lock.
+            "${CURL[@]}" -o "$WORK/published.sha256" -- "$sums" || die "cannot download $sums"
+            sum="$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' "$WORK/published.sha256")"
+            [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "$sums gives no SHA-256 for $name"
+            [[ "$(sha256sum "$TOP/ffmpeg-sources/$name" | cut -d ' ' -f 1)" == "$sum" ]] \
+                || die "$name from $alt does not match $sums"
+        fi
+        echo "$alt $name"
+        return 0
+    done <<< "$candidates"
     return 1
 }
 
@@ -210,19 +259,24 @@ NEW_LOCK="$WORK/lock"
     echo "# SHA-256 of each source ffmpeg/cppbuild.sh of the JavaCPP Presets $PRESETS_VERSION"
     echo "# ($PRESETS_COMMIT) downloads for the default (LGPL) FFmpeg build."
     echo "# Written by scripts/package-sources.sh --write-lock; read before committing."
-    echo "# sha256 file url"
+    echo "# sha256 script-file kept-as url"
+    echo "# (kept-as differs from script-file where the project now publishes the"
+    echo "# same release only in another format: see alternatives() in the script)"
 } > "$NEW_LOCK"
+SUBSTITUTED=()
 while read -r url file; do
     info "$file"
-    got_url="$(fetch "$url" "$file")" || die "cannot download $file (from $url or any official alternative)"
-    got="$(sha256sum "$TOP/ffmpeg-sources/$file" | cut -d ' ' -f 1)"
+    got_url_name="$(fetch "$url" "$file")" || die "cannot download $file (from $url or any official alternative)"
+    read -r got_url got_name <<< "$got_url_name"
+    got="$(sha256sum "$TOP/ffmpeg-sources/$got_name" | cut -d ' ' -f 1)"
     if [[ -n "${EXPECTED[$file]:-}" ]]; then
-        [[ "$got" == "${EXPECTED[$file]}" ]] || die "$file is not the one in scripts/ffmpeg-sources.lock: its source changed"
+        [[ "$got" == "${EXPECTED[$file]}" ]] || die "$got_name is not the one in scripts/ffmpeg-sources.lock: its source changed"
     elif ! $WRITE; then
         die "$file is not in scripts/ffmpeg-sources.lock"
     fi
-    echo "$got $file $got_url" >> "$NEW_LOCK"
-    entry "ffmpeg-sources/$file" "$got_url"
+    echo "$got $file $got_name $got_url" >> "$NEW_LOCK"
+    entry "ffmpeg-sources/$got_name" "$got_url"
+    [[ "$got_name" == "$file" ]] || SUBSTITUTED+=("$got_name (the script downloads $file from $url)")
 done < "$LIST"
 if $WRITE; then
     cp "$NEW_LOCK" "$LOCK"
@@ -249,8 +303,8 @@ MAJOR="${TEMURIN_VERSION%%.*}"
 TEMURIN_FILE="OpenJDK${MAJOR}U-jdk-sources_${TEMURIN_VERSION//+/_}.tar.gz"
 TEMURIN_URL="https://github.com/adoptium/temurin${MAJOR}-binaries/releases/download/jdk-${TEMURIN_VERSION//+/%2B}/$TEMURIN_FILE"
 info "$TEMURIN_FILE"
-curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$TOP/$TEMURIN_FILE" -- "$TEMURIN_URL" || die "cannot download $TEMURIN_URL"
-curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$WORK/temurin.sha256" -- "$TEMURIN_URL.sha256.txt" || die "cannot download $TEMURIN_URL.sha256.txt"
+"${CURL[@]}" -o "$TOP/$TEMURIN_FILE" -- "$TEMURIN_URL" || die "cannot download $TEMURIN_URL"
+"${CURL[@]}" -o "$WORK/temurin.sha256" -- "$TEMURIN_URL.sha256.txt" || die "cannot download $TEMURIN_URL.sha256.txt"
 expected="$(awk '{ print $1; exit }' "$WORK/temurin.sha256")"
 actual="$(sha256sum "$TOP/$TEMURIN_FILE" | cut -d ' ' -f 1)"
 [[ "$expected" == "$actual" ]] || die "$TEMURIN_FILE has SHA-256 $actual, Adoptium says $expected"
@@ -261,7 +315,7 @@ git_snapshot type2-runtime https://github.com/AppImage/type2-runtime "$RUNTIME_C
     "appimage/type2-runtime-$RUNTIME_TAG.tar.gz"
 for spec in "fuse-3.15.0.tar.xz $FUSE_URL $FUSE_SHA256" "squashfuse-0.5.2.tar.gz $SQUASHFUSE_URL $SQUASHFUSE_SHA256"; do
     read -r name url sha <<< "$spec"
-    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$TOP/appimage/$name" -- "$url" || die "cannot download $url"
+    "${CURL[@]}" -o "$TOP/appimage/$name" -- "$url" || die "cannot download $url"
     [[ "$(sha256sum "$TOP/appimage/$name" | cut -d ' ' -f 1)" == "$sha" ]] || die "$url is not the pinned file"
     entry "appimage/$name" "$url"
 done
@@ -288,6 +342,10 @@ ffmpeg-sources/        every source that script downloads for the default build,
                        as downloaded. Put them where the script downloads them,
                        then run it as the Presets' README says. Not included:
                        ${SKIPPED[*]:-nothing} (only the GPL build of FFmpeg uses them).
+                       Kept in another format, because the project now publishes
+                       the same release only that way (recompress it as the script
+                       names it, or change its "download" line, before building):
+                       ${SUBSTITUTED[*]:-none}.
 raspberrypi-userland-$USERLAND_COMMIT.tar.gz
                        the userland the linux-arm64 build links against.
 $TEMURIN_FILE

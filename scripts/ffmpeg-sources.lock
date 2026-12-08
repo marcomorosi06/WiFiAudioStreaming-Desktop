@@ -1,0 +1,26 @@
+# SHA-256 of each source ffmpeg/cppbuild.sh of the JavaCPP Presets 1.5.10
+# (e4d04dec6447ae154a05b140b145c580948f8273) downloads for the default (LGPL) FFmpeg build.
+# Written by scripts/package-sources.sh --write-lock; read before committing.
+# sha256 script-file kept-as url
+# (kept-as differs from script-file where the project now publishes the
+# same release only in another format: see alternatives() in the script)
+c7a66d98d306f2366169cf0dc5edb4bba4c11887c8cda1eddefee4b6fac80363 nasm-2.14.tar.gz nasm-2.14.tar.gz https://download.videolan.org/contrib/nasm/nasm-2.14.tar.gz
+9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz zlib-1.3.1.tar.gz https://zlib.net/fossils/zlib-1.3.1.tar.gz
+ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e lame-3.100.tar.gz lame-3.100.tar.gz https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+4b44d4f2b38a370a2d98a78329fefc56a0cf93d1c1be70029217baae6628feea speex-1.2.1.tar.gz speex-1.2.1.tar.gz https://ftp.osuosl.org/pub/xiph/releases/speex/speex-1.2.1.tar.gz
+65b58e1e25b2a114157014736a3d9dfeaad8d41be1c8179866f144a2fb44ff9d opus-1.3.1.tar.gz opus-1.3.1.tar.gz https://archive.mozilla.org/pub/opus/opus-1.3.1.tar.gz
+483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1 opencore-amr-0.1.6.tar.gz opencore-amr-0.1.6.tar.gz https://sourceforge.net/projects/opencore-amr/files/opencore-amr/opencore-amr-0.1.6.tar.gz/download
+5652b391e0f0e296417b841b02987d3fd33e6c0af342c69542cbb016a71d9d4e vo-amrwbenc-0.1.3.tar.gz vo-amrwbenc-0.1.3.tar.gz https://sourceforge.net/projects/opencore-amr/files/vo-amrwbenc/vo-amrwbenc-0.1.3.tar.gz/download
+14c826f07c7e433706fb5c69fa9e25dab95684844b4c962a2cf1bf183eb4690e openssl-3.2.0.tar.gz openssl-3.2.0.tar.gz https://www.openssl.org/source/openssl-3.2.0.tar.gz
+a44d1ccc348a790f9a272bba2d1c2eb9a9bbd0302e4e9b655d709e1c32f92691 openh264-2.4.0.tar.gz openh264-2.4.0.tar.gz https://github.com/cisco/openh264/archive/v2.4.0.tar.gz
+00dae80465567272abd077f59355f95ac91d7809a2d3006f9ace2637dd429d14 libvpx-1.13.1.tar.gz libvpx-1.13.1.tar.gz https://github.com/webmproject/libvpx/archive/v1.13.1.tar.gz
+c86a45a846331b1b0aa6e6be100be2a7aef92efd405cf6bac7eef8174baa920e alsa-lib-1.2.10.tar.bz2 alsa-lib-1.2.10.tar.bz2 https://ftp.osuosl.org/pub/blfs/conglomeration/alsa-lib/alsa-lib-1.2.10.tar.bz2
+12991c4e55c506dd7f9b765933e62fd2be2e06d421505d7950a132e4f1bb484d freetype-2.13.2.tar.xz freetype-2.13.2.tar.xz https://ftp.osuosl.org/pub/blfs/conglomeration/freetype/freetype-2.13.2.tar.xz
+673636da98a4fd5c3e3dc5267da5429e986f53089ed6c33cdca5751f56d9416b mfx_dispatch-1.35.1.tar.gz mfx_dispatch-1.35.1.tar.gz https://github.com/lu-zero/mfx_dispatch/archive/1.35.1.tar.gz
+28a92f6ab1f311acf5e478564c49088ef0ac77090d9c719bbc5d518f1fe62eb9 libxml2-2.9.12.tar.gz libxml2-2.9.12.tar.xz https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.12.tar.xz
+befaeb16f628c46387b898df02bc6fba84868e86a6f6d8294755375b9932d777 srt-1.5.3.tar.gz srt-1.5.3.tar.gz https://github.com/Haivision/srt/archive/refs/tags/v1.5.3.tar.gz
+2fefaa227d2a3b4170797796425a59d1dd2ed5fd231db9b4244468ba327acd0b nv-codec-headers-12.1.14.0.tar.gz nv-codec-headers-12.1.14.0.tar.gz https://github.com/FFmpeg/nv-codec-headers/archive/n12.1.14.0.tar.gz
+c2c2f521fa468e3c5949ab698c2da410f5dce1c5e99f5ad9e70e0e8446b86505 libwebp-1.3.2.tar.gz libwebp-1.3.2.tar.gz https://github.com/webmproject/libwebp/archive/refs/tags/v1.3.2.tar.gz
+a768d3e54c7f00cd38b01208d1ae52d671be410cfc387ff7881ea71c855f3600 aom-3.8.0.tar.gz aom-3.8.0.tar.gz https://storage.googleapis.com/aom-releases/libaom-3.8.0.tar.gz
+5be046efd5d5a5012e919249ee9e5791c9957f79f9d006d697882f02ad014f56 SVT-AV1-1.8.0.tar.gz SVT-AV1-1.8.0.tar.gz https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v1.8.0/SVT-AV1-v1.8.0.tar.gz
+5e3133939a61ef64ac9b47ffd29a5ea6e337a4023ef0ad972094b4da844e3a20 ffmpeg-6.1.1.tar.bz2 ffmpeg-6.1.1.tar.bz2 https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.bz2
