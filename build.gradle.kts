@@ -24,9 +24,9 @@ group = "com.wifiaudiostreaming"
 // it was moved 4 majors ahead in the past, and an installer only upgrades to
 // a higher number, so it stays there. The version of the program, shown in the
 // app, in CHANGELOG.md and in the tag (v<version>), is displayVersion: the
-// same number with the major 4 lower (5.3.0 -> 1.3.0). The release workflow
+// same number with the major 4 lower (6.0.0 -> 2.0.0). The release workflow
 // checks that the tag, displayVersion, CHANGELOG.md and Changelog.kt agree.
-val appVersion = "5.3.0"
+val appVersion = "6.0.0"
 
 val displayVersion = appVersion.split(".").let { p ->
     val major = ((p.getOrNull(0)?.toIntOrNull() ?: 0) - 4).coerceAtLeast(0)
@@ -475,13 +475,12 @@ val generateMan by tasks.registering(JavaExec::class) {
     args(
         manPageSrc.absolutePath,
         displayVersion,
-        buildYear,
-        file("src/main/kotlin/CliArgs.kt").absolutePath
+        buildYear
     )
     inputs.files(
         file("src/main/kotlin/CliHelpModel.kt"),
         file("src/main/kotlin/CliHelpMan.kt"),
-        file("src/main/kotlin/CliArgs.kt")
+        file("src/main/kotlin/CliGrammar.kt")
     )
     outputs.file(manPageSrc)
 }
@@ -493,11 +492,22 @@ val checkHelpCoverage by tasks.registering(JavaExec::class) {
     dependsOn("compileKotlin")
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("CliHelpCheckKt")
-    args(file("src/main/kotlin/CliArgs.kt").absolutePath)
+}
+
+// The checks in src/test/kotlin are plain programs, not JUnit tests (the
+// project has no JUnit): DlnaProtocolCheck.kt's main runs all of them and exits
+// with 1 if any fails. Nothing ran them before, and they had stopped compiling.
+val runSourceChecks by tasks.registering(JavaExec::class) {
+    group       = "verification"
+    description = "Runs the checks in src/test/kotlin (DLNA, RTP, Snapcast, pairing URIs, CLI receive)"
+
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("DlnaProtocolCheckKt")
 }
 
 tasks.named("check") {
-    dependsOn(checkHelpCoverage)
+    dependsOn(checkHelpCoverage, runSourceChecks)
 }
 
 // Compile this check separately: the existing test sources contain standalone

@@ -14,7 +14,7 @@ and the full text of every licence it names is in the same folder,
 from (repository, commit, SHA-256) is pinned in
 [`scripts/licence-copies.lock`](scripts/licence-copies.lock). All of it is inside
 the app: Settings > *Open-source licenses* (every text, readable offline),
-`wfas --licenses`, and the `licenses/` folder of the WiFiAudioStreaming jar.
+`wfas licenses`, and the `licenses/` folder of the WiFiAudioStreaming jar.
 
 ## Not under the EUPL
 

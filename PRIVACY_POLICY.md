@@ -1,6 +1,6 @@
 # Privacy Policy for WiFi Audio Streaming (Desktop)
 
-Last updated: November 2026 (app version 1.3)
+Last updated: December 2026 (app version 2.0)
 
 This policy describes what the **WiFi Audio Streaming** desktop app (and its
 `wfas` command line) sends, to whom, what it keeps on the computer, and what
@@ -74,7 +74,10 @@ tethering link), and only while you use the related feature.
   sent to the server, only after the server has completed the handshake, and
   encrypted when the WFAS session is. In an encrypted multicast group it is
   not sent at all. As a unicast server, talk-back is accepted only from the
-  client that completed the handshake.
+  client that completed the handshake. A server mixes the microphone of the
+  computer it runs on into the stream only in the "mix" mode, where the app
+  shows which microphone it uses; on the command line only when
+  `--mic-input` names one.
 - **Snapcast and DLNA**: when enabled, the app announces the Snapcast service
   with the host name (mDNS) and searches for DLNA renderers (SSDP). As a
   Snapcast client it identifies itself to the server with a network adapter's
@@ -89,7 +92,7 @@ tethering link), and only while you use the related feature.
 ## 3. What goes to the internet
 
 - **Update check**: on start (on by default; you can turn it off on the
-  welcome screen, in Settings, or with `wfas --auto-check-update off`) and on
+  welcome screen, in Settings, or with `wfas config set app.autoCheckUpdate off`) and on
   request, the app sends one HTTPS request to `api.github.com` for the latest
   release tag of this app. GitHub receives your IP address and the user agent
   `WFAS-UpdateChecker`, as for any web request; no identifier or other data is
@@ -126,7 +129,7 @@ The app makes no other connection to the internet.
   readable only by your account. Guest pairings are kept in memory only. The
   name other devices see is the one set in the settings (by default the
   computer's host name). You can erase everything in Settings > Protocol or
-  with `wfas v3 reset`.
+  with `wfas reset-keys`.
 - **Secrets** (the pre-shared key and the keys of saved auto-connect servers):
   in the system credential store, Windows DPAPI (`secrets.dat` in the
   configuration folder, readable only by your Windows account), the macOS
@@ -140,8 +143,9 @@ The app makes no other connection to the internet.
   token, readable only by you, in `$XDG_RUNTIME_DIR/wfas` or a private folder
   (`wfas-<user>` in the temp folder, or `~/.cache/wfas/run`). It is deleted on
   exit.
-- **RTP descriptor**: when RTP is enabled, `stream.sdp` in the temp folder,
-  describing the stream (address, port, format).
+- **RTP descriptor**: while a command line server runs with RTP, `stream.sdp`
+  in the temp folder, describing the stream (address, port, format). It is
+  deleted when that server stops.
 - No audio is recorded or saved: audio is processed in memory while streaming
   and discarded.
 

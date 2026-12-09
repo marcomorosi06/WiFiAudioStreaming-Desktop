@@ -100,10 +100,10 @@ https://private-user-images.githubusercontent.com/229497341/628825916-c36bb746-a
   On Windows, the app can create the required inbound firewall rule automatically with one click. On Linux, it detects `ufw` or `firewalld` and shows the exact command to open the required ports.
 
 - **Automatic Update Checker**
-  Checks GitHub for new releases on startup (on by default; you can turn it off on the welcome screen, in Settings, or with `wfas --auto-check-update off`), or on demand, with release notes and a direct download link shown right in the app. The check is a single request to `api.github.com` for the latest release tag; see [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md).
+  Checks GitHub for new releases on startup (on by default; you can turn it off on the welcome screen, in Settings, or with `wfas config set app.autoCheckUpdate off`), or on demand, with release notes and a direct download link shown right in the app. The check is a single request to `api.github.com` for the latest release tag; see [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md).
 
 - **Command-Line Interface (`wfas`)**
-  A full headless daemon and control tool, installable to your system's PATH during first-run setup: start a server or client, run `wfas control volume 75` or `wfas control mute` against a running instance, manage configuration profiles with `wfas config`, pair and manage WFAS v3 devices with `wfas v3` (`invite`, `pair`, `status`, `find`, `doctor`, `remove`), and fix Windows Firewall with `wfas firewall allow`. Add `--json` to any command for scripting: stdout becomes JSON Lines, with stable error codes and documented exit codes; see the [automation guide](AUTOMATION.md) (`wfas --help automation`). Run `wfas --viz` for a real-time ASCII audio visualizer, with theming (`--viz rainbow`) and a `--groove` mode that highlights melody over raw bass. Run `wfas --debug` for a live-updating table of UDP packets and internal state. See `wfas --help` or the man page for the full command reference.
+  A full headless daemon and control tool, installable to your system's PATH during first-run setup. One command per job: `wfas server`, `wfas client`, the WFAS v3 pairing commands (`pair`, `invite`, `pairings`, `find`, `unpair`, `doctor`), `wfas rtp` and `wfas snapcast` to listen to other streams, `wfas dlna` for the renderers, `wfas control` for a running instance, `wfas config` for the settings it shares with the app, and `wfas firewall allow`. Add `--json` to any command for scripting: stdout becomes JSON Lines, with stable error codes and documented exit codes; see the [automation guide](AUTOMATION.md) (`wfas help automation`). `--viz` draws a real-time ASCII spectrum (with themes and a `--groove` mode that follows the melody), `wfas monitor` does it for the system audio alone, and `--debug` shows a live table of the packets. `wfas help` and the man page are the full reference. Version 2.0 changed the command line: the old forms and their replacements are in the [CHANGELOG](CHANGELOG.md#breaking-changes-in-200).
 
 - **Detailed Audio Configuration**
   Customize sample rate, bit depth, channels, and buffer size.
@@ -190,22 +190,26 @@ A mute button is available at any time during streaming.
 WiFi Audio Streaming ships with `wfas`, a fully-featured CLI and headless daemon, useful for scripting, running on a headless box, or just staying in the terminal.
 
 ```bash
-wfas --server --rtp                     # start a headless RTP server
-wfas --server --persist                 # stay up across client disconnects
-wfas --server --no-mute-render          # keep hearing the audio on this machine too
-wfas --server --snapcast                # serve synchronised multiroom audio
-wfas --server --snapcast --snapcast-codec flac   # halve the bandwidth per room
-wfas --client 192.168.1.42              # connect as a client
-wfas --mode discover --json             # scan the network, output JSON
-wfas control volume 75                  # adjust volume on a running instance
-wfas control mute                       # toggle mic mute on a running instance
-wfas config list                        # show every setting and its value
-wfas config edit                        # edit the shared JSON configuration
-wfas firewall allow                     # open the default ports (Windows)
-wfas --viz rainbow                      # ASCII audio visualizer, rainbow theme
-wfas --monitor --groove                 # visualize local system audio only
-wfas --debug                            # live UDP packet / state table
-wfas --help                             # full command reference
+wfas pair                               # pair with a server: type the code it shows
+wfas invite                             # on a server: show a code to pair with
+wfas server                             # serve the paired devices (WFAS v3)
+wfas server --rtp                       # also stream plain RTP
+wfas server --hear-local                # keep hearing the audio on this computer too
+wfas server --snapcast --snapcast-codec flac   # multiroom, half the bandwidth
+wfas server --no-config                 # the defaults, whatever is saved
+wfas server --v2 --persist              # a WFAS v2 server that outlives its clients
+wfas client                             # play the paired server used last
+wfas client Office                      # play the pairing named Office
+wfas find --json                        # which paired servers answer, as JSON
+wfas rtp listen stream.sdp              # play someone else's RTP stream
+wfas snapcast mixer                     # join a Snapcast system and control it
+wfas dlna discover                      # the DLNA renderers on the network
+wfas control status                     # what a running instance is doing
+wfas control mute                       # mute the microphone channel of a running instance
+wfas config list                        # every setting and its value
+wfas firewall allow                     # let the other devices reach this one
+wfas monitor rainbow --groove           # spectrum of the system audio
+wfas help                               # the full reference
 ```
 
 During first-run setup, the app offers to install `wfas` to your system's PATH automatically.
@@ -228,7 +232,7 @@ Turn your smartphone into a **portable audio receiver or transmitter**.
 
 # 🔌 Open Protocol & Embedded Devices
 
-The WFAS v3 specification and its C reference core (no sockets, no threads, no allocation; MIT License) are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), next to the JNI glue the app uses. WFAS v3 is the protocol of version 1.3 and later; WFAS v2 stays available for older devices.
+The WFAS v3 specification and its C reference core (no sockets, no threads, no allocation; MIT License) are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), next to the JNI glue the app uses. WFAS v3 is the protocol of version 2.0 and later; WFAS v2 stays available for older devices.
 
 The WFAS v2 wire protocol is documented separately from the apps, with a tiny, dependency-free C99 reference implementation for embedded and firmware projects (ESP32, STM32, RP2040, Raspberry Pi, and more):
 
@@ -373,7 +377,7 @@ complete list, with versions, copyrights and licences, is
 **[`src/main/resources/licenses/README.txt`](src/main/resources/licenses/README.txt)**;
 the full text of every licence it names is in the same folder,
 [`src/main/resources/licenses/`](src/main/resources/licenses/). Both are inside the
-app too: Settings → *Open-source licenses*, or `wfas --licenses`.
+app too: Settings → *Open-source licenses*, or `wfas licenses`.
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) summarises them.
 
 In particular, the app uses **[FFmpeg](https://ffmpeg.org)** 6.1.1 for AAC/Opus

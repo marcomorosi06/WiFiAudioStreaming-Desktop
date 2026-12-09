@@ -303,6 +303,9 @@ object IpcServer {
                     "encrypted" to (NetworkHandler_v1.sessionEncryptedLive.value || Wfas3Desktop.sessionLive)
                 ) + v3StatusFields() + external)
             }
+            // Never sent over the channel: 'wfas control list' is answered
+            // by the client from the session files.
+            is ControlCommand.List -> buildResponse("error", mapOf("message" to "unknown command"))
             is ControlCommand.Show -> {
                 val ok = GuiRaise.request()
                 buildResponse(if (ok) "ok" else "error", mapOf("shown" to ok))

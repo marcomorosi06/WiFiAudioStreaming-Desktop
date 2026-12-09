@@ -389,8 +389,8 @@ class AudioVisualizer(
         val vol = if (volumeEnabled) " . v volume" else ""
         val volShort = if (volumeEnabled) " . v vol" else ""
         val state = if (grooveAmt > 0f) "on" else "off"
-        val full = " q quit$vol . g groove $state . ${vizCols}x${vizRows} "
-        val mid = " q quit$volShort . g groove $state "
+        val full = " q quit$vol . w groove $state . ${vizCols}x${vizRows} "
+        val mid = " q quit$volShort . w groove $state "
         val small = if (volumeEnabled) " q . v . g $state " else " q . g $state "
         val txt = when {
             full.length <= totalW -> full
@@ -960,7 +960,7 @@ class AudioVisualizer(
             Mode.NORMAL -> when (k) {
                 "Q" -> mode = Mode.CONFIRM_QUIT
                 "V" -> if (volumeEnabled) mode = Mode.VOLUME
-                "G" -> toggleGroove()
+                "W" -> toggleGroove()
                 else -> {}
             }
             Mode.CONFIRM_QUIT -> when (k) {
@@ -972,7 +972,7 @@ class AudioVisualizer(
                 "UPARROW", "RIGHTARROW", "D", "ADD", "OEMPLUS" -> changeVol(5)
                 "DOWNARROW", "LEFTARROW", "A", "SUBTRACT", "OEMMINUS" -> changeVol(-5)
                 "ENTER", "ESCAPE", "V" -> mode = Mode.NORMAL
-                "G" -> toggleGroove()
+                "W" -> toggleGroove()
                 "Q" -> mode = Mode.CONFIRM_QUIT
                 else -> {}
             }
@@ -990,7 +990,7 @@ class AudioVisualizer(
         89 -> "Y"
         78 -> "N"
         86 -> "V"
-        71 -> "G"
+        87 -> "W"
         65 -> "A"
         68 -> "D"
         38 -> "UPARROW"
@@ -1051,7 +1051,7 @@ class AudioVisualizer(
                                 'Y' -> handleKey("Y")
                                 'N' -> handleKey("N")
                                 'V' -> handleKey("V")
-                                'G' -> handleKey("G")
+                                'W' -> handleKey("W")
                                 'A' -> handleKey("A")
                                 'D' -> handleKey("D")
                                 '+' -> handleKey("ADD")

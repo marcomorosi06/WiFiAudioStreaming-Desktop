@@ -9,29 +9,18 @@
  * https://joinup.ec.europa.eu/software/page/eupl
  */
 
-import java.io.File
-
+/**
+ * The options the parser accepts are the ones in the tables of CliGrammar:
+ * the help must document exactly those, no more and no fewer.
+ */
 object CliHelpCoverage {
 
-    val INTERNAL: Set<String> = setOf("--", "--cli-no-args", "--fred")
+    val INTERNAL: Set<String> = setOf("--cli-no-args", "--fred")
 
-    private val OPTION = Regex("\"(--[a-z0-9][a-z0-9-]*)\"")
+    fun parserTokens(): Set<String> = CliGrammar.allOptionNames() - INTERNAL
 
-    fun parserTokens(source: File): Set<String> {
-        if (!source.isFile) return emptySet()
-        val body = source.readText()
-        val start = body.indexOf("fun parse(")
-        val end = body.indexOf("fun printHelp(")
-        val scope = if (start in 0 until end) body.substring(start, end) else body
-        return OPTION.findAll(scope).map { it.groupValues[1] }.toSet() - INTERNAL
-    }
+    fun missingTokens(): Set<String> = parserTokens() - CliHelpModel.allTokens()
 
-    fun missingTokens(source: File = File("src/main/kotlin/CliArgs.kt")): Set<String> =
-        parserTokens(source) - CliHelpModel.allTokens()
-
-    fun staleTokens(source: File = File("src/main/kotlin/CliArgs.kt")): Set<String> {
-        val known = parserTokens(source)
-        if (known.isEmpty()) return emptySet()
-        return CliHelpModel.allTokens().filter { it.startsWith("--") && it !in known }.toSet()
-    }
+    fun staleTokens(): Set<String> =
+        CliHelpModel.allTokens().filter { it.startsWith("-") && it !in parserTokens() }.toSet()
 }

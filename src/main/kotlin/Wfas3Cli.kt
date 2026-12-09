@@ -23,7 +23,7 @@ import wfas3.Wfas3ClientState
 import wfas3.Wfas3PairInfo
 import javax.sound.sampled.Mixer
 
-/** The verbs of 'wfas v3 ...'. Each one runs and ends; none keeps a stream open. */
+/** The WFAS v3 commands (wfas pair, invite, pairings, ...). Each one runs and ends; none keeps a stream open. */
 sealed class V3Command {
     object Status : V3Command()
     /** Client side: pair with a server, with its code (null: ask for it) or, with --pin, its PIN. */
@@ -41,8 +41,8 @@ sealed class V3Command {
 }
 
 /**
- * WFAS v3 on the command line: the 'wfas v3' verbs, the pairing prompts of
- * 'wfas --server', and the client session of 'wfas --client'.
+ * WFAS v3 on the command line: the pairing commands, the pairing prompts of
+ * 'wfas server', and the client session of 'wfas client'.
  *
  * Everything here goes through [Wfas3Desktop], like the window does: one
  * engine, one copy of the records, the same rules. Messages say what
@@ -65,13 +65,22 @@ object Wfas3Cli {
     // what happens on the way is an object with "event".
     private fun json(vararg pairs: kotlin.Pair<String, Any?>) = CliJson.line(*pairs)
 
-    /** The result object of 'wfas v3 <verb>'. */
+    /** The command a verb is typed as, for the "command" field of the JSON. */
+    private fun commandOf(verb: String): String = when (verb) {
+        "status" -> "pairings"
+        "remove" -> "unpair"
+        "reset" -> "reset-keys"
+        "use" -> "protocol"
+        else -> verb
+    }
+
+    /** The result object of a WFAS v3 command. */
     private fun result(verb: String, vararg pairs: kotlin.Pair<String, Any?>) =
-        CliJson.line("command" to "v3 $verb", "schema" to CliJson.SCHEMA, *pairs)
+        CliJson.line("command" to commandOf(verb), "schema" to CliJson.SCHEMA, *pairs)
 
     /** An error result: a stable [error] code for scripts, a [message] for people, the exit code. */
     private fun failure(verb: String, error: String, message: String, exit: Int, vararg extra: kotlin.Pair<String, Any?>): Int {
-        CliJson.line("command" to "v3 $verb", "schema" to CliJson.SCHEMA, "status" to "error",
+        CliJson.line("command" to commandOf(verb), "schema" to CliJson.SCHEMA, "status" to "error",
             "error" to error, "message" to message, "exit" to exit, *extra)
         return exit
     }
@@ -79,7 +88,7 @@ object Wfas3Cli {
     // -- protocol of this run ---------------------------------------------------------
 
     /**
-     * '--legacy-v2' makes this run use WFAS v2 without touching the saved
+     * '--v2' makes this run use WFAS v2 without touching the saved
      * setting. Said once, plainly, so the choice is a known one.
      */
     fun applyRunOverride(args: CliArgs) {
@@ -101,15 +110,14 @@ object Wfas3Cli {
         if (args.json) json("event" to "legacy_v2_server", "message" to m) else note(yellow("i") + " " + m)
     }
 
-    /** The v2-only options given to a v3 server or client, to mention once. */
-    private fun v2OnlyOptions(args: CliArgs): List<String> = buildList {
-        if (args.authMode != "OFF") add("--auth-mode")
-        if (args.authKey.isNotEmpty()) add("--auth-key")
-        if (args.encrypt) add("--encrypt")
-        if (args.qr) add("--qr")
-        if (args.port != 9090) add("--port")
-        if (args.micPort != 9092) add("--mic-port")
-    }
+    /**
+     * The v2-only options written on the command line of a v3 server or
+     * client, to mention once. Only what was typed: the saved settings fill
+     * the same fields for a v2 run, and are not the user's doing here.
+     */
+    private fun v2OnlyOptions(args: CliArgs): List<String> =
+        listOf("--auth-mode", "--auth-key", "--auth-key-file", "--ask-timeout", "--encrypt", "--qr",
+            "--port", "--mic-port", "--persist", "--ipv4", "--ipv6").filter { args.given(it) }
 
     // -- 'wfas v3 ...' ----------------------------------------------------------------
 
@@ -151,7 +159,7 @@ object Wfas3Cli {
         wfas3.Wfas3Failure.NETWORK, null -> "network"
     }
 
-    private fun doctorHint(): String = dim("  (more with: wfas v3 doctor)")
+    private fun doctorHint(): String = dim("  (more with: wfas doctor)")
 
     /** The v3 stream settings in use, as a map for JSON and a line for people. */
     private fun streamSettings(app: AppSettings): Map<String, Any?> = mapOf(
@@ -200,7 +208,7 @@ object Wfas3Cli {
         if (v3) println("  " + bold("WFAS v3") + "  " + green("active") + dim("  (default protocol)"))
         else {
             println("  " + bold("WFAS v2") + "  " + yellow("active") + dim("  (legacy protocol)"))
-            println("  " + dim("Switch back to WFAS v3 with: wfas v3 use v3"))
+            println("  " + dim("Switch back to WFAS v3 with: wfas protocol v3"))
         }
         println("  ${dim("Device name")}  ${Wfas3Settings.deviceName(app)}")
         if (protection.isNotBlank()) println("  ${dim("Keys")}         kept in ${keysText(protection)}")
@@ -210,8 +218,8 @@ object Wfas3Cli {
         printPairs(pairs, app.v3LastPair)
         println()
         if (pairs.isEmpty()) {
-            println("  " + dim("To pair: on the server run 'wfas --server' and press p, or use the app;"))
-            println("  " + dim("then here: wfas v3 pair   (it asks for the code, which then stays out of the shell history)"))
+            println("  " + dim("To pair: on the server run 'wfas server' and press p, or use the app;"))
+            println("  " + dim("then here: wfas pair   (it asks for the code, which then stays out of the shell history)"))
             println()
         }
         return ExitCode.OK
@@ -230,10 +238,25 @@ object Wfas3Cli {
         }
     }
 
-    /** A pairing by number (as 'status' shows it) or by name (exact, then unique prefix). */
+    /**
+     * The pairing 'wfas gui client [server]' plays: the named one (#n or a
+     * name), else the one played last, else the only one. Null: none fits.
+     */
+    fun pairForGui(target: String?, app: AppSettings): Wfas3PairInfo? {
+        val pairs = Wfas3Desktop.pairs.value.filterNot { it.suspect }
+        if (target != null) return findPair(target, pairs)
+        return pairs.firstOrNull { it.slot == app.v3LastPair } ?: pairs.singleOrNull()
+    }
+
+    /**
+     * A pairing by #n (as 'wfas pairings' shows it) or by name (exact, then
+     * unique prefix). A bare number is a name, as anywhere else in wfas: a
+     * device may well be called "2".
+     */
     private fun findPair(target: String, pairs: List<Wfas3PairInfo>): Wfas3PairInfo? {
-        val t = target.trim().removePrefix("#")
-        t.toIntOrNull()?.let { n -> pairs.firstOrNull { it.slot + 1 == n }?.let { return it } }
+        val raw = target.trim()
+        if (raw.startsWith("#")) return raw.drop(1).toIntOrNull()?.let { n -> pairs.firstOrNull { it.slot + 1 == n } }
+        val t = raw
         pairs.firstOrNull { it.name.equals(t, ignoreCase = true) }?.let { return it }
         val prefix = pairs.filter { it.name.startsWith(t, ignoreCase = true) }
         return prefix.singleOrNull()
@@ -243,10 +266,11 @@ object Wfas3Cli {
         if (!engineOrExplain(app, args, "remove")) return ExitCode.RESOURCE_ERROR
         val p = findPair(target, Wfas3Desktop.pairs.value)
         if (p == null) {
-            if (args.json) failure("remove", "not_found", "No pairing matches '$target'.", ExitCode.NOT_FOUND,
+            val hint = if (target.trim().all { it.isDigit() }) " For the pairing number $target write #$target." else ""
+            if (args.json) failure("remove", "not_found", "No pairing matches '$target'.$hint", ExitCode.NOT_FOUND,
                 "target" to target, "pairs" to Wfas3Desktop.pairs.value.map { pairJson(it, app) })
             else {
-                note(red("!") + " No pairing matches '$target'. These are the pairings of this device:")
+                note(red("!") + " No pairing matches '$target'.$hint These are the pairings of this device:")
                 printPairs(Wfas3Desktop.pairs.value)
             }
             return ExitCode.NOT_FOUND
@@ -294,7 +318,7 @@ object Wfas3Cli {
             println("  weaker than WFAS v3, and it cannot check as well who connects. It is kept for")
             println("  devices that do not have WFAS v3 yet; staying on WFAS v3 is the better choice.")
             println("  While WFAS v2 is on, WFAS v3 is off; your v3 pairings stay saved for later.")
-            println("  For a single session, '--legacy-v2' does the same without changing the setting.")
+            println("  For a single session, '--v2' does the same without changing the setting.")
             println()
         }
         if (!confirm("Switch to WFAS v2?", args)) {
@@ -304,7 +328,7 @@ object Wfas3Cli {
         }
         SettingsRepository.saveSettings(settings.copy(app = app.copy(wfasProtocol = Wfas3Settings.PROTOCOL_V2)))
         if (args.json) result("use", "status" to "ok", "protocol" to "v2")
-        else say("  WFAS v2 is on. Switch back any time with: wfas v3 use v3", args)
+        else say("  WFAS v2 is on. Switch back any time with: wfas protocol v3", args)
         return ExitCode.OK
     }
 
@@ -331,7 +355,7 @@ object Wfas3Cli {
      */
     private fun find(app: AppSettings, args: CliArgs): Int {
         if (!Wfas3Settings.isV3(app)) {
-            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas v3 use v3"
+            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas protocol v3"
             if (args.json) return failure("find", "v3_off", m, ExitCode.USAGE_ERROR)
             note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
@@ -339,7 +363,7 @@ object Wfas3Cli {
         if (!engineOrExplain(app, args, "find")) return ExitCode.RESOURCE_ERROR
         val pairs = Wfas3Desktop.pairs.value
         if (pairs.isEmpty()) {
-            val m = "This device has no WFAS v3 pairing yet: pair one first ('wfas v3 pair')."
+            val m = "This device has no WFAS v3 pairing yet: pair one first ('wfas pair')."
             if (args.json) return failure("find", "no_pairs", m, ExitCode.NOT_FOUND)
             note(yellow("i") + " " + m)
             return ExitCode.NOT_FOUND
@@ -379,8 +403,8 @@ object Wfas3Cli {
             }
             println()
             if (found.isEmpty()) {
-                println("  " + dim("None answered. Check that a server is running ('wfas --server' or the app), that it is"))
-                println("  " + dim("on this network, and that the firewall lets UDP ${W3.UDP_PORT} in ('wfas v3 doctor' checks it)."))
+                println("  " + dim("None answered. Check that a server is running ('wfas server' or the app), that it is"))
+                println("  " + dim("on this network, and that the firewall lets UDP ${W3.UDP_PORT} in ('wfas doctor' checks it)."))
                 println()
             }
         }
@@ -399,7 +423,7 @@ object Wfas3Cli {
         val checks = mutableListOf<Check>()
         val v3 = Wfas3Settings.isV3(app)
         checks += if (v3) Check("protocol", "ok", "WFAS v3 is the protocol of this device.")
-        else Check("protocol", "warn", "WFAS v2, the legacy protocol, is on: WFAS v3 is off.", "wfas v3 use v3")
+        else Check("protocol", "warn", "WFAS v2, the legacy protocol, is on: WFAS v3 is off.", "wfas protocol v3")
 
         // The loader is installed by the engine itself; installing it again is harmless.
         Wfas3NativeLoader.install()
@@ -416,15 +440,15 @@ object Wfas3Cli {
                 val protection = Wfas3Desktop.protection.value
                 checks += if (protection == Wfas3FileStore.PROTECTION_FILE)
                     Check("keys", "warn", "The keys are kept in a file readable by this account only: no system credential store was found.",
-                        "On Linux, install and unlock a Secret Service keyring (GNOME Keyring, KWallet), then run any 'wfas v3' command.")
+                        "On Linux, install and unlock a Secret Service keyring (GNOME Keyring, KWallet), then run 'wfas pairings'.")
                 else Check("keys", "ok", "The keys are kept in " + keysText(protection) + ".")
                 val pairs = Wfas3Desktop.pairs.value
                 val paused = pairs.filter { it.suspect }
                 checks += when {
-                    pairs.isEmpty() -> Check("pairings", "info", "No pairing yet.", "wfas v3 pair   (or 'wfas v3 invite' on a server)")
+                    pairs.isEmpty() -> Check("pairings", "info", "No pairing yet.", "wfas pair   (or 'wfas invite' on a server)")
                     paused.isNotEmpty() -> Check("pairings", "warn",
                         "Paused as a precaution: " + paused.joinToString { it.name } + ". Their keys were used elsewhere, or the data was restored from an older copy.",
-                        "Pair them again; then 'wfas v3 remove' the old pairing.")
+                        "Pair them again; then 'wfas unpair' the old pairing.")
                     else -> Check("pairings", "ok", "${pairs.size} pairing" + (if (pairs.size == 1) "" else "s") + ", none paused.")
                 }
             } else {
@@ -527,7 +551,7 @@ object Wfas3Cli {
             println("  " + bold("Pairing code") + dim("  valid for ${WINDOW_SECONDS}s, for one device"))
             println("        " + bold(w.text))
             println()
-            println("  " + dim("Scan the QR code with the app, or on another computer run: wfas v3 pair   (it asks for the code)"))
+            println("  " + dim("Scan the QR code with the app, or on another computer run: wfas pair   (it asks for the code)"))
             println("  " + dim("Keep the code to yourself: whoever has it can pair while the window is open."))
         }
         if (!ask) println("  " + dim("The code is enough to pair: no confirmation is asked here."))
@@ -604,7 +628,7 @@ object Wfas3Cli {
     private fun invite(app: AppSettings, args: CliArgs): Int {
         val VERB = "invite"
         if (!Wfas3Settings.isV3(app) || args.legacyV2) {
-            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas v3 use v3"
+            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas protocol v3"
             if (args.json) failure(VERB, "v3_off", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
         }
@@ -633,7 +657,7 @@ object Wfas3Cli {
         Wfas3Desktop.closeWindow()
         if (!paired) {
             if (args.json) failure("invite", "window_expired", "The window closed without a pairing.", ExitCode.NOT_FOUND)
-            else say("  The window closed without a pairing. Run 'wfas v3 invite' again for a new code.", args)
+            else say("  The window closed without a pairing. Run 'wfas invite' again for a new code.", args)
             return ExitCode.NOT_FOUND
         }
         if (args.json) result("invite", "status" to "ok", "paired" to pairedName)
@@ -654,7 +678,7 @@ object Wfas3Cli {
     private fun pair(cmd: V3Command.Pair, app: AppSettings, args: CliArgs): Int {
         val VERB = "pair"
         if (!Wfas3Settings.isV3(app) || args.legacyV2) {
-            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas v3 use v3"
+            val m = "WFAS v3 is off on this device (WFAS v2, legacy, is on). Turn it back on with: wfas protocol v3"
             if (args.json) failure(VERB, "v3_off", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return ExitCode.USAGE_ERROR
         }
@@ -687,7 +711,7 @@ object Wfas3Cli {
                     else {
                         println()
                         println("  " + green("+") + "  Paired with ${bold(p.name)}.")
-                        println("  " + dim("Connect with: wfas --client --connect \"${p.name}\""))
+                        println("  " + dim("Connect with: wfas client \"${p.name}\""))
                         println()
                     }
                     return ExitCode.OK
@@ -716,8 +740,8 @@ object Wfas3Cli {
             else readSecret("  Code shown on the server: ")
         })?.trim().orEmpty()
         if (code.isEmpty()) {
-            val m = "No code given. Usage: wfas v3 pair   (asks for the code), 'echo CODE | wfas v3 pair -', " +
-                "or 'wfas v3 pair --pin'"
+            val m = "No code given. Usage: wfas pair   (asks for the code), 'echo CODE | wfas pair -', " +
+                "or 'wfas pair --pin'"
             if (args.json) failure("pair", "no_code", m, ExitCode.USAGE_ERROR) else note(yellow("i") + " " + m)
             return false
         }
@@ -730,7 +754,7 @@ object Wfas3Cli {
         if (given != null && !fromStdin && !args.json && ConsoleInput.hasTty) {
             // A code on the command line is in the shell history and, while
             // this runs, in the process list of every user of this computer.
-            println("  " + dim("Next time run 'wfas v3 pair' without the code: it is asked here and stays out of the shell history."))
+            println("  " + dim("Next time run 'wfas pair' without the code: it is asked here and stays out of the shell history."))
         }
         say("  Pairing...", args)
         return Wfas3Desktop.pairWithCode(app, code, guest = false, mic = args.mic)
@@ -743,7 +767,7 @@ object Wfas3Cli {
             return false
         }
         if (!Wfas3Desktop.startPinSearch(app)) { note(red("!") + " " + Wfas3Desktop.failureText()); return false }
-        println("  Looking for servers with an open PIN window" + dim(" (open one on the server: press n in 'wfas --server', or use the app)"))
+        println("  Looking for servers with an open PIN window" + dim(" (open one on the server: press n in 'wfas server', or use the app)"))
         val end = System.currentTimeMillis() + 15_000L
         var list: List<Wfas3Beacon> = emptyList()
         while (System.currentTimeMillis() < end) {
@@ -781,7 +805,7 @@ object Wfas3Cli {
     // -- 'wfas --server' with WFAS v3 -------------------------------------------------
 
     /**
-     * The stream options of 'wfas --server' (--codec, --opus-kbps,
+     * The stream options of 'wfas server' (--codec, --opus-kbps,
      * --opus-frame, --sync, --latency) for this run only: applied over the
      * saved settings, never saved. Called once the engine is up.
      */
@@ -818,7 +842,7 @@ object Wfas3Cli {
         if (unused.isNotEmpty()) {
             val m = "WFAS v3 is active, so ${unused.joinToString(", ")} " +
                 (if (unused.size == 1) "does" else "do") + " not apply: only paired devices connect, and audio is always encrypted. " +
-                "For the legacy protocol, add --legacy-v2."
+                "For the legacy protocol, add --v2."
             if (args.json) json("event" to "notice", "message" to m) else note(yellow("i") + " " + m)
         }
         val run = Wfas3Desktop.appSettings
@@ -862,7 +886,7 @@ object Wfas3Cli {
                     say("  Pairing window closed.", args)
                 }
             }
-            "i", "info", "stats" -> printServerStats(args)
+            "s", "stats" -> printServerStats(args)
             "l", "list", "peers" -> {
                 val peers = Wfas3Desktop.peers.value
                 if (args.json) {
@@ -912,7 +936,7 @@ object Wfas3Cli {
 
     fun serverCommandsHint(args: CliArgs): String =
         "  Commands: q=stop, v <0-100>=volume, p=pair with a code, n=pair with a PIN, c=close pairing, " +
-            "l=connected devices, i=session statistics"
+            "s=session statistics, l=connected devices"
 
     // -- statistics -------------------------------------------------------------------
 
@@ -990,8 +1014,8 @@ object Wfas3Cli {
     // -- 'wfas --client' with WFAS v3 -------------------------------------------------
 
     private fun noPairsHelp(args: CliArgs) {
-        val m = "This device has no WFAS v3 pairing yet. On the server press p in 'wfas --server' (or use the app), " +
-            "then run: wfas v3 pair (it asks for the code). A server that only has WFAS v2 is reached with --legacy-v2."
+        val m = "This device has no WFAS v3 pairing yet. On the server press p in 'wfas server' (or use the app), " +
+            "then run: wfas pair (it asks for the code). A server that only has WFAS v2 is reached with --v2."
         if (args.json) json("event" to "no_pairs", "message" to m) else note(yellow("i") + " " + m)
     }
 
@@ -1011,13 +1035,20 @@ object Wfas3Cli {
         if (target != null && target.trim().equals("last", ignoreCase = true) &&
             pairs.none { it.name.equals("last", ignoreCase = true) }) {
             pairs.firstOrNull { it.slot == app.v3LastPair }?.let { return it to null }
-            val m = "No server was played yet from this device: name one with --connect <name|number>."
+            val m = "No server was played yet from this device: name one, as in 'wfas client <name>' or 'wfas client #n'."
             if (args.json) json("event" to "error", "error" to "no_last_pair", "message" to m) else note(yellow("i") + " " + m)
             printPairs(Wfas3Desktop.pairs.value, app.v3LastPair)
             return null
         }
         if (target != null) {
             findPair(target, pairs)?.let { return it to null }
+            // "2" would resolve as the address 0.0.0.2: say what was meant.
+            if (target.trim().all { it.isDigit() }) {
+                val m = "No paired server is named '$target'. For the pairing number $target write #$target."
+                if (args.json) json("event" to "error", "error" to "not_found", "message" to m) else note(yellow("i") + " " + m)
+                printPairs(Wfas3Desktop.pairs.value)
+                return null
+            }
             val ip = runCatching { java.net.InetAddress.getByName(target.removePrefix("[").substringBefore("]")) }.getOrNull()
             if (ip == null) {
                 note(yellow("i") + " '$target' is neither a paired server nor an address. Paired servers:")
@@ -1032,7 +1063,7 @@ object Wfas3Cli {
             val p = pairs.firstOrNull { it.slot in here } ?: pairs.firstOrNull { it.slot in found.keys }
             if (p == null) {
                 note(yellow("i") + " None of the paired servers answered at ${ip.hostAddress}. If that server has only " +
-                    "WFAS v2, add --legacy-v2; otherwise check that it is running.")
+                    "WFAS v2, add --v2; otherwise check that it is running.")
                 return null
             }
             return p to (found[p.slot] ?: at)
@@ -1044,13 +1075,13 @@ object Wfas3Cli {
         val live = pairs.filter { it.slot in found.keys }
         if (live.size == 1) return live[0] to found[live[0].slot]
         if (live.isEmpty()) {
-            note(yellow("i") + " None of the paired servers answered. Check that one is running, or name it: --connect <name>")
+            note(yellow("i") + " None of the paired servers answered. Check that one is running, or name it: wfas client <name>")
             printPairs(pairs)
             return null
         }
         if (args.json || !ConsoleInput.hasTty) {
             if (args.json) json("event" to "choose_server", "servers" to live.map { it.name })
-            else note(yellow("i") + " Several paired servers answered: choose one with --connect <name>.")
+            else note(yellow("i") + " Several paired servers answered: choose one: wfas client <name>.")
             return null
         }
         println()
@@ -1182,7 +1213,7 @@ object Wfas3Cli {
             Wfas3Desktop.notices.value.forEach { n ->
                 val m = when (n) {
                     is Wfas3Desktop.Notice.MicRefused -> "The server does not allow the microphone of this device: the audio continues without it."
-                    is Wfas3Desktop.Notice.ForgetAsked -> "${n.name} removed this pairing. Remove it here too with: wfas v3 remove \"${n.name}\""
+                    is Wfas3Desktop.Notice.ForgetAsked -> "${n.name} removed this pairing. Remove it here too with: wfas unpair \"${n.name}\""
                     is Wfas3Desktop.Notice.Suspect -> "The pairing with ${n.name} is paused as a precaution. Pair it again to continue."
                     is Wfas3Desktop.Notice.Storage -> Wfas3Desktop.failureText()
                 }

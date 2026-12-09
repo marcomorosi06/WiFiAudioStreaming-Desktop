@@ -33,10 +33,10 @@ Windows has no installer: the release offers the portable .zip.
 
 ### Versions
 
-`appVersion` in `build.gradle.kts` (5.3.0) is the number the installers
+`appVersion` in `build.gradle.kts` (6.0.0) is the number the installers
 carry. It was moved 4 majors ahead in the past, and an installer upgrades
 only to a higher number, so it stays there. The version of the program is
-`displayVersion`, the same number with the major 4 lower (**1.3.0**): the app,
+`displayVersion`, the same number with the major 4 lower (**2.0.0**): the app,
 `CHANGELOG.md` (`## <version> - <date>`), `Changelog.kt` and the tag
 (`v<version>`) all use it, and the release workflow checks that they agree.
 

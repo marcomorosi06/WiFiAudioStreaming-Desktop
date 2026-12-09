@@ -138,7 +138,7 @@ private fun findPidOnPort(port: Int): Int? {
     } catch (_: Exception) { null }
 }
 
-private fun assertPortFree(port: Int, label: String, args: CliArgs) {
+private fun assertPortFree(port: Int, label: String, flag: String, args: CliArgs) {
     val check = checkPort(port)
     if (!check.available) {
         val pidInfo = check.pid?.let { " (PID $it)" } ?: ""
@@ -147,7 +147,7 @@ private fun assertPortFree(port: Int, label: String, args: CliArgs) {
             jsonLine("error" to "port_in_use", "port" to port, "pid" to check.pid, "label" to label)
         } else {
             err(red("!") + " $label port $port is already in use$pidInfo.")
-            err("  Try: wfas --mode ${args.runMode.name.lowercase().removePrefix("cli_")} --${label.lowercase().replace(' ', '-')}-port $suggestion")
+            err("  Try another port: $flag $suggestion")
         }
         kotlin.system.exitProcess(ExitCode.RESOURCE_ERROR)
     }
@@ -224,19 +224,6 @@ private fun buildSdp(args: CliArgs, serverIp: String, audio: AudioSettings_V1): 
     }
 }
 
-private fun printSdp(args: CliArgs, serverIp: String, audio: AudioSettings_V1) {
-    val sdp = buildSdp(args, serverIp, audio)
-    println(sdp)
-    if (args.sdpOut != null) {
-        try {
-            File(args.sdpOut).writeText(sdp)
-            if (!args.quiet) err(dim("  SDP written to ${args.sdpOut}"))
-        } catch (e: Exception) {
-            err(red("!") + " Could not write SDP to ${args.sdpOut}: ${e.message}")
-        }
-    }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Device resolution
 // ─────────────────────────────────────────────────────────────────────────────
@@ -306,6 +293,9 @@ private fun resolveAuthKey(args: CliArgs, settings: AllSettings): CliArgs {
     if (args.authKey.isNotBlank()) return args
     // --qr la chiave se la fabbrica da solo, e 'control' la risolve per conto suo.
     if (args.qr || args.controlCmd != null) return args
+    // A WFAS v3 run ignores the v2 key (and says so): no reason to ask for one.
+    // A v2 invite link joined with 'wfas v2 join' carries its own key.
+    if (Wfas3Settings.isV3(settings.app) && !args.legacyV2) return args
 
     val key = System.getenv(SettingsRepository.ENV_AUTH_KEY)?.takeIf { it.isNotBlank() }
         ?: settings.app.authKey.takeIf { it.isNotBlank() }
@@ -394,14 +384,23 @@ private fun maybeNotifyUpdate(args: CliArgs) {
     val r = UpdateChecker.check(timeoutMs = 2500)
     if (r is UpdateChecker.Result.Available) {
         println(yellow("→ ") + "Update available: v${r.latest} (you have v${r.current})  ${dim(r.url)}")
-        println(dim("  Disable this with: wfas --auto-check-update off"))
+        println(dim("  Disable this with: wfas config set app.autoCheckUpdate off"))
     }
 }
 
 fun runCli(rawArgs: CliArgs) {
     AppDebug.enabled = rawArgs.debug
     val stored = SettingsRepository.loadSettings()
-    val args = resolveAuthKey(rawArgs, stored)
+    // The saved settings, as the window uses them; an option on the command
+    // line wins. With --no-config 'stored' is the defaults (SettingsRepository).
+    val fromFile = CliSavedSettings.apply(rawArgs, stored)
+    // The descriptor describes the RTP stream: without RTP (from the command
+    // line or the settings) there is nothing to describe.
+    if (fromFile.runMode == RunMode.CLI_SERVER && (fromFile.sdp || fromFile.sdpOut != null) && !fromFile.rtp) {
+        err(red("!") + " --sdp and --sdp-out describe the RTP stream: add --rtp.")
+        kotlin.system.exitProcess(ExitCode.USAGE_ERROR)
+    }
+    val args = resolveAuthKey(fromFile, stored)
     val settings = args.latency
         ?.let { stored.copy(audio = stored.audio.copy(latencyMs = it)) }
         ?: stored
@@ -428,13 +427,6 @@ fun runCli(rawArgs: CliArgs) {
     if (args.controlCmd != null) {
         IpcClient.send(args.controlCmd, args)
         return
-    }
-
-    if (args.sdp && args.runMode != RunMode.CLI_SERVER) {
-        val tmpSdp = File(System.getProperty("java.io.tmpdir"), "stream.sdp")
-        if (tmpSdp.exists()) { println(tmpSdp.readText()); return }
-        err(red("!") + " No running server found. Start a server with --rtp first.")
-        kotlin.system.exitProcess(1)
     }
 
     Runtime.getRuntime().addShutdownHook(Thread {
@@ -554,6 +546,13 @@ private fun handleServerConsoleCommand(
 ) {
     val line = raw.trim()
     if (line.isEmpty()) return
+    // l lists who is listening: the paired devices of WFAS v3 and, when it
+    // runs, the clients of the Snapcast server.
+    if (line.equals("l", ignoreCase = true) || line.equals("list", ignoreCase = true)) {
+        if (Wfas3Desktop.v3Enabled) Wfas3Cli.serverCommand(line, args)
+        if (args.snapcast) printSnapcastClients(args)
+        return
+    }
     if (Wfas3Desktop.v3Enabled && Wfas3Cli.serverCommand(line, args)) return
     when {
         line.equals("q", ignoreCase = true) ||
@@ -572,8 +571,6 @@ private fun handleServerConsoleCommand(
                 line.equals("qr", ignoreCase = true) -> PairCli.serverInvite(args)
         line.equals("r", ignoreCase = true) ||
                 line.equals("rekey", ignoreCase = true) -> PairCli.serverInvite(args, forceNewKey = true)
-        line.equals("s", ignoreCase = true) ||
-                line.equals("snapcast", ignoreCase = true) -> printSnapcastClients(args)
     }
 }
 
@@ -585,21 +582,21 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         // The UDP port itself is checked when it opens; the engine says why if it cannot.
         if (Wfas3Desktop.ensure(settings.app) == null) {
             if (args.json) jsonLine("event" to "error", "message" to Wfas3Desktop.failureText(), "exit" to ExitCode.RESOURCE_ERROR)
-            else err(red("!") + " " + Wfas3Desktop.failureText() + dim("  (more with: wfas v3 doctor)"))
+            else err(red("!") + " " + Wfas3Desktop.failureText() + dim("  (more with: wfas doctor)"))
             kotlin.system.exitProcess(ExitCode.RESOURCE_ERROR)
         }
         // --codec, --opus-kbps, --opus-frame, --sync, --latency: this run only.
         Wfas3Cli.applyServerFlags(args)
     } else {
         Wfas3Cli.v3OnlyOptionsNote(args)
-        assertPortFree(args.port,    "streaming", args)
-        assertPortFree(args.micPort, "mic",       args)
+        assertPortFree(args.port,    "streaming", "--port",     args)
+        assertPortFree(args.micPort, "mic",       "--mic-port", args)
     }
-    if (args.rtp)  assertPortFree(args.rtpPort,  "RTP",  args)
-    if (args.http) assertPortFree(args.httpPort,  "HTTP", args)
+    if (args.rtp)  assertPortFree(args.rtpPort,  "RTP",  "--rtp-port",  args)
+    if (args.http) assertPortFree(args.httpPort,  "HTTP", "--http-port", args)
     if (args.snapcast) {
-        assertPortFree(args.snapcastPort, "Snapcast stream", args)
-        assertPortFree(args.snapcastControlPort, "Snapcast control", args)
+        assertPortFree(args.snapcastPort, "Snapcast stream", "--snapcast-port", args)
+        assertPortFree(args.snapcastControlPort, "Snapcast control", "--snapcast-control-port", args)
     }
 
     val audio = settings.audio
@@ -616,8 +613,13 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         safariMode = args.httpSafari
     )
 
-    val micMixInput    = if (args.mic && args.micRouting == MicRoutingMode.MIX_INTO_STREAM) resolveInputDevice(args.micInput) else null
-    val micVirtualOut  = if (args.mic && args.micRouting == MicRoutingMode.VIRTUAL_MIC)     resolveOutputDevice(null)        else null
+    // A server takes the microphone of its clients when --mic-routing (or the
+    // saved setting) says how: mix it into the stream, or a virtual device.
+    // This computer's own microphone joins the mix only when it is named:
+    // capturing a microphone nobody asked for is not a default.
+    val micMixInput    = if (args.micRouting == MicRoutingMode.MIX_INTO_STREAM && args.micInput != null)
+        resolveInputDevice(args.micInput) else null
+    val micVirtualOut  = if (args.micRouting == MicRoutingMode.VIRTUAL_MIC)     resolveOutputDevice(null)        else null
 
     val serverIp = NetworkHandler_v1.getLocalIpAddress()
 
@@ -655,7 +657,8 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         if (args.snapcast) {
             out("  ${dim("Snapcast")} stream ${args.snapcastPort}, control ${args.snapcastControlPort}, codec ${args.snapcastCodec}", args)
         }
-        if (args.mic)  out("  ${dim("Mic")}     ${args.micRouting.name.lowercase().replace('_', '-')}", args)
+        if (args.micRouting != MicRoutingMode.OFF) out("  ${dim("Mic")}     ${args.micRouting.name.lowercase().replace('_', '-')}", args)
+        if (args.multicastImplied) out("  ${dim("Multicast")} ${dim("on: RTP, HTTP, DLNA and Snapcast are served from the multicast path")}", args)
         if (!muteRender) out("  ${dim("Speakers")} ${green("kept on")} ${dim("(local playback is not muted)")}", args)
         // A v3 server serves every paired device until it is stopped.
         if (persist && !v3) out(
@@ -669,9 +672,9 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         out("", args)
         out(
             dim(
-                if (v3) Wfas3Cli.serverCommandsHint(args) + (if (args.snapcast) ", s=snapcast clients" else "")
+                if (v3) Wfas3Cli.serverCommandsHint(args) + (if (args.snapcast) " and Snapcast clients" else "")
                 else "  Commands: q=stop, v <0-100>=volume" +
-                        (if (args.snapcast) ", s=snapcast clients" else "") +
+                        (if (args.snapcast) ", l=Snapcast clients" else "") +
                         (if (args.qr) ", p=new invite, r=new key" else "")
             ),
             args
@@ -736,7 +739,7 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         port           = args.port,
         isMulticast    = args.multicast,
         capabilities   = capabilities,
-        micRoutingMode = if (args.mic) args.micRouting else MicRoutingMode.OFF,
+        micRoutingMode = args.micRouting,
         micOutputMixerInfo = micVirtualOut,
         micPort        = args.micPort,
         rtpPort        = args.rtpPort,
@@ -789,7 +792,7 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     }
 
     if (args.qr && viz != null && !args.json && !v3) {
-        err(yellow("!") + " --qr and --viz share the terminal: run 'wfas pair invite' elsewhere for the code.")
+        err(yellow("!") + " --qr and --viz share the terminal: run 'wfas v2 invite' elsewhere for the code.")
     }
     if (args.qr && viz == null && !v3) {
         if (args.multicast) {
@@ -806,25 +809,22 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     if (args.debug && !args.viz && !args.json)
         DebugHud.start(sending = true, peer = "$serverIp:${args.port}")
 
-    if (args.rtp && (args.sdp || args.sdpOut != null)) {
+    if (args.rtp) {
         delay(300)
+        val sdp = buildSdp(args, serverIp, audio)
+        // The copy in the temp folder is what 'wfas --sdp' prints from another
+        // terminal; it goes away with this server, so it never describes a
+        // stream that is no longer there.
+        runCatching { ConfigPaths.sdpFile().apply { writeText(sdp); deleteOnExit() } }
         if (args.sdpOut != null) {
-            val sdp = buildSdp(args, serverIp, audio)
             try {
                 File(args.sdpOut).writeText(sdp)
-                val tmpSdp = File(System.getProperty("java.io.tmpdir"), "stream.sdp")
-                tmpSdp.writeText(sdp)
                 if (!args.quiet && !args.json) out(dim("  SDP written to ${args.sdpOut}"), args)
             } catch (e: Exception) {
                 err(red("!") + " Could not write SDP: ${e.message}")
             }
         }
-        if (args.sdp) {
-            printSdp(args, serverIp, audio)
-        } else {
-            val tmpSdp = File(System.getProperty("java.io.tmpdir"), "stream.sdp")
-            tmpSdp.writeText(buildSdp(args, serverIp, audio))
-        }
+        if (args.sdp) println(sdp)
     }
 
     if (viz != null) {
@@ -1175,7 +1175,7 @@ private suspend fun runCliDiscover(args: CliArgs) {
         out(bold("  WiFi Audio Streaming") + "  - discover mode", args)
         out("  ${dim(if (args.watch) "Scanning... (Ctrl+C to stop)" else "Scanning network (5s)...")}", args)
         if (Wfas3Desktop.v3Enabled) {
-            out("  ${dim("WFAS v3 servers do not announce themselves: 'wfas v3 status' lists the paired ones.")}", args)
+            out("  ${dim("WFAS v3 servers do not announce themselves: 'wfas pairings' lists the paired ones; 'wfas find' asks which answer.")}", args)
         }
         out("", args)
     }
@@ -1498,7 +1498,7 @@ private suspend fun runCliSnapcast(args: CliArgs, settings: AllSettings) {
         out("  ${dim("As")}       $clientName ${dim(clientId)}", args)
         out("  ${dim("Output")}   ${outputDevice?.name ?: "(not playing)"}", args)
         out("", args)
-        out(dim("  Commands: q=stop, v <0-100>=volume, m=mute, u=unmute, s=status, g=groups, l <ms>=latency"), args)
+        out(dim("  Commands: q=stop, v <0-100>=volume, m=mute, u=unmute, s=status, g=groups, o <ms>=offset"), args)
         out("", args)
     }
 
@@ -1595,7 +1595,7 @@ private suspend fun runCliSnapcast(args: CliArgs, settings: AllSettings) {
             if (me == null) {
                 if (!args.json && !args.quiet) err(
                     yellow("!") + " The control channel did not list this client, so --volume, --mute " +
-                            "and --latency could not be applied on the server."
+                            "and --offset could not be applied on the server."
                 )
                 args.volume?.let { NetworkHandler_v1.setClientVolume(it) }
             } else {
@@ -1731,12 +1731,12 @@ private suspend fun runCliSnapcast(args: CliArgs, settings: AllSettings) {
                 }
                 line.equals("m", true) || line.equals("mute", true)   -> { ExternalReceiver.onMute?.invoke(true);  if (!args.quiet && !args.json) println("  muted") }
                 line.equals("u", true) || line.equals("unmute", true) -> { ExternalReceiver.onMute?.invoke(false); if (!args.quiet && !args.json) println("  unmuted") }
-                line.matches(Regex("(?i)l(?:at(?:ency)?)?\\s+(-?\\d+)")) -> {
+                line.matches(Regex("(?i)o(?:ffset)?\\s+(-?\\d+)")) -> {
                     val ms = line.split("\\s+".toRegex()).last().toIntOrNull()
                     val me = control.status.client(clientId)
                     if (ms != null && me != null) {
                         ctrl.setClientLatency(me.id, ms.coerceIn(-2000, 2000))
-                        if (!args.quiet && !args.json) println("  latency: ${ms.coerceIn(-2000, 2000)} ms")
+                        if (!args.quiet && !args.json) println("  offset: ${ms.coerceIn(-2000, 2000)} ms")
                     } else if (!args.quiet && !args.json) {
                         println("  ${yellow("!")} the control channel does not list this client yet")
                     }

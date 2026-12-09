@@ -124,6 +124,8 @@ data class AppSettings(
     val usbLatencyMs: Int = 20,
     val usbInterface: String = "Auto",
     val linuxTray: String = LinuxTray.MODE_AUTO,
+    // How the window is drawn, GPU or CPU: see RenderApi. Applied at start.
+    val renderer: String = RenderApi.AUTO,
     val wfasMode: String = WfasPolicy.MODE_OFF_ON_USB,
     val vizEnabled: Boolean = true,
     val vizGroove: Int = 160,
@@ -300,7 +302,22 @@ object SettingsRepository {
     const val VAULT_MANUAL_KEY = "manualAuthKey"
     const val ENV_AUTH_KEY     = "WFAS_AUTH_KEY"
 
+    /**
+     * --no-config: this run reads the defaults instead of config.json and
+     * never writes it, nor the credential store. Pairings and keys of WFAS v3
+     * are not settings and are kept as they are.
+     */
+    @Volatile var defaultsOnly = false
+
     fun saveSettings(settings: AllSettings) {
+        if (defaultsOnly) {
+            // Applied for this run, never written: a run that ignores the
+            // file must not overwrite it with defaults either.
+            UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
+            WfasPolicy.configure(settings.app.wfasMode)
+            Wfas3Desktop.configure(settings.app)
+            return
+        }
         // Prima la custodia, poi il file: ConfigManager.save non scrive piu' i
         // segreti, quindi se il vault fallisce non restano comunque in chiaro.
         persistSecrets(settings)
@@ -311,6 +328,13 @@ object SettingsRepository {
     }
 
     fun loadSettings(): AllSettings {
+        if (defaultsOnly) {
+            val d = ConfigManager.DEFAULTS
+            UsbLink.configure(d.app.usbModeEnabled, d.app.usbLatencyMs, d.app.usbInterface)
+            WfasPolicy.configure(d.app.wfasMode)
+            Wfas3Desktop.configure(d.app)
+            return d
+        }
         val stored = if (ConfigManager.exists()) {
             runCatching { ConfigManager.load() }.getOrDefault(ConfigManager.DEFAULTS)
         } else {

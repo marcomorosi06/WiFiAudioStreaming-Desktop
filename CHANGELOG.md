@@ -2,10 +2,119 @@
 
 All notable changes to WiFi Audio Streaming (Desktop). Version numbers are
 plain numbers (MAJOR.MINOR.PATCH); the tag is v<version>. Release notes of
-the versions before 1.3.0 are on the GitHub releases page and in the app
+the versions before 2.0.0 are on the GitHub releases page and in the app
 (What's new).
 
-## 1.3.0 - 2026-12-07
+## 2.0.0 - 2026-12-07
+
+2.0.0 because two things stop working as before: a device with WFAS v3 (the
+new default) and one with 1.x do not talk to each other until one of them
+turns WFAS v2 back on, and the `wfas` command line has a new grammar, so
+scripts written for 1.x need the changes listed below.
+
+### Breaking changes in 2.0.0
+
+The command line is now `wfas <command> [arguments] [options]`: every option
+belongs to the command it follows, and there are no aliases. A 1.x command
+line is not run with a guess: wfas says what it is now and points here.
+
+<details>
+<summary>The command line: what changed, old to new (click to open)</summary>
+
+| 1.x | 2.0.0 |
+|---|---|
+| `wfas --server`, `--cli`, `--mode server` | `wfas server` |
+| `wfas --client`, `--mode client` | `wfas client` |
+| `wfas --connect <server>` | `wfas client <server>` |
+| `wfas --gui [--mode server\|client]` | `wfas gui [server\|client]` |
+| `wfas --mode discover` | `wfas v2 discover` (WFAS v3 servers: `wfas find`) |
+| `wfas --mode rtp`, `wfas rtp <source>` | `wfas rtp listen [source]` |
+| `wfas --mode snapcast`, `wfas snapcast <server>`, `wfas snap` | `wfas snapcast listen [server]` |
+| `wfas --viz --monitor`, `--listen` | `wfas monitor [theme]` |
+| `wfas` with no arguments and no display (it started a server) | `wfas server` (no arguments only prints a hint) |
+| `wfas v3 status` | `wfas pairings` |
+| `wfas v3 pair`, `v3 invite`, `v3 find`, `v3 doctor`, `v3 name` | `wfas pair`, `invite`, `find`, `doctor`, `name` |
+| `wfas v3 remove <n>` | `wfas unpair #n` |
+| `wfas v3 reset` | `wfas reset-keys` |
+| `wfas v3 use v3\|v2` | `wfas protocol v3\|v2` |
+| `wfas pair invite`, `regenerate`, `connect`, `inspect`, `encode`, `status`, `off`, `register`, `unregister`; `wfas qr`, `wfas inspect`, `wfas encode` (WFAS v2 QR pairing) | `wfas v2 invite`, `regenerate`, `join`, `inspect`, `encode`, `status`, `off`, `register`, `unregister` |
+| `--protocol` | `wfas v2 reference` |
+| `--licenses`, `--license`, `--credits` | `wfas licenses` |
+| `--check-update` | `wfas update` |
+| `--auto-check-update on\|off` | `wfas config set app.autoCheckUpdate on\|off` |
+| `-v` | `-V`, `--version` |
+| `--help [topic]` (interactive browser, numbers, prefixes) | `wfas help [topic\|all]`, plain text; `--help` after a command |
+| `--from-config` | gone: every run uses the saved settings; `--no-config` ignores them |
+| `--legacy-v2` | `--v2` |
+| `--no-mute-render` | `--hear-local` |
+| `--wfas-mode always\|not-on-usb\|off` | `--wifi on\|auto\|off` |
+| `--latency` of a client and of `wfas rtp` | `--buffer` |
+| `--latency` of `wfas snapcast`; `snapcast latency` | `--offset`; `snapcast offset` |
+| `--usb-latency` | `--usb-buffer` |
+| `--ip4`, `--ip6` | `-4`, `-6` (or `--ipv4`, `--ipv6`) |
+| `--no-tray` | `--tray off` |
+| `--no-native-engine` | `--legacy-engine` |
+| `--rtp-address`, `--rtp-codec`, `--rtp-rate`, `--rtp-channels`, `--rtp-payload`, `--rtp-name`, `--rtp-port` (receiving) | inside `wfas rtp`: `--address`, `--codec`, `--rate`, `--channels`, `--payload`, `--name`, `--port` |
+| `--snap-host`, `--snap-port`, `--snap-control-port`, `--snap-name`, `--snap-id` | inside `wfas snapcast`: `--host`, `--port`, `--control-port`, `--name`, `--id` |
+| `snapcast group-mute <group> on\|off` | `snapcast group-mute <group>`, `snapcast group-unmute <group>` |
+| a server with `--mic --mic-routing <m>` | `wfas server --mic-routing <m>`; this computer's microphone joins the mix only with `--mic-input <name>` |
+| `wfas firewall <ports>`, `firewall open\|enable` | `wfas firewall allow <ports>` |
+| a pairing by number: `v3 remove 2`, `--connect 2` | `#2` (a bare number is a name, everywhere) |
+| aliases (`play`, `join`, `rm`, `ls`, `tui`, `top`, `vol`, `detach`, `list-devices`, `fw`, ...) | the command names only |
+| keys of `snapcast mixer`: s, n, y, r | d (detach), e (rename), o (offset), f (refresh) |
+| `l <ms>` while listening to Snapcast | `o <ms>` |
+| keys of a server: s (Snapcast clients), i (statistics) | l (everyone listening), s (statistics) |
+| `n` in `pair invite --watch` | `p` in `wfas v2 invite --watch` |
+| `g` in the visualizer | `w` |
+| JSON `"command"` of the v3 commands (`v3 status`, ...), `"schema": 1` | the new command names (`pairings`, `unpair`, `reset-keys`, `protocol`, ...), `"schema": 2` |
+| `wfas config reset` reset at once | it asks first, or wants `--yes` |
+| `wfas control` with several instances picked one | it wants `--pid`; `wfas control list` shows them |
+
+</details>
+
+### WFAS v3, the new native protocol
+
+- WFAS v3 is the default: devices pair once (QR, code or PIN, with a 6-digit
+  code to compare) and from then on only paired devices connect; the audio
+  is always encrypted, and a v3 server does not announce itself. Guests can
+  be paired for one visit. It needs version 2.0 on both sides, so update the
+  Android app too.
+- WFAS v2 stays available as the legacy protocol for older devices: in the
+  settings, with `wfas protocol v2`, or for one run with `--v2`.
+- The USB cable works with WFAS v3.
+- Listen plays Snapcast servers and RTP streams too (`wfas snapcast`,
+  `wfas rtp` on the command line); the HTTP stream can show a QR code to
+  listen in a browser; sound presets; a new look.
+
+### Window and command line
+
+- The default colours (no custom theme colour) come from the icon: its
+  deep indigo as the main colour, its light blue as the second, in place of
+  Material's stock violet (`AppPalette.kt`).
+- GPU acceleration switch (Settings > Appearance, `ui.renderer`): the window
+  can be drawn by the graphics card or by the processor. AUTO keeps the
+  platform default (GPU on Windows and macOS, CPU on Linux); the choice takes
+  effect at the next start, and the window falls back to the CPU by itself if
+  the GPU cannot be used.
+- The command line grammar above: one command per job, the options of each
+  command its own, JSON output for every command and documented exit codes
+  (`wfas help automation`, `AUTOMATION.md`). A command line of 1.x gets the
+  exact replacement in the error, and a mistyped option or command gets a
+  suggestion when one is close enough to be right.
+- Every run from the terminal uses the saved settings, like the window; an
+  option on the command line wins for that run, and `--no-config` ignores the
+  file (and never writes it). The WFAS v2 security saved in the settings now
+  applies to a v2 server from the terminal too, instead of starting it in the
+  clear.
+- New commands: `wfas dlna discover|list|add|remove` (the DLNA renderers a
+  server pushes to), `wfas control list` and `--pid` (one of several running
+  instances), `wfas monitor`, `wfas update`, `wfas licenses`.
+- `wfas help` prints plain text: an overview, one topic, or all of it, with
+  a section for the environment variables. The interactive browser is gone.
+- `wfas gui client` plays a WFAS v3 pairing (the named one, else the last
+  one); before, it looked for a v2 server.
+- The same key does the same thing everywhere: s is statistics, g is groups,
+  p is a pairing code or invite (see the table).
 
 ### Audio under heavy games (Linux, Windows, macOS)
 
@@ -55,7 +164,7 @@ the versions before 1.3.0 are on the GitHub releases page and in the app
   `COPYING.RUNTIME`, for libgcc, libssp and libstdc++ on Windows) and the
   mingw-w64 runtime (`COPYING`, `COPYING.MinGW-w64-runtime.txt`).
 - Settings > Open-source licenses now lists every licence text inside the app
-  and shows each one, offline; `wfas --licenses` prints `licenses/README.txt`.
+  and shows each one, offline; `wfas licenses` prints `licenses/README.txt`.
 - `THIRD_PARTY_LICENSES.md` is now `THIRD_PARTY_NOTICES.md`.
 
 ### Releases, reproducible and checked
@@ -85,14 +194,33 @@ the versions before 1.3.0 are on the GitHub releases page and in the app
   CHANGELOG and `Changelog.kt`, the WFAS v3 module against its manifests,
   the licence texts online, and the pinned files. Drafts are normal
   releases, with `SHA256SUMS` and a build provenance attestation.
-- Version numbers: 1.3.0 in the app, the CHANGELOG and the tag (`v1.3.0`);
-  the installers keep the number 5.3.0 (BUILDING.md, "Versions").
+- Version numbers: 2.0.0 in the app, the CHANGELOG and the tag (`v2.0.0`);
+  the installers carry 6.0.0 (BUILDING.md, "Versions").
 - New `BUILDING.md` and `SECURITY.md`.
 
 ### Fixes
 
+- Privacy: a command line server with microphone routing `mix` also
+  captured this computer's first microphone, without it being named. Now it
+  is mixed in only when `--mic-input` names it.
+- Help, man page and README describe WFAS v3 as the default everywhere, and
+  what the code does: the man page's exit status (0-5, as in the automation
+  guide), its FFmpeg licence (LGPL 3 or later, no GPL parts) and the list of
+  bundled components, the place of the control session file, what `--mute`
+  and `wfas control mute` silence (the microphone channel of a WFAS session,
+  the playback of `wfas rtp` and `wfas snapcast`), `wfas firewall` (it works
+  on Linux too: it prints the command for ufw or firewalld), and README
+  examples that could not run.
+- A command line server with RTP on always writes `stream.sdp` in the
+  temporary folder, deleted when it stops; before, only with `--sdp-out`.
+  `--sdp` and `--sdp-out` without RTP are refused instead of doing nothing,
+  and with both the file is written once.
+- "Try another port" after a port in use names the right option
+  (`--snapcast-port`, not a `--snapcast-stream-port` that never existed).
+- A server whose port is in use, a pairing number written without `#`
+  ("2" no longer becomes the address 0.0.0.2), and a WFAS v2 link given to
+  `wfas pair` each get a message that says what to type instead.
+- `wfas gui server --mic-routing` is used by the window it starts.
+
 - "Close to tray" is now off by default: closing the window quits the app
   unless you turn it on in Settings. A choice you already saved is kept.
-- `wfas --help`: the menu has more than nine sections, but only 1-9 could be
-  opened. Sections 10 and up open by typing their number (a "1" waits for a
-  second digit, or for Enter to open section 1), and the key 0 is read.

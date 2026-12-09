@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 Marco Morosi
  *
- * Licensed under the EUPL, Version 1.2 or – as soon they will be approved by
+ * Licensed under the EUPL, Version 1.2 or - as soon they will be approved by
  * the European Commission - subsequent versions of the EUPL (the "Licence");
  * You may not use this work except in compliance with the Licence.
  * You may obtain a copy of the Licence at:
@@ -14,95 +14,61 @@ object CliHelpMan {
     private val PREFORMATTED = Regex("\\S {2,}\\S")
 
     private const val DESCRIPTION =
-        "wfas transmits audio from one device (server) to one or more receivers (clients) on the " +
-        "same local network using the WFAS v2 protocol. It also speaks RTP, HTTP, DLNA and " +
-        "Snapcast as optional additional protocols, so receivers that know nothing about WFAS can " +
-        "play the same audio, and it speaks two of them in the other direction as well: " +
-        "'wfas rtp' listens to somebody else's RTP stream, and 'wfas snapcast' joins a Snapcast " +
-        "multiroom system as one of its clients.\n" +
+        "wfas sends the audio of this computer to other devices on the same network, or plays " +
+        "theirs. Its own protocol is WFAS v3: devices pair once, only paired devices connect, and " +
+        "the audio is always encrypted. WFAS v2, the legacy protocol, stays available for devices " +
+        "that do not have v3 yet (--v2 for one run, 'wfas protocol v2' for the device). wfas also " +
+        "speaks RTP, HTTP, DLNA and Snapcast, so devices that know nothing about WFAS can play the " +
+        "same audio, and it listens to RTP streams and Snapcast servers too.\n" +
         "\n" +
-        "Run from a terminal with no arguments, wfas prints a short hint and exits. Run with no " +
-        "arguments and no console, as happens on a double click, it opens the graphical " +
-        "interface. Use --cli, or any of the mode flags, to stay in the terminal on headless " +
-        "systems such as a Raspberry Pi or inside automation scripts.\n" +
+        "Every command line has the form 'wfas <command> [arguments] [options]'; the options belong " +
+        "to the command they follow. Every run uses the saved settings, the same ones as the " +
+        "desktop application, and an option on the command line wins for that run; --no-config " +
+        "ignores them. Launched by a double click wfas opens the application; from a terminal " +
+        "with no command it prints a short hint.\n" +
         "\n" +
-        "When a display is available, --gui opens the full graphical interface. Combining --gui " +
-        "with --mode opens the window and immediately starts the corresponding operation, as if " +
-        "the Start button had been clicked.\n" +
-        "\n" +
-        "The command line help mirrors this page. 'wfas --help' opens an interactive browser when " +
-        "the output is a terminal, 'wfas --help all' prints everything at once, and " +
-        "'wfas --help <topic>' prints a single section."
+        "'wfas help' prints an overview, 'wfas help <topic>' one section of this page, and " +
+        "'wfas help all' all of it."
 
     private val EXIT_STATUS = listOf(
-        "0" to "Success.",
-        "1" to "General error: bad arguments, port conflict, device not found, expired invite."
+        "0" to "Done.",
+        "1" to "Usage error, or a confirmation that was not given (--yes missing without a terminal).",
+        "2" to "Not found: no pairing, no server answered, the pairing window or the invite expired, " +
+            "no running instance to ask.",
+        "3" to "Disconnected: a session that was running ended.",
+        "4" to "Resource error: port in use, audio engine not available, storage, audio device.",
+        "5" to "Refused by the control channel of a running instance."
     )
 
     private val NOTES = listOf(
-        "On Linux the native C audio engine uses dlopen(3) to load libpulse-simple.so.0 at " +
-        "runtime. No link-time dependency is required; the libaudio_engine.so bundled in the " +
-        "package works on any distribution. If libpulse-simple is not installed, start the " +
-        "server with --legacy-engine to use the FFmpeg backend instead, and install " +
-        "pulseaudio-utils (Debian, Raspberry Pi OS) or pipewire-pulseaudio (Fedora, Arch) to " +
-        "enable the native engine.",
+        "WFAS v2 only: a unicast server is bound to the address of its client for the whole " +
+        "session, so control messages from any other address are discarded and a third device on " +
+        "the network cannot end someone else's session. WFAS v3 authenticates every packet of a " +
+        "paired session instead.",
 
-        "On Windows, some firewalls block multicast packets. If clients cannot discover the " +
-        "server, leave --multicast out and give the server address explicitly with --connect on " +
-        "the client side. 'wfas firewall allow' opens the inbound ports.",
+        "The SDP descriptor of 'wfas server --rtp' describes raw 16-bit PCM (L16) over RTP, which " +
+        "VLC, ffplay and GStreamer play.",
 
-        "A unicast server is bound to the address of its connected client for the whole session: " +
-        "control messages arriving from any other address are discarded, so a third device on the " +
-        "LAN cannot terminate someone else's session. To serve several listeners at once, use " +
-        "multicast.",
-
-        "The --sdp flag generates an SDP descriptor based on the configured audio settings. The " +
-        "payload type is L16 (raw PCM) over RTP. Most players, including VLC, ffplay and " +
-        "GStreamer, support this format.",
-
-        "RTP and Snapcast also work in the receiving direction. 'wfas rtp listen' plays a stream " +
-        "produced by ffmpeg, VLC, a hardware sender or another wfas server, taking its " +
-        "description from an .sdp file, from standard input, from an address or from a source " +
-        "saved earlier. 'wfas snapcast listen' joins a Snapcast server as one of its clients, in " +
-        "sync with every other room. Saved sources and servers are the same entries the desktop " +
-        "application uses, app.rtpSources and app.snapcastServers in the configuration file.",
-
-        "The Snapcast control channel, port 1705 by default, is optional for playback and " +
-        "necessary for everything else: without it the audio still plays, but the volume of this " +
-        "machine cannot be changed from anywhere and the rest of the installation stays " +
-        "invisible. 'wfas snapcast status' reports whether it answered, and at which address it " +
-        "tried, because a refused connection, a timeout and a channel that drops after opening " +
-        "are three different problems.",
-
-        "--auth-mode, --auth-key and --encrypt protect the native WFAS stream only. RTP, HTTP, " +
-        "DLNA and Snapcast are standard protocols with no authentication and no encryption, so " +
-        "enabling them alongside --encrypt puts the same audio on the network in the clear.",
-
-        "Authorization is never inherited from the desktop application. A key typed into its " +
-        "settings window protects that window; a command line server is authenticated only if " +
-        "the command says so. Asking for key mode without naming a key is the one implicit " +
-        "step, and it is still something you asked for: the key is then read from " +
-        "WFAS_AUTH_KEY, from the system credential store, or from the terminal, in that order.",
-
-        "The key behind a QR pairing invite is different: it is generated on the spot, kept in " +
-        "memory, and never stored. It is valid while the server that issued it runs, and the " +
-        "next server starts from a new one - pairing a device again is a deliberate act, not a " +
-        "state the machine drifts into."
+        "No audio is recorded or saved: it is processed in memory while it streams. The privacy " +
+        "policy of the project lists everything wfas keeps, and where."
     )
 
     private val LICENSING = listOf(
         "wfas itself is licensed under the European Union Public Licence (EUPL) version 1.2.",
 
         "It bundles third-party open-source software. In particular it uses FFmpeg " +
-        "(https://ffmpeg.org) for AAC and Opus audio encoding, distributed under the GNU Lesser " +
-        "General Public Licence (LGPL) version 2.1 or later; some optional FFmpeg components may " +
-        "be under the GPL. The FFmpeg native libraries are unmodified and are provided by the " +
-        "JavaCPP Presets project (https://github.com/bytedeco/javacpp-presets); their source code " +
-        "is available at https://ffmpeg.org/download.html.",
+        "(https://ffmpeg.org) for the legacy capture engine and for AAC and Opus encoding, as " +
+        "separate shared libraries under the GNU Lesser General Public Licence (LGPL) version 3 " +
+        "or later: the build without GPL or non-free components, which the build of wfas checks. " +
+        "The FFmpeg native libraries are unmodified and are provided by the JavaCPP Presets " +
+        "project (https://github.com/bytedeco/javacpp-presets); their source code is available " +
+        "at https://ffmpeg.org/download.html.",
 
-        "Other bundled components include JavaCV/JavaCPP, JetBrains Compose Multiplatform, Kotlin " +
-        "and kotlinx.coroutines, Ktor, Bouncy Castle, dorkbox SystemTray, JNA and SLF4J. Run " +
-        "'wfas --licenses' for the full attribution list, or see THIRD_PARTY_NOTICES.md in the " +
+        "The WFAS v3 module (libwfas3) contains the WFAS v3 reference core, HACL*, libcrux " +
+        "ML-KEM-768, fiat-crypto and libopus. Other bundled components include JavaCV/JavaCPP, " +
+        "JetBrains Compose Multiplatform with Skiko, Kotlin and kotlinx, Ktor, ZXing, Bouncy " +
+        "Castle, dorkbox SystemTray, JNA, SLF4J and the Eclipse Temurin Java runtime. Run " +
+        "'wfas licenses' for the full attribution list, or see THIRD_PARTY_NOTICES.md in the " +
         "project repository."
     )
 
@@ -122,12 +88,14 @@ object CliHelpMan {
         "%LOCALAPPDATA%\\wfas\\wfas3\\" to
             "WFAS v3 keys and pairings on Windows, encrypted with a key protected by the user " +
             "account; never in the roaming profile.",
-        "/tmp/wfas-<pid>.port" to
-            "IPC port file created by each running instance, deleted automatically on exit. " +
-            "On Windows it lives in the user temporary directory.",
+        "\$XDG_RUNTIME_DIR/wfas/wfas-<pid>.port" to
+            "Control session file of each running instance (port and a random token, readable " +
+            "only by you), deleted on exit. Without XDG_RUNTIME_DIR it is in a private wfas-<user> " +
+            "folder of the temporary directory, or in ~/.cache/wfas/run.",
         "/tmp/stream.sdp" to
-            "RTP session descriptor written when --rtp is active, for external players. " +
-            "Relocatable with --sdp-out."
+            "RTP session descriptor of a command line server with RTP on, for external players, " +
+            "removed when it stops. In the temporary directory of the system; --sdp-out writes a " +
+            "copy where you want it."
     )
 
     private val SEE_ALSO = listOf(
@@ -191,8 +159,8 @@ object CliHelpMan {
         paragraphs(sb, DESCRIPTION)
 
         sb.appendLine(".SH TOPICS")
-        sb.appendLine("Each section below is also reachable on its own with " +
-            esc("'wfas --help <topic>'") + ".")
+        sb.appendLine("Each section below is also printed on its own by " +
+            esc("'wfas help <topic>'") + ".")
         for (t in CliHelpModel.topics) {
             sb.appendLine(".TP")
             sb.appendLine(".B " + esc(t.key))
@@ -216,7 +184,7 @@ object CliHelpMan {
             }
             if (t.seeAlso.isNotEmpty()) {
                 sb.appendLine(".PP")
-                sb.appendLine("See also: " + esc(t.seeAlso.joinToString(", ") { "wfas --help $it" }) + ".")
+                sb.appendLine("See also: " + esc(t.seeAlso.joinToString(", ") { "wfas help $it" }) + ".")
             }
         }
 
@@ -238,9 +206,17 @@ object CliHelpMan {
             emit(sb, meaning)
         }
         sb.appendLine(".PP")
-        sb.appendLine(esc("The settings file is a single JSON document shared by the CLI and the " +
-            "GUI. Inspect or edit it with 'wfas config', override its location with --config, or " +
-            "run 'wfas config path' to print the exact path resolved for the current system."))
+        sb.appendLine(esc("The settings file is a single JSON document shared by the command line " +
+            "and the application. Inspect or edit it with 'wfas config', use another one with " +
+            "--config, ignore it with --no-config, or run 'wfas config path' to print the exact " +
+            "path on this system."))
+
+        sb.appendLine(".SH ENVIRONMENT")
+        for ((name, meaning) in CliHelpModel.ENVIRONMENT) {
+            sb.appendLine(".TP")
+            sb.appendLine(".B " + esc(name))
+            emit(sb, meaning)
+        }
 
         sb.appendLine(".SH EXIT STATUS")
         for ((code, meaning) in EXIT_STATUS) {

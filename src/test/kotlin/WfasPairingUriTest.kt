@@ -1,3 +1,3 @@
-// I controlli su WfasPairingUri vivono in WfasPairingUriCheck.kt, scritto nello
-// stile script di DlnaProtocolCheck.kt: il progetto Desktop non ha JUnit fra le
-// dipendenze, quindi un test annotato non compilerebbe.
+// The WfasPairingUri checks live in WfasPairingUriCheck.kt, written in the
+// script style of DlnaProtocolCheck.kt: the Desktop project has no JUnit among
+// its dependencies, so an annotated test would not compile.

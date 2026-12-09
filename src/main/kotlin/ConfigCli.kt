@@ -75,7 +75,7 @@ object ConfigCli {
         return ConsoleInput.askYesNo("Continue? [y/N]", 60_000L, default = false)
     }
 
-    fun run(cmd: ConfigCommand, json: Boolean, reveal: Boolean = false): Int {
+    fun run(cmd: ConfigCommand, json: Boolean, reveal: Boolean = false, yes: Boolean = false): Int {
         return try {
             requireRevealAllowed(reveal, json)
             when (cmd) {
@@ -83,7 +83,7 @@ object ConfigCli {
                 is ConfigCommand.List   -> doList(json, reveal)
                 is ConfigCommand.Get    -> doGet(cmd.key, json, reveal)
                 is ConfigCommand.Set    -> doSet(cmd.key, cmd.value, json, reveal)
-                is ConfigCommand.Reset  -> doReset(json)
+                is ConfigCommand.Reset  -> doReset(json, yes)
                 is ConfigCommand.Edit   -> doEdit(json)
                 is ConfigCommand.Export -> doExport(cmd.path, json, reveal)
                 is ConfigCommand.Import -> doImport(cmd.path, json)
@@ -156,7 +156,22 @@ object ConfigCli {
         }
     }
 
-    private fun doReset(json: Boolean) {
+    /**
+     * Every setting back to its default, the saved WFAS v2 key included; the
+     * WFAS v3 pairings and keys are not settings and stay. It cannot be undone
+     * (an export first keeps a copy), so it asks, or wants --yes.
+     */
+    private fun doReset(json: Boolean, yes: Boolean) {
+        if (!yes) {
+            if (json || !ConsoleInput.hasTty) throw ConfigException(
+                "'config reset' erases every setting, so it needs --yes when nobody can answer a question.")
+            System.err.println("This puts every setting back to its default, the saved WFAS v2 key included.")
+            System.err.println("WFAS v3 pairings and keys are kept. 'wfas config export <file>' keeps a copy first.")
+            if (!ConsoleInput.askYesNo("Reset the settings? [y/N]", 60_000L, default = false)) {
+                println("Nothing changed.")
+                return
+            }
+        }
         SettingsRepository.saveSettings(ConfigManager.DEFAULTS)
         if (json) println("{\"status\": \"ok\", \"reset\": true, \"path\": \"${jsonEscape(ConfigPaths.configFile().path)}\"}")
         else println("Configuration reset to defaults: ${ConfigPaths.configFile().path}")

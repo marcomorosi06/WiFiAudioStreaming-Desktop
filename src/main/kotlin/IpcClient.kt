@@ -29,9 +29,27 @@ object IpcClient {
             kotlin.system.exitProcess(ExitCode.NOT_FOUND)
         }
 
-        val session = sessions.firstOrNull { it.authenticated }
-        if (session == null) {
-            val stale = sessions.first()
+        if (cmd is ControlCommand.List) {
+            listInstances(sessions, args)
+            return
+        }
+
+        // Several instances can run at once (a server and a receiver, say):
+        // with more than one and no --pid, none is picked at random.
+        val pid = args.controlPid
+        val live = sessions.filter { it.authenticated }
+        val session = if (pid != null) {
+            sessions.firstOrNull { it.pid == pid } ?: run {
+                printError("No running wfas instance has PID $pid. 'wfas control list' shows them.", args)
+                kotlin.system.exitProcess(ExitCode.NOT_FOUND)
+            }
+        } else if (live.size > 1) {
+            printError("${live.size} wfas instances are running: choose one with --pid. " +
+                "PIDs: ${live.joinToString(", ") { it.pid.toString() }} ('wfas control list' says what each one is).", args)
+            kotlin.system.exitProcess(ExitCode.USAGE_ERROR)
+        } else live.firstOrNull()
+        if (session == null || !session.authenticated) {
+            val stale = session ?: sessions.first()
             printError(
                 "The running instance (PID ${stale.pid}) predates the authenticated control channel. " +
                         "Restart it to use 'wfas control'.",
@@ -106,6 +124,43 @@ object IpcClient {
                 }
             }
         }
+    }
+
+    /**
+     * 'wfas control list': each instance with what it is doing. The mode comes
+     * from its own status, asked with the key already at hand (never prompted
+     * for: a list must not stop to ask). The command line of a process is not
+     * shown, because it may hold a key typed there.
+     */
+    private fun listInstances(sessions: List<IpcAuth.Session>, args: CliArgs) {
+        val key = resolveKey(args)
+        val rows = sessions.map { s ->
+            val mode = if (!s.authenticated) "older build" else when (val o = tryOnce(s, "{\"cmd\": \"status\"}", key)) {
+                is Outcome.Answered -> field(o.response, "mode") ?: "running"
+                is Outcome.KeyNeeded, is Outcome.Unauthorized -> "needs the key"
+                else -> "not answering"
+            }
+            val started = runCatching {
+                ProcessHandle.of(s.pid).flatMap { it.info().startInstant() }.orElse(null)
+            }.getOrNull()
+            Triple(s, mode, started)
+        }
+        if (args.json) {
+            rows.forEach { (s, mode, started) ->
+                CliJson.line("command" to "control list", "schema" to CliJson.SCHEMA, "pid" to s.pid,
+                    "mode" to mode, "started" to started?.toString())
+            }
+            CliJson.line("command" to "control list", "schema" to CliJson.SCHEMA, "status" to "ok", "count" to rows.size)
+            return
+        }
+        rows.forEach { (s, mode, started) ->
+            val at = started?.let {
+                " " + dim("started " + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                    .withZone(java.time.ZoneId.systemDefault()).format(it))
+            } ?: ""
+            println("  " + bold("PID ${s.pid}") + "  " + mode + at)
+        }
+        if (rows.size > 1) println(dim("  Talk to one with: wfas control --pid <n> status"))
     }
 
     // ── Un singolo tentativo completo di handshake ───────────────────────────
@@ -224,6 +279,8 @@ object IpcClient {
         is ControlCommand.PairInvite -> "{\"cmd\": \"pair\", \"rekey\": ${cmd.forceNewKey}}"
         is ControlCommand.DeepLink   -> "{\"cmd\": \"deeplink\", \"uri\": \"${CliJson.escape(cmd.uri)}\"}"
         is ControlCommand.Show       -> "{\"cmd\": \"show\"}"
+        // Answered here, never sent: see listInstances.
+        is ControlCommand.List       -> "{\"cmd\": \"status\"}"
     }
 
     private fun prettyPrint(cmd: ControlCommand, response: String, pid: String, args: CliArgs) {
@@ -251,6 +308,7 @@ object IpcClient {
             is ControlCommand.PairInvite -> println(response)
             is ControlCommand.DeepLink   -> println(response)
             is ControlCommand.Show       -> println(response)
+            is ControlCommand.List       -> println(response)
         }
     }
 

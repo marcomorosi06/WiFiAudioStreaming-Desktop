@@ -52,12 +52,9 @@ object SnapcastCli {
      * fallirebbe con un errore di rete, che non aiuta nessuno a capire.
      */
     val VERBS = listOf(
-        "listen", "connect", "play", "join", "discover", "browse", "scan",
-        "status", "state", "show", "mixer", "ui", "tui", "top",
-        "clients", "groups", "streams", "servers", "saved", "save", "add",
-        "forget", "remove", "rm", "delete", "volume", "vol", "mute", "unmute",
-        "latency", "delay", "rename", "group-mute", "group-rename", "group-name",
-        "group-stream", "move", "split", "detach"
+        "listen", "mixer", "discover", "status", "clients", "groups", "streams", "volume", "mute",
+        "unmute", "offset", "rename", "move", "split", "group-mute", "group-unmute", "group-rename",
+        "group-stream", "servers", "save", "forget"
     )
 
     private val CLEAR_SCREEN = "\u001B[2J\u001B[H"
@@ -273,7 +270,7 @@ object SnapcastCli {
                 "the Snapcast control channel at ${server.host}:${server.controlPort} did not answer.",
                 (ctrl.last.errorDetail?.let { "Last error: $it. " } ?: "") +
                         "The control port is usually the audio port plus one; " +
-                        "override it with --snap-control-port."
+                        "override it with --control-port."
             )
             return ExitCode.NOT_FOUND
         }
@@ -717,7 +714,7 @@ object SnapcastCli {
         }
         if (list.isEmpty()) {
             println("  " + dim("No Snapcast server saved yet."))
-            println("  " + dim("Save one with 'wfas snapcast save <name> --snap-host 192.168.1.10'."))
+            println("  " + dim("Save one with 'wfas snapcast save <name> --host 192.168.1.10'."))
             return ExitCode.OK
         }
         println()

@@ -1487,6 +1487,20 @@ fun SettingsScreen(
                                             onCheckedChange = { onAppSettingsChange(appSettings.copy(materialHues = it)) }
                                         )
 
+                                        // GPU or CPU drawing (RenderApi): read at start only.
+                                        SwitchSetting(
+                                            title = Strings.get("settings_gpu_title"),
+                                            description = Strings.get("settings_gpu_desc") +
+                                                    if (RenderApi.needsRestart(appSettings.renderer))
+                                                        "\n" + Strings.get("settings_gpu_restart")
+                                                    else "",
+                                            icon = Icons.Outlined.Speed,
+                                            checked = RenderApi.usesGpu(appSettings.renderer),
+                                            onCheckedChange = { on ->
+                                                onAppSettingsChange(appSettings.copy(renderer = RenderApi.modeFor(on)))
+                                            }
+                                        )
+
                                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                                         Row(

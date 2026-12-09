@@ -17,9 +17,8 @@ fun main(args: Array<String>) {
     val version = args.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "unknown"
     val date = args.getOrNull(2)?.takeIf { it.isNotBlank() } ?: LocalDate.now().toString()
 
-    val source = File(args.getOrNull(3) ?: "src/main/kotlin/CliArgs.kt")
-    val missing = CliHelpCoverage.missingTokens(source)
-    val stale = CliHelpCoverage.staleTokens(source)
+    val missing = CliHelpCoverage.missingTokens()
+    val stale = CliHelpCoverage.staleTokens()
     if (missing.isNotEmpty() || stale.isNotEmpty()) {
         missing.sorted().forEach { System.err.println("  accepted by the parser, absent from the help: $it") }
         stale.sorted().forEach { System.err.println("  documented but not accepted by the parser: $it") }

@@ -116,6 +116,8 @@ object ConfigManager {
             { it.app.vizEnabled }, { s, v -> appCopy(s) { copy(vizEnabled = coerceBool("ui.visualizer", v)) } }),
         CfgField("ui.visualizerGroove", CfgKind.INT, emptyList(), "Spectrum groove amount, 0-160",
             { it.app.vizGroove }, { s, v -> appCopy(s) { copy(vizGroove = coerceInt("ui.visualizerGroove", v).coerceIn(0, 160)) } }),
+        CfgField("ui.renderer", CfgKind.ENUM, RenderApi.MODES, "How the window is drawn: AUTO (GPU on Windows and macOS, CPU on Linux), GPU or SOFTWARE; applied at the next start",
+            { it.app.renderer }, { s, v -> appCopy(s) { copy(renderer = coerceEnum("ui.renderer", v, RenderApi.MODES)) } }),
         CfgField("ui.linuxTray", CfgKind.ENUM, LinuxTray.MODES, "Linux GTK tray icon: AUTO skips it on Wayland or after a crash",
             { it.app.linuxTray }, { s, v -> appCopy(s) { copy(linuxTray = coerceEnum("ui.linuxTray", v, LinuxTray.MODES)) } }),
         CfgField("net.micRoutingMode", CfgKind.ENUM, listOf("OFF", "MIX_INTO_STREAM", "VIRTUAL_MIC"), "Microphone routing mode",
@@ -159,7 +161,7 @@ object ConfigManager {
             { s, v -> appCopy(s) { copy(snapcastBufferMs = coerceInt("server.snapcastBufferMs", v, min = SnapcastDefaults.MIN_BUFFER_MS, max = SnapcastDefaults.MAX_BUFFER_MS)) } }),
         CfgField("server.snapcastStreamName", CfgKind.STRING, emptyList(), "Snapcast stream identifier advertised to clients",
             { it.app.snapcastStreamName }, { s, v -> appCopy(s) { copy(snapcastStreamName = coerceString("server.snapcastStreamName", v)) } }),
-        CfgField("server.muteRender", CfgKind.BOOL, emptyList(), "Mute this machine's speakers while the server captures them (--no-mute-render turns it off for one run)",
+        CfgField("server.muteRender", CfgKind.BOOL, emptyList(), "Mute this machine's speakers while the server captures them (--hear-local keeps them on for one run)",
             { it.app.muteRender }, { s, v -> appCopy(s) { copy(muteRender = coerceBool("server.muteRender", v)) } }),
         CfgField("server.persist", CfgKind.BOOL, emptyList(), "Keep a unicast server waiting for the next client instead of exiting when one disconnects",
             { it.app.serverPersist }, { s, v -> appCopy(s) { copy(serverPersist = coerceBool("server.persist", v)) } }),
@@ -366,7 +368,7 @@ object ConfigManager {
         is String  -> when (v.trim().lowercase()) {
             "true", "on", "1", "yes", "enable", "enabled"  -> true
             "false", "off", "0", "no", "disable", "disabled" -> false
-            else -> throw ConfigException("$key must be true/false (got '$v')")
+            else -> throw ConfigException("$key must be on or off (got '$v')")
         }
         else -> throw ConfigException("$key must be a boolean")
     }

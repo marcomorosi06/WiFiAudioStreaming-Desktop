@@ -31,7 +31,7 @@
 object CliJson {
 
     /** The version of the JSON output. It changes only if a field changes meaning. */
-    const val SCHEMA = 1
+    const val SCHEMA = 2
 
     fun escape(s: String): String = buildString(s.length + 8) {
         for (c in s) {

@@ -55,9 +55,7 @@ object SnapcastMixer {
      * alla stessa domanda.
      */
     fun usable(): Boolean =
-        System.getenv("WFAS_NO_INTERACTIVE") == null &&
-                System.getenv("TERM") != "dumb" &&
-                System.console() != null
+        System.getenv("TERM") != "dumb" && System.console() != null
 
     // ── Righe ───────────────────────────────────────────────────────────────
 
@@ -279,9 +277,9 @@ object SnapcastMixer {
 
         fun openLatency() {
             val r = selected() as? Row.Cli
-            if (r == null) { say("Latency applies to a client."); return }
+            if (r == null) { say("The offset applies to a client."); return }
             prompt = Prompt(
-                "Latency for ${r.client.displayName()} in ms, -2000 to 2000",
+                "Offset for ${r.client.displayName()} in ms, -2000 to 2000",
                 r.client.latencyMs.toString(), true
             ) {
                 val ms = it.trim().toIntOrNull()
@@ -358,10 +356,10 @@ object SnapcastMixer {
                 "m", "M" -> toggleMute()
                 "g", "G" -> openMoveMenu()
                 "t", "T" -> openStreamMenu()
-                "n", "N" -> openRename()
-                "y", "Y" -> openLatency()
-                "s", "S" -> split()
-                "r", "R" -> { client.refresh(); say("Refreshed.") }
+                "e", "E" -> openRename()
+                "o", "O" -> openLatency()
+                "d", "D" -> split()
+                "f", "F" -> { client.refresh(); say("Refreshed.") }
                 "q", "Q", "ESC" -> running = false
                 else -> Unit
             }
@@ -416,7 +414,7 @@ object SnapcastMixer {
                                 fit(c.ip, 16) +
                                 bar(c.volumePercent, barW, c.muted) + " " +
                                 (if (c.muted) yellow(fit("muted", 7)) else fit("${c.volumePercent}%", 7)) +
-                                dim("lat ") + fit("${c.latencyMs}ms", 8) +
+                                dim("off ") + fit("${c.latencyMs}ms", 8) +
                                 (if (c.id == selfId) cyan("this machine") else ""))
                     }
                 }
@@ -450,9 +448,9 @@ object SnapcastMixer {
                     out.add("  " + dim("↑↓ choose, Enter or the number picks, Esc cancels"))
                 }
                 else -> {
-                    out.add("  " + dim("↑↓ select   ←→ volume ±5   m mute   g group   s alone   " +
-                            "n name   y latency   t stream"))
-                    out.add("  " + dim("r refresh   q quit") +
+                    out.add("  " + dim("↑↓ select   ←→ volume ±5   m mute   g group   d detach   " +
+                            "e rename   o offset   t stream"))
+                    out.add("  " + dim("f refresh   q quit") +
                             dim("       for scripts: wfas snapcast clients --json"))
                 }
             }

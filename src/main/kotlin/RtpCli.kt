@@ -156,7 +156,7 @@ object RtpCli {
                 ?: return Resolution.Fail(
                     t(parsed.error ?: "sdp_err_empty"),
                     "The descriptor must contain an 'm=audio' line. " +
-                            "'wfas --server --rtp --sdp' prints a valid one."
+                            "'wfas server --rtp --sdp' prints a valid one."
                 )
             warnings += parsed.warnings
             base = src.copy(
@@ -263,7 +263,7 @@ object RtpCli {
         }
         if (list.isEmpty()) {
             println("  " + dim("No RTP source saved yet."))
-            println("  " + dim("Save one with 'wfas rtp save <name> --rtp-address 239.255.0.1 --rtp-port 9094'."))
+            println("  " + dim("Save one with 'wfas rtp save <name> --address 239.255.0.1 --port 9094'."))
             return ExitCode.OK
         }
         println()

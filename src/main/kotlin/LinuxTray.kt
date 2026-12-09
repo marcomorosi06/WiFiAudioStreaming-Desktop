@@ -170,7 +170,7 @@ object LinuxTray {
     // ── Decisione ───────────────────────────────────────────────────────────
 
     private fun skipReason(mode: String): String? = when {
-        forcedOff -> "disabled for this run (--no-tray)"
+        forcedOff -> "disabled for this run (--tray off)"
         env("WFAS_NO_TRAY").isNotEmpty() && env("WFAS_NO_TRAY") != "0" -> "disabled by WFAS_NO_TRAY"
         mode.equals(MODE_OFF, true) -> "disabled in the settings (ui.linuxTray=OFF)"
         mode.equals(MODE_ON, true) -> null

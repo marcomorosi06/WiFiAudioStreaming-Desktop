@@ -42,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Palette
@@ -76,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.VerticalScrollbar
@@ -120,15 +123,78 @@ data class ChangelogEntry(
     val version: String,
     val date: Bilingual,
     val headline: Bilingual,
-    val items: List<ChangelogItem>
+    val items: List<ChangelogItem>,
+    /** What stops working as before, old to new: shown closed, opened on request. */
+    val breaking: List<Pair<String, String>> = emptyList()
 )
+
+/** The command line of 2.0.0, old to new; the same table as "Breaking changes" in CHANGELOG.md. */
+private val CLI_2_0_CHANGES: List<Pair<String, String>> = listOf(
+    "wfas --server, --cli, --mode server" to "wfas server",
+    "wfas --client, --mode client" to "wfas client",
+    "wfas --connect <server>" to "wfas client <server>",
+    "wfas --gui [--mode server|client]" to "wfas gui [server|client]",
+    "wfas --mode discover" to "wfas v2 discover (WFAS v3: wfas find)",
+    "wfas --mode rtp, wfas rtp <source>" to "wfas rtp listen [source]",
+    "wfas --mode snapcast, wfas snapcast <server>, wfas snap" to "wfas snapcast listen [server]",
+    "wfas --viz --monitor, --listen" to "wfas monitor [theme]",
+    "wfas with no arguments and no display" to "wfas server (no arguments only prints a hint)",
+    "wfas v3 status" to "wfas pairings",
+    "wfas v3 pair, invite, find, doctor, name" to "wfas pair, invite, find, doctor, name",
+    "wfas v3 remove <n>" to "wfas unpair #n",
+    "wfas v3 reset" to "wfas reset-keys",
+    "wfas v3 use v3|v2" to "wfas protocol v3|v2",
+    "wfas pair invite, regenerate, connect, inspect, encode, status, off, register, unregister; wfas qr, inspect, encode" to "wfas v2 invite, regenerate, join, inspect, encode, status, off, register, unregister",
+    "--protocol" to "wfas v2 reference",
+    "--licenses, --license, --credits" to "wfas licenses",
+    "--check-update" to "wfas update",
+    "--auto-check-update on|off" to "wfas config set app.autoCheckUpdate on|off",
+    "-v" to "-V, --version",
+    "--help [topic] (interactive)" to "wfas help [topic|all]; --help after a command",
+    "--from-config" to "gone: the saved settings are always used; --no-config ignores them",
+    "--legacy-v2" to "--v2",
+    "--no-mute-render" to "--hear-local",
+    "--wfas-mode always|not-on-usb|off" to "--wifi on|auto|off",
+    "--latency of a client and of wfas rtp" to "--buffer",
+    "--latency of wfas snapcast; snapcast latency" to "--offset; snapcast offset",
+    "--usb-latency" to "--usb-buffer",
+    "--ip4, --ip6" to "-4, -6 (or --ipv4, --ipv6)",
+    "--no-tray" to "--tray off",
+    "--no-native-engine" to "--legacy-engine",
+    "--rtp-address, --rtp-codec, --rtp-rate, --rtp-channels, --rtp-payload, --rtp-name, --rtp-port (receiving)" to "inside wfas rtp: --address, --codec, --rate, --channels, --payload, --name, --port",
+    "--snap-host, --snap-port, --snap-control-port, --snap-name, --snap-id" to "inside wfas snapcast: --host, --port, --control-port, --name, --id",
+    "snapcast group-mute <group> on|off" to "snapcast group-mute <group>, snapcast group-unmute <group>",
+    "server --mic --mic-routing <m>" to "wfas server --mic-routing <m>; this computer's microphone only with --mic-input",
+    "wfas firewall <ports>, firewall open|enable" to "wfas firewall allow <ports>",
+    "a pairing by number: v3 remove 2, --connect 2" to "#2 (a bare number is a name)",
+    "aliases: play, join, rm, ls, tui, top, vol, detach, list-devices, fw, ..." to "the command names only",
+    "snapcast mixer keys s, n, y, r" to "d (detach), e (rename), o (offset), f (refresh)",
+    "l <ms> while listening to Snapcast" to "o <ms>",
+    "server keys s (Snapcast clients), i (statistics)" to "l (everyone listening), s (statistics)",
+    "n in pair invite --watch" to "p in wfas v2 invite --watch",
+    "g in the visualizer" to "w",
+    "JSON \"command\" of the v3 commands, \"schema\": 1" to "the new command names, \"schema\": 2",
+    "wfas config reset at once" to "asks first, or --yes",
+    "wfas control with several instances" to "--pid; wfas control list shows them"
+)
+
+private val breakingTitle = Bilingual("Breaking changes: the command line", "Modifiche incompatibili: la riga di comando")
+private val breakingIntro = Bilingual(
+    "Scripts written for 1.x need these changes: every option now follows its command. A 1.x command line is not run: wfas says what it is now.",
+    "Gli script scritti per la 1.x vanno adattati: ogni opzione ora segue il suo comando. Una riga di comando della 1.x non viene eseguita: wfas dice com'\u00e8 ora."
+)
+private val breakingShow = Bilingual("Show the %d changes", "Mostra le %d modifiche")
+private val breakingHide = Bilingual("Hide", "Nascondi")
+private val breakingOld = Bilingual("1.x", "1.x")
+private val breakingNew = Bilingual("2.0", "2.0")
 
 object Changelog {
 
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
-            version = "1.3.0",
-            date = Bilingual("November 2026", "Novembre 2026"),
+            version = "2.0.0",
+            breaking = CLI_2_0_CHANGES,
+            date = Bilingual("December 2026", "Dicembre 2026"),
             headline = Bilingual(
                 "Pair your devices once and they just connect. Plus Snapcast and RTP listening, and a new look.",
                 "Abbina i tuoi dispositivi una volta e si connettono da soli. In pi\u00f9 l'ascolto di Snapcast e RTP, e un aspetto nuovo."
@@ -170,8 +236,8 @@ object Changelog {
                     icon = Icons.Outlined.Palette,
                     title = Bilingual("A new look", "Un aspetto nuovo"),
                     body = Bilingual(
-                        "Send and Listen on a rail on the left, your paired devices on a page of their own, settings in two clear panes and a new headphones icon. The welcome screen and What's new now use the whole window.",
-                        "Invia e Ascolta in una barra a sinistra, i dispositivi abbinati su una pagina tutta loro, le impostazioni in due pannelli chiari e una nuova icona con le cuffie. Il benvenuto e le Novit\u00e0 ora usano tutta la finestra."
+                        "Send and Listen on a rail on the left, your paired devices on a page of their own, settings in two clear panes and a new headphones icon, whose indigo and light blue are now the colours of the app too. The welcome screen and What's new now use the whole window.",
+                        "Invia e Ascolta in una barra a sinistra, i dispositivi abbinati su una pagina tutta loro, le impostazioni in due pannelli chiari e una nuova icona con le cuffie, il cui indaco e azzurro ora sono anche i colori dell'app. Il benvenuto e le Novit\u00e0 ora usano tutta la finestra."
                     )
                 ),
                 ChangelogItem(
@@ -210,16 +276,16 @@ object Changelog {
                     icon = Icons.Outlined.Terminal,
                     title = Bilingual("The wfas command, ready for scripts", "Il comando wfas, pronto per gli script"),
                     body = Bilingual(
-                        "Pair and connect from the terminal too. For scripts, 'wfas --help automation' explains everything.",
-                        "Abbina e connettiti anche dal terminale. Per gli script, 'wfas --help automation' spiega tutto."
+                        "Pair and connect from the terminal too. For scripts, 'wfas help automation' explains everything.",
+                        "Abbina e connettiti anche dal terminale. Per gli script, 'wfas help automation' spiega tutto."
                     )
                 ),
                 ChangelogItem(
                     icon = Icons.Outlined.PhoneAndroid,
                     title = Bilingual("Update the Android app too", "Aggiorna anche l'app Android"),
                     body = Bilingual(
-                        "WFAS v3 needs version 1.3 on both sides. Update the Android app as well.",
-                        "WFAS v3 richiede la versione 1.3 su entrambi i lati. Aggiorna anche l'app Android."
+                        "WFAS v3 needs version 2.0 on both sides. Update the Android app as well.",
+                        "WFAS v3 richiede la versione 2.0 su entrambi i lati. Aggiorna anche l'app Android."
                     ),
                     linkLabel = Bilingual("Open on GitHub", "Apri su GitHub"),
                     linkUrl = ANDROID_RELEASES_URL
@@ -573,6 +639,7 @@ private fun ChangelogDetail(
                             }
                         }
                     }
+                    if (entry.breaking.isNotEmpty()) BreakingChangesCard(entry)
                 }
                 VerticalScrollbar(
                     rememberScrollbarAdapter(scroll),
@@ -589,6 +656,62 @@ private fun ChangelogDetail(
                 Spacer(Modifier.width(14.dp))
                 Button(onClick = onContinue, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)) {
                     Text(continueLabel.get())
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What stops working as before, as a table old to new. Closed by default: it
+ * matters to whoever has scripts, and only to them.
+ */
+@Composable
+private fun BreakingChangesCard(entry: ChangelogEntry) {
+    val cs = MaterialTheme.colorScheme
+    var open by remember(entry) { mutableStateOf(false) }
+    Panel(Modifier.fillMaxWidth(), corner = 20.dp) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.errorContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Terminal, contentDescription = null, tint = cs.onErrorContainer, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    breakingTitle.get(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(breakingIntro.get(), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            TextButton(onClick = { open = !open }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Icon(
+                    if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (open) breakingHide.get() else breakingShow.get().format(entry.breaking.size))
+            }
+            if (open) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text(breakingOld.get(), style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    Text(breakingNew.get(), style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.weight(1f))
+                }
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
+                entry.breaking.forEach { (old, new) ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(old, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                            color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(12.dp))
+                        Text(new, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }

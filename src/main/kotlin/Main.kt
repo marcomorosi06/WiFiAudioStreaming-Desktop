@@ -5044,7 +5044,7 @@ private fun runInteractiveSetup(isHeadless: Boolean): SetupAction {
         println()
         when (val result = CliPathInstaller.install()) {
             is CliPathInstaller.InstallResult.Success ->
-                println("  ✓  Done.\n     Restart your terminal and run: wfas --help\n     Then try: man wfas")
+                println("  ✓  Done.\n     Restart your terminal and run: wfas help\n     Then try: man wfas")
             is CliPathInstaller.InstallResult.Failure ->
                 System.err.println("  ✗  ${result.reason}")
             is CliPathInstaller.InstallResult.Cancelled ->
@@ -5087,28 +5087,35 @@ fun main(args: Array<String>) {
 
     CliPathInstaller.refreshIfOutdated()
 
-    // Un deep link di pairing non e' un argomento CLI: va tolto prima del parsing,
-    // altrimenti CliArgs lo tratterebbe come opzione sconosciuta.
-    val pairVerbIndex = args.indexOfFirst { it.equals("pair", true) || it.equals("qr", true) }
-    val pairSubVerb = (if (pairVerbIndex >= 0) args.getOrNull(pairVerbIndex + 1) else args.firstOrNull())
-        .orEmpty().lowercase()
-    val offlinePairCommand = pairSubVerb in CliArgs.OFFLINE_PAIR_VERBS
-    val explicitPairCommand = pairVerbIndex >= 0 || offlinePairCommand
-
+    // A WFAS v2 invite link is opened in two ways only: alone (the operating
+    // system passes it to the registered handler, maybe with options), or by
+    // 'wfas v2 join <link>'. Only then is it handed to a running instance,
+    // which joins it. Anywhere else, as in 'wfas v2 inspect <link>', the link
+    // is an argument like any other: handing it off would join a server the
+    // user only meant to look at.
     val pairingArg = args.firstOrNull { PendingDeepLink.looksLikePairing(it) }
-    if (pairingArg != null && !offlinePairCommand) {
+    val others = args.filterNot { it === pairingArg }
+    val bareLink = pairingArg != null && others.all { it.startsWith("-") }
+    val v2Join = pairingArg != null && args.getOrNull(0) == "v2" && args.getOrNull(1) == "join"
+    if (pairingArg != null && (bareLink || v2Join)) {
         PendingDeepLink.uri = pairingArg
         if (PairIpc.handOffDeepLink(pairingArg)) return
     }
-    var cliArgs = CliArgs.parse(
-        if (pairingArg != null && !explicitPairCommand) args.filterNot { it === pairingArg }.toTypedArray()
-        else args
-    )
+    var cliArgs = CliArgs.parse(if (bareLink) others.toTypedArray() else args)
 
     cliArgs.configPath?.let { ConfigPaths.overrideConfigFile = java.io.File(it) }
+    if (cliArgs.noConfig) SettingsRepository.defaultsOnly = true
+
+    // Help and version first: 'wfas pair --help' explains pairing, it does not pair.
+    if (cliArgs.printBareHint) { CliArgs.printBareHint(); return }
+    if (cliArgs.printHelp)     { CliArgs.printHelp(cliArgs.helpTopic, cliArgs.json); return }
+    if (cliArgs.printVersion)  { CliArgs.printVersion();  return }
+    if (cliArgs.printProtocol) { CliArgs.printProtocol(); return }
+    if (cliArgs.printLicenses) { CliArgs.printLicenses(); return }
+    if (cliArgs.printFred)     { CliArgs.printFred();     return }
 
     if (cliArgs.configCmd != null) {
-        val code = ConfigCli.run(cliArgs.configCmd, cliArgs.json, cliArgs.reveal)
+        val code = ConfigCli.run(cliArgs.configCmd, cliArgs.json, cliArgs.reveal, cliArgs.v3Yes)
         kotlin.system.exitProcess(code)
     }
 
@@ -5121,16 +5128,13 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(DevicesCli.run(cliArgs.json))
     }
 
+    cliArgs.dlnaCmd?.let { c ->
+        kotlin.system.exitProcess(DlnaCli.run(c, cliArgs))
+    }
+
     cliArgs.v3Cmd?.let { c ->
         kotlin.system.exitProcess(Wfas3Cli.run(c, cliArgs))
     }
-
-    if (cliArgs.printBareHint) { CliArgs.printBareHint(); return }
-    if (cliArgs.printHelp)     { CliArgs.printHelp(cliArgs.helpTopic, cliArgs.json); return }
-    if (cliArgs.printVersion)  { CliArgs.printVersion();  return }
-    if (cliArgs.printProtocol) { CliArgs.printProtocol(); return }
-    if (cliArgs.printLicenses) { CliArgs.printLicenses(); return }
-    if (cliArgs.printFred)     { CliArgs.printFred();     return }
 
     // Le viste e i comandi di 'rtp' e 'snapcast' finiscono qui: solo l'ascolto
     // prosegue verso runCli, che e' l'unico che apre davvero una sessione.
@@ -5171,12 +5175,6 @@ fun main(args: Array<String>) {
         }
     }
 
-    if (cliArgs.autoCheckUpdate != null) {
-        val on = cliArgs.autoCheckUpdate == "on"
-        SettingsRepository.setAutoUpdateCheckEnabled(on)
-        println(if (on) "Automatic update check enabled." else "Automatic update check disabled.")
-        return
-    }
     if (cliArgs.checkUpdate) { printUpdateCheck(); return }
 
     // FIX CRASH: disabilita AVX-512/AVX3 — causa EXCEPTION_ACCESS_VIOLATION in
@@ -5185,6 +5183,8 @@ fun main(args: Array<String>) {
 
     AudioEngine.loadLibrary()
     val loadedSettingsForInit = SettingsRepository.loadSettings()
+    // Before any window: skiko reads it when it creates the first one.
+    RenderApi.apply(loadedSettingsForInit.app.renderer)
     NetworkHandler_v1.setupLinuxVirtualCable(loadedSettingsForInit.app.useNativeEngine)
     org.bytedeco.javacv.FFmpegLogCallback.set()
     org.bytedeco.ffmpeg.global.avdevice.avdevice_register_all()
@@ -5217,7 +5217,7 @@ fun main(args: Array<String>) {
         // The window has no debug output of its own: --debug (or WFAS3_TRACE=1)
         // prints the WFAS v3 trace on the terminal that started it.
         Wfas3Desktop.traceToConsole = cliArgs.debug || System.getenv("WFAS3_TRACE") == "1"
-        // "wfas --gui" with the app already running: show that window and stop here.
+        // "wfas gui" with the app already running: show that window and stop here.
         if (cliArgs.guiExplicit) {
             val shown = runCatching { IpcClient.requestRaw("{\"cmd\": \"show\"}")?.second }.getOrNull()
             if (shown != null && shown.contains("\"status\": \"ok\"")) {
@@ -5230,7 +5230,7 @@ fun main(args: Array<String>) {
 }
 
 /**
- * The window of the running GUI, for "wfas --gui" typed while it is already
+ * The window of the running GUI, for "wfas gui" typed while it is already
  * running (in the tray, for instance): the new process asks this one to show
  * itself over the control channel and exits, instead of starting a second
  * hidden copy that holds the terminal.
@@ -5533,7 +5533,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val windowState = rememberWindowState(size = DpSize(600.dp, 800.dp))
     var lastDisconnectTime by remember { mutableStateOf(0L) }
 
-    // Typed "wfas --gui": the window opens even when set to start in the tray.
+    // Typed "wfas gui": the window opens even when set to start in the tray.
     var isWindowVisible by remember { mutableStateOf(!appSettings.startMinimizedToTray || cliArgs.guiExplicit) }
     val trayState = rememberTrayState()
     val trayIcon: Painter = remember { loadTrayIconPainter() }
@@ -5958,7 +5958,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
         val currentColorScheme = if (customColor != null) {
             MaterialYouGenerator.generateDynamicColorScheme(customColor, useDarkTheme)
         } else {
-            if (useDarkTheme) darkColorScheme() else lightColorScheme()
+            if (useDarkTheme) WfasDarkColors else WfasLightColors
         }
 
         MaterialTheme(colorScheme = currentColorScheme) {
@@ -6211,7 +6211,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                                 safariMode = cliArgs.httpSafari
                             )
 
-                            val micMode = if (cliArgs.mic) cliArgs.micRouting else micRoutingMode
+                            val micMode = if (cliArgs.given("--mic-routing")) cliArgs.micRouting else micRoutingMode
 
                             // Started from the command line, so no dialog: warn on stderr.
                             UnprotectedProtocols.of(
@@ -6267,6 +6267,31 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
 
                         "client" -> {
                             if (isStreaming || selectedOutputDevice == null) return@LaunchedEffect
+                            // WFAS v3: 'wfas gui client [server]' plays a pairing, the
+                            // named one (#n or name), else the last one, else the only one.
+                            if (Wfas3Settings.isV3(appSettings)) {
+                                val want = cliArgs.serverIp
+                                val pair = withContext(Dispatchers.IO) {
+                                    Wfas3Desktop.ensure(appSettings)
+                                    Wfas3Cli.pairForGui(want, appSettings)
+                                }
+                                if (pair == null) {
+                                    connectionStatus = if (want != null) Strings.get("w3_gui_no_such_pair", want)
+                                        else Strings.get("w3_paired_empty")
+                                    return@LaunchedEffect
+                                }
+                                isServer = false
+                                isStreaming = true
+                                connectionStatus = Strings.get("w3_state_searching", pair.name)
+                                NetworkHandler_v1.endDeviceDiscovery()
+                                val ok = withContext(Dispatchers.IO) {
+                                    Wfas3Desktop.connect(appSettings, pair.slot, selectedOutputDevice, null, selectedClientMic,
+                                        cliArgs.mic || sendMicrophone, cliArgs.latency ?: audioSettings.latencyMs, onPcm = vizSink)
+                                }
+                                if (!ok) { isStreaming = false; connectionStatus = Wfas3Desktop.failureText() }
+                                if (cliArgs.volume != null) NetworkHandler_v1.setClientVolume(cliArgs.volume)
+                                return@LaunchedEffect
+                            }
                             isServer = false
                             isStreaming = true
 

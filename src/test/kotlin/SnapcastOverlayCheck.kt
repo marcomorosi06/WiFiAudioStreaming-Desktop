@@ -5,15 +5,16 @@ import java.io.OutputStreamWriter
 import java.net.ServerSocket
 
 /*
- * Controlli sul lampeggio dei comandi Snapcast.
+ * Checks of the flicker of Snapcast commands.
  *
- * Il finto server qui dentro imita quello vero nel dettaglio che conta: a ogni
- * comando rispedisce PRIMA una fotografia dello stato scattata prima che il
- * comando arrivasse, poi applica, poi conferma. E' la corsa che faceva saltare
- * avanti e indietro volume e mute, e l'unico modo di provarla e' riprodurla.
+ * The fake server in here copies the real one in the detail that matters: for
+ * each command it FIRST sends back a snapshot of the state taken before the
+ * command arrived, then applies it, then confirms it. That is the race that
+ * made volume and mute jump back and forth, and the only way to test it is to
+ * reproduce it.
  *
- * I comandi vengono dati piu' volte di fila di proposito: il difetto si vedeva
- * dal secondo in poi, non dal primo.
+ * The commands are given several times in a row on purpose: the fault showed
+ * from the second one on, not on the first.
  */
 
 private var snapOvFailures = 0
@@ -29,19 +30,24 @@ private fun ovCheck(n: String, c: Boolean, d: String = "") {
 private fun ovStatusJson(percent: Int, muted: Boolean) = """
 {"id":1,"jsonrpc":"2.0","result":{"server":{
  "groups":[{"clients":[
-   {"config":{"instance":1,"latency":0,"name":"Cucina","volume":{"muted":$muted,"percent":$percent}},
+   {"config":{"instance":1,"latency":0,"name":"Kitchen","volume":{"muted":$muted,"percent":$percent}},
     "connected":true,
-    "host":{"arch":"x86_64","ip":"10.0.0.1","mac":"aa:01","name":"cucina","os":"Linux"},
+    "host":{"arch":"x86_64","ip":"10.0.0.1","mac":"aa:01","name":"kitchen","os":"Linux"},
     "id":"aa:01","snapclient":{"name":"Snapclient","protocolVersion":2,"version":"0.27.0"}}],
-   "id":"g-1","muted":false,"name":"Piano terra","stream_id":"default"}],
+   "id":"g-1","muted":false,"name":"Ground floor","stream_id":"default"}],
  "server":{"host":{"name":"fake"},"snapserver":{"version":"0.27.0"}},
  "streams":[{"id":"default","status":"playing","uri":{"raw":"pipe:///x"}}]}}}
 """.trimIndent().replace("\n", "")
 
 /**
- * Finto server di controllo che si comporta MALE di proposito: dopo un comando
- * rispedisce una fotografia dello stato vecchia, che e' esattamente cio' che
- * provoca il lampeggio.
+ * Fake control server that behaves BADLY on purpose: after a command it sends
+ * back an old snapshot of the state, which is exactly what causes the flicker.
+ *
+ * Its confirmations go out in the order of the commands, as a real snapserver
+ * sends them (it handles one request at a time, on one TCP connection). They
+ * used to go out from one coroutine each with the same delay, so two commands
+ * in a row could be confirmed in the opposite order: a fake fault, not one of
+ * the client.
  */
 private class FakeSnapControlServer(private val confirmDelayMs: Long = 120L) {
     val socket = ServerSocket(0)
@@ -50,6 +56,8 @@ private class FakeSnapControlServer(private val confirmDelayMs: Long = 120L) {
     @Volatile private var vol = 74
     @Volatile private var muted = false
     private var out: OutputStreamWriter? = null
+    // One thread, so confirmations with the same delay go out in FIFO order.
+    private val confirmer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
 
     fun start(scope: CoroutineScope) = scope.launch(Dispatchers.IO) {
         val client = socket.accept()
@@ -64,13 +72,12 @@ private class FakeSnapControlServer(private val confirmDelayMs: Long = 120L) {
                     setVolumeCount++
                     val p = Regex(""""percent":(\d+)""").find(line)?.groupValues?.get(1)?.toInt() ?: vol
                     val m = line.contains(""""muted":true""")
-                    // La fotografia in ritardo: porta ANCORA i valori vecchi.
+                    // The late snapshot: it STILL carries the old values.
                     send(ovStatusJson(vol, muted))
                     vol = p; muted = m
-                    scope.launch(Dispatchers.IO) {
-                        delay(confirmDelayMs)
+                    confirmer.schedule(Runnable {
                         send("""{"jsonrpc":"2.0","method":"Client.OnVolumeChanged","params":{"id":"aa:01","volume":{"muted":$m,"percent":$p}}}""")
-                    }
+                    }, confirmDelayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
             }
         }
@@ -82,6 +89,8 @@ private class FakeSnapControlServer(private val confirmDelayMs: Long = 120L) {
     }
 
     fun pushStaleSnapshot() = send(ovStatusJson(vol, muted))
+
+    fun close() { confirmer.shutdownNow(); runCatching { socket.close() } }
 }
 
 fun snapcastOverlayChecks() = runBlocking {
@@ -99,74 +108,74 @@ fun snapcastOverlayChecks() = runBlocking {
     client.start(scope)
 
     withTimeoutOrNull(4000) { while (last?.state != SnapControlState.CONNECTED) delay(30) }
-    ovCheck("connesso al finto server", last?.state == SnapControlState.CONNECTED, "stato=${last?.state}")
-    ovCheck("volume iniziale letto", last?.status?.client("aa:01")?.volumePercent == 74,
+    ovCheck("connected to the fake server", last?.state == SnapControlState.CONNECTED, "state=${last?.state}")
+    ovCheck("initial volume read", last?.status?.client("aa:01")?.volumePercent == 74,
         "${last?.status?.client("aa:01")?.volumePercent}")
 
-    // ── PRIMO comando ─────────────────────────────────────────────────────
+    // -- FIRST command ---------------------------------------------------------
     seen.clear()
     client.setClientVolume("aa:01", 20, false)
     withTimeoutOrNull(2000) { while (server.setVolumeCount < 1) delay(20) }
     delay(500)
-    ovCheck("1o comando: nessun ritorno al valore vecchio", seen.none { it == 74 },
-        "valori pubblicati: ${seen.toList()}")
-    ovCheck("1o comando: resta sul valore comandato",
+    ovCheck("1st command: no return to the old value", seen.none { it == 74 },
+        "published values: ${seen.toList()}")
+    ovCheck("1st command: stays on the commanded value",
         last?.status?.client("aa:01")?.volumePercent == 20,
         "${last?.status?.client("aa:01")?.volumePercent}")
 
-    // ── SECONDO comando: e' qui che si vedeva il difetto ──────────────────
+    // -- SECOND command: this is where the fault showed -------------------------
     seen.clear()
     client.setClientVolume("aa:01", 50, false)
     withTimeoutOrNull(2000) { while (server.setVolumeCount < 2) delay(20) }
     delay(500)
-    ovCheck("2o comando: nessun ritorno al valore precedente", seen.none { it == 20 },
-        "valori pubblicati: ${seen.toList()}")
-    ovCheck("2o comando: resta sul valore comandato",
+    ovCheck("2nd command: no return to the previous value", seen.none { it == 20 },
+        "published values: ${seen.toList()}")
+    ovCheck("2nd command: stays on the commanded value",
         last?.status?.client("aa:01")?.volumePercent == 50,
         "${last?.status?.client("aa:01")?.volumePercent}")
 
-    // ── TERZO, subito dopo il secondo senza pause ─────────────────────────
+    // -- THIRD, right after the second, with no pause --------------------------
     seen.clear()
     client.setClientVolume("aa:01", 80, false)
     client.setClientVolume("aa:01", 35, false)
     withTimeoutOrNull(2000) { while (server.setVolumeCount < 4) delay(20) }
     delay(600)
-    ovCheck("due comandi ravvicinati: vince l'ultimo",
+    ovCheck("two commands in a row: the last one wins",
         last?.status?.client("aa:01")?.volumePercent == 35,
         "${last?.status?.client("aa:01")?.volumePercent}")
 
-    // ── Una fotografia vecchia che arriva spontanea ───────────────────────
+    // -- An old snapshot that arrives on its own --------------------------------
     seen.clear()
     client.setClientVolume("aa:01", 10, false)
     delay(30)
     server.pushStaleSnapshot()
     delay(500)
-    ovCheck("fotografia spontanea non riporta indietro", seen.none { it == 35 },
-        "valori pubblicati: ${seen.toList()}")
+    ovCheck("a snapshot on its own does not go back", seen.none { it == 35 },
+        "published values: ${seen.toList()}")
 
-    // ── Il mute, due volte di fila ────────────────────────────────────────
+    // -- Mute, twice in a row ---------------------------------------------------
     client.setClientVolume("aa:01", 10, true)
     delay(400)
-    ovCheck("1o mute applicato", last?.status?.client("aa:01")?.muted == true)
+    ovCheck("1st mute applied", last?.status?.client("aa:01")?.muted == true)
     client.setClientVolume("aa:01", 10, false)
     delay(400)
-    ovCheck("2o mute (smute) applicato", last?.status?.client("aa:01")?.muted == false,
+    ovCheck("2nd mute (unmute) applied", last?.status?.client("aa:01")?.muted == false,
         "muted=${last?.status?.client("aa:01")?.muted}")
     client.setClientVolume("aa:01", 10, true)
     delay(400)
-    ovCheck("3o mute applicato", last?.status?.client("aa:01")?.muted == true,
+    ovCheck("3rd mute applied", last?.status?.client("aa:01")?.muted == true,
         "muted=${last?.status?.client("aa:01")?.muted}")
 
-    // ── Il gruppo ─────────────────────────────────────────────────────────
+    // -- The group --------------------------------------------------------------
     client.setGroupMute("g-1", true)
     delay(300)
-    ovCheck("il mute di gruppo non torna indietro",
+    ovCheck("group mute does not go back",
         last?.status?.groups?.first()?.muted == true)
 
-    client.stop(); scope.cancel(); runCatching { server.socket.close() }
+    client.stop(); scope.cancel(); server.close()
     delay(200)
     if (snapOvFailures > 0) {
-        println("  $snapOvFailures controlli falliti")
+        println("  $snapOvFailures checks failed")
         kotlin.system.exitProcess(1)
     }
 }

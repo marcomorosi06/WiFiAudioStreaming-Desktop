@@ -72,16 +72,23 @@ object ConfigPaths {
 
     fun tmpDir(): File = File(System.getProperty("java.io.tmpdir", "."))
 
-    fun portFile(pid: Long): File = File(tmpDir(), "wfas-$pid.port")
-
-    fun portFileGlob(): String = File(tmpDir(), "wfas-<pid>.port").path
+    /**
+     * Where the control session files are, for the help: the same place as
+     * IpcAuth.runtimeDir(), worked out without creating anything.
+     */
+    fun portFileGlob(): String {
+        val xdg = System.getenv("XDG_RUNTIME_DIR")?.trim().orEmpty()
+        val dir = if (xdg.isNotEmpty() && File(xdg).isDirectory) File(xdg, "wfas")
+        else File(tmpDir(), "wfas-" + (System.getProperty("user.name")?.replace(Regex("[^A-Za-z0-9_.-]"), "_") ?: "user"))
+        return File(dir, "wfas-<pid>.port").path
+    }
 
     fun sdpFile(): File = File(tmpDir(), "stream.sdp")
 
     fun describeForHelp(): List<Pair<String, String>> = listOf(
         "settings file"  to homeRelative(configFile().path),
         "WFAS v3 records" to homeRelative((if (overrideConfigFile != null) File(configDir(), "wfas3") else File(stateDir(), "wfas3")).path),
-        "IPC port file"  to homeRelative(portFileGlob()),
+        "control session" to homeRelative(portFileGlob()),
         "RTP descriptor" to homeRelative(sdpFile().path)
     )
 
