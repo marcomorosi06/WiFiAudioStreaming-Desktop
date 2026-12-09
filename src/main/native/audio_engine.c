@@ -56,6 +56,32 @@ static int g_debug = 0;
 
 #define AE_LOG(...) do { if (g_debug) fprintf(stderr, __VA_ARGS__); } while (0)
 
+/* -- ae_squeeze: in_frames into out_frames (out < in), linear ----------------
+ * Used to recover a capture backlog gradually instead of cutting it (a cut is
+ * an audible gap): a read takes about 1% more input than it returns.
+ * The first and the last frame are kept as they are, so consecutive chunks
+ * join without a step. 16.16 fixed point: exact enough for a ratio within a
+ * few percent of 1 and chunks of a few thousand frames. */
+static void ae_squeeze(const int16_t *in, int in_frames,
+                          int16_t *out, int out_frames, int channels) {
+    if (out_frames <= 1 || in_frames <= 1) {
+        for (int c = 0; c < channels && out_frames > 0; c++) out[c] = in[c];
+        return;
+    }
+    const int64_t step = ((int64_t)(in_frames - 1) << 16) / (out_frames - 1);
+    for (int i = 0; i < out_frames; i++) {
+        int64_t p = (int64_t)i * step;
+        int idx = (int)(p >> 16);
+        int frac = (int)(p & 0xFFFF);
+        if (i == out_frames - 1 || idx >= in_frames - 1) { idx = in_frames - 1; frac = 0; }
+        for (int c = 0; c < channels; c++) {
+            int a = in[idx * channels + c];
+            int b = (frac != 0) ? in[(idx + 1) * channels + c] : a;
+            out[i * channels + c] = (int16_t)(a + (((b - a) * frac) >> 16));
+        }
+    }
+}
+
 static void set_error(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -353,6 +379,7 @@ static int16_t float_to_s16(float f) {
 }
 
 static void wasapi_stop(void);
+static void win_timer_1ms(int on);
 
 static int is_virtual_device(const wchar_t *name) {
     static const wchar_t *keywords[] = {
@@ -734,6 +761,8 @@ static jboolean wasapi_start(int sample_rate, int channels) {
     g_frames_delivered = 0;
     g_frames_dropped = 0;
 
+    /* 1 ms Sleep while the stream runs (see win_timer_1ms). */
+    win_timer_1ms(1);
     g_initialized = 1;
     return JNI_TRUE;
 }
@@ -762,7 +791,63 @@ static int16_t fetch_frame_ch(BYTE *pData, UINT32 frame_idx, int ch, DWORD flags
     return 0;
 }
 
-static jint wasapi_read(int16_t *out, int num_stereo_samples) {
+/* -- Scheduling under load ----------------------------------------------------
+ * Two things a heavy game made audible:
+ *  - Sleep(1) sleeps a whole timer tick, about 15.6 ms, unless the process asks
+ *    for 1 ms with timeBeginPeriod: the reads came back in bursts.
+ *  - The reading thread had normal priority. MMCSS "Pro Audio" (avrt.dll) is
+ *    what Windows gives audio threads; it is taken by the thread that reads
+ *    and given back when that thread sees the stream stop.
+ * Both are loaded at run time, so nothing new is linked. */
+#if defined(_MSC_VER)
+#define AE_TLS __declspec(thread)
+#else
+#define AE_TLS __thread
+#endif
+typedef UINT (WINAPI *ae_time_period_fn)(UINT);
+typedef HANDLE (WINAPI *ae_av_set_fn)(LPCWSTR, LPDWORD);
+typedef BOOL (WINAPI *ae_av_revert_fn)(HANDLE);
+static HMODULE         g_winmm        = NULL;
+static ae_time_period_fn fn_time_end_period = NULL;
+static int             g_timer_1ms    = 0;
+static HMODULE         g_avrt         = NULL;
+static ae_av_set_fn    fn_av_set      = NULL;
+static ae_av_revert_fn fn_av_revert   = NULL;
+static AE_TLS HANDLE   t_mmcss        = NULL;
+
+static void win_timer_1ms(int on) {
+    if (on && !g_timer_1ms) {
+        if (!g_winmm) g_winmm = LoadLibraryA("winmm.dll");
+        if (!g_winmm) return;
+        ae_time_period_fn begin = (ae_time_period_fn)(void *)GetProcAddress(g_winmm, "timeBeginPeriod");
+        fn_time_end_period = (ae_time_period_fn)(void *)GetProcAddress(g_winmm, "timeEndPeriod");
+        if (begin && fn_time_end_period && begin(1) == 0) g_timer_1ms = 1;
+    } else if (!on && g_timer_1ms) {
+        if (fn_time_end_period) fn_time_end_period(1);
+        g_timer_1ms = 0;
+    }
+}
+
+static void win_mmcss_enter(void) {
+    if (t_mmcss) return;
+    if (!g_avrt) {
+        g_avrt = LoadLibraryA("avrt.dll");
+        if (!g_avrt) return;
+        fn_av_set    = (ae_av_set_fn)(void *)GetProcAddress(g_avrt, "AvSetMmThreadCharacteristicsW");
+        fn_av_revert = (ae_av_revert_fn)(void *)GetProcAddress(g_avrt, "AvRevertMmThreadCharacteristics");
+    }
+    if (!fn_av_set || !fn_av_revert) return;
+    DWORD task = 0;
+    t_mmcss = fn_av_set(L"Pro Audio", &task);
+    if (t_mmcss) AE_LOG("[AudioEngine/WASAPI] capture thread in MMCSS Pro Audio\n");
+}
+
+static void win_mmcss_leave(void) {
+    if (t_mmcss && fn_av_revert) fn_av_revert(t_mmcss);
+    t_mmcss = NULL;
+}
+
+static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
     g_reading = 1;
 #if defined(_MSC_VER)
     MemoryBarrier();
@@ -771,8 +856,10 @@ static jint wasapi_read(int16_t *out, int num_stereo_samples) {
 #endif
     if (!g_initialized || g_stopping || !g_capture_client) {
         g_reading = 0;
+        win_mmcss_leave();
         return 0;
     }
+    win_mmcss_enter();
 
     HRESULT hr;
     int written = 0;
@@ -932,10 +1019,72 @@ static jint wasapi_read(int16_t *out, int num_stereo_samples) {
     return (jint)written;
 }
 
+/* -- Gradual backlog recovery ------------------------------------------------
+ * After the reading thread was late (a heavy game), the audio it did not read
+ * stays queued, in WASAPI's buffer and in g_pending, and was never dropped:
+ * the latency stayed that much higher. Above WIN_DRAIN_START_MS of backlog,
+ * each read now takes 1% more audio and resamples it (ae_squeeze): 17 cents
+ * of pitch for a few seconds, no gap, until it is under WIN_DRAIN_STOP_MS. */
+#define WIN_DRAIN_START_MS   40
+#define WIN_DRAIN_STOP_MS    20
+#define WIN_DRAIN_PERMILLE   10
+static int      g_win_draining = 0;
+static int16_t *g_win_scratch  = NULL;
+static int      g_win_scratch_frames = 0;
+
+/* Frames queued for us, at the requested rate. */
+static int wasapi_backlog_frames(void) {
+    int rate = g_rate_req > 0 ? g_rate_req : 48000;
+    long long frames = (long long)g_pending_len;
+    if (g_src_rate > 0) frames += (long long)g_src_accum_len * rate / g_src_rate;
+    UINT32 pad = 0;
+    if (g_audio_client && SUCCEEDED(IAudioClient_GetCurrentPadding(g_audio_client, &pad)) && g_src_rate > 0)
+        frames += (long long)pad * rate / g_src_rate;
+    return frames > 0x7FFFFFFF ? 0x7FFFFFFF : (int)frames;
+}
+
+static jint wasapi_read(int16_t *out, int num_stereo_samples) {
+    if (!g_initialized || g_stopping || num_stereo_samples < 2)
+        return wasapi_read_raw(out, num_stereo_samples);
+    int rate = g_rate_req > 0 ? g_rate_req : 48000;
+    int backlog = wasapi_backlog_frames();
+    if (!g_win_draining && backlog > rate * WIN_DRAIN_START_MS / 1000) {
+        g_win_draining = 1;
+        AE_LOG("[AudioEngine/WASAPI] recupero %d ms di arretrato, gradualmente\n",
+               backlog * 1000 / rate);
+    } else if (g_win_draining && backlog < rate * WIN_DRAIN_STOP_MS / 1000) {
+        g_win_draining = 0;
+    }
+    if (!g_win_draining) return wasapi_read_raw(out, num_stereo_samples);
+
+    int k = num_stereo_samples * WIN_DRAIN_PERMILLE / 1000;
+    if (k < 1) k = 1;
+    int in_frames = num_stereo_samples + k;
+    if (in_frames > g_win_scratch_frames) {
+        int16_t *p = (int16_t *)realloc(g_win_scratch, (size_t)in_frames * 2 * sizeof(int16_t));
+        if (!p) return wasapi_read_raw(out, num_stereo_samples);
+        g_win_scratch = p;
+        g_win_scratch_frames = in_frames;
+    }
+    jint got = wasapi_read_raw(g_win_scratch, in_frames);
+    if (got == in_frames) {
+        ae_squeeze(g_win_scratch, in_frames, out, num_stereo_samples, 2);
+        return (jint)num_stereo_samples;
+    }
+    if (got <= 0) return got;
+    /* Less than asked (the stream is stopping): hand it over as it is. */
+    if (got > num_stereo_samples) got = num_stereo_samples;
+    memcpy(out, g_win_scratch, (size_t)got * 2 * sizeof(int16_t));
+    return got;
+}
+
 static void wasapi_stop(void) {
     if (!g_initialized) return;
 
     g_stopping = 1;
+    win_timer_1ms(0);
+    g_win_draining = 0;
+    if (g_win_scratch) { free(g_win_scratch); g_win_scratch = NULL; g_win_scratch_frames = 0; }
     while (g_reading) { Sleep(1); }
 
     g_initialized = 0;
@@ -1409,7 +1558,14 @@ static int     g_pa_lat_n       = 0;      /* campioni raccolti nella finestra  *
  * out to remove nothing, and follows a source that gets faster at once. */
 static int     g_pa_floor       = 0;
 static int     g_pa_prev_min    = -1;     /* window minimum before the last one */
-static int     g_pa_last_trim   = 0;      /* frames cut at the end of that window */
+/* Backlog is recovered gradually, not cut: cutting it threw real audio away,
+ * one gap per window, which is the "glitch every 2 s" heard under a heavy game
+ * (RDR2 through Proton), where the capture thread falls behind now and then
+ * and the backlog is real. While g_pa_drain > 0 each read takes PA_DRAIN_PERMILLE
+ * more input frames than it returns and resamples them (linear): about 1%
+ * faster, 17 cents of pitch for a few seconds, and no gap. */
+static int     g_pa_drain       = 0;      /* frames still to recover           */
+static int     g_pa_drained     = 0;      /* frames recovered in this window   */
 
 /* ── Politica di latenza ───────────────────────────────────────────────────────
  * WASAPI in loopback tiene un ring da 200 ms e RISCRIVE i campioni piu' vecchi
@@ -1440,6 +1596,7 @@ static int     g_pa_last_trim   = 0;      /* frames cut at the end of that windo
 #define PA_BACKLOG_MARGIN_MS   15   /* isteresi: sotto target+margine non si tocca */
 #define PA_BACKLOG_HARD_MS    200   /* tetto duro, come il ring WASAPI         */
 #define PA_MAXLENGTH_MS       500   /* server-side room before it drops audio  */
+#define PA_DRAIN_PERMILLE      10   /* gradual recovery: 1% more input per read */
 
 /* ── Speaker mute / restore ───────────────────────────────────────────────── */
 static int  g_did_mute_sink      = 0;
@@ -1641,7 +1798,8 @@ static void pulse_prime_stream(void) {
     g_pa_lat_n   = 0;
     g_pa_floor     = 0;
     g_pa_prev_min  = -1;
-    g_pa_last_trim = 0;
+    g_pa_drain     = 0;
+    g_pa_drained   = 0;
 
     if (fn_pa_simple_get_latency) {
         /* Allineati al "live". Serve un ciclo, non un colpo solo: mentre
@@ -1786,16 +1944,24 @@ static jint pulse_read(int16_t *buf, int num_frames) {
             g_pa_lat_min   = INT32_MAX;
             g_pa_lat_n     = 0;
             g_pa_prev_min  = -1;
-            g_pa_last_trim = 0;
+            g_pa_drain     = 0;
+            g_pa_drained   = 0;
         } else {
+            /* Nothing left above the latency of the source: stop recovering,
+             * or the reads would wait for audio and the stream run slow. */
+            if (g_pa_drain > 0 && avail <= g_pa_floor + target) g_pa_drain = 0;
             if (avail < g_pa_lat_min) g_pa_lat_min = avail;
             if (++g_pa_lat_n >= PA_TRIM_WINDOW) {
                 int m = g_pa_lat_min;
-                /* A trim at the end of the last window that lowered nothing:
+                /* Audio recovered during the window that lowered nothing:
                  * what is left is latency of the source, not audio waiting. */
-                if (g_pa_last_trim > 0 && g_pa_prev_min >= 0 &&
-                    m > g_pa_prev_min - g_pa_last_trim / 2)
+                int drained = g_pa_drained;
+                g_pa_drained = 0;
+                if (drained > 0 && g_pa_prev_min >= 0 &&
+                    m > g_pa_prev_min - drained / 2) {
                     g_pa_floor = (m - target > 0) ? m - target : 0;
+                    g_pa_drain = 0;
+                }
                 /* A source that got faster lowers the floor at once. */
                 if (m - target < g_pa_floor)
                     g_pa_floor = (m - target > 0) ? m - target : 0;
@@ -1805,19 +1971,12 @@ static jint pulse_read(int16_t *buf, int num_frames) {
                        g_pa_floor * 1000 / g_pa_rate);
                 /* Il minimo della finestra e' l'arretrato che non si riassorbe
                  * da solo: quella e' latenza, non fluttuazione. Only what is
-                 * above the latency of the source is cut. */
+                 * above the latency of the source is recovered, gradually. */
                 int excess = m - (g_pa_floor + target);
-                g_pa_last_trim = 0;
-                if (excess > margin) {
-                    double waited = pulse_discard_frames(excess);
-                    if (pulse_discard_waited(excess, waited)) {
-                        /* It had to wait for what it cut: no backlog was
-                         * there. Never again for this latency. */
-                        g_pa_floor = (m - target > 0) ? m - target : 0;
-                    } else {
-                        g_pa_last_trim = excess;
-                    }
-                }
+                g_pa_drain = (excess > margin) ? excess : 0;
+                if (g_pa_drain > 0)
+                    AE_LOG("[AudioEngine/Linux] recupero %d ms di arretrato, "
+                           "gradualmente\n", g_pa_drain * 1000 / g_pa_rate);
                 g_pa_prev_min = m;
                 g_pa_lat_min  = INT32_MAX;
                 g_pa_lat_n    = 0;
@@ -1827,11 +1986,23 @@ static jint pulse_read(int16_t *buf, int num_frames) {
         if (g_mic_enabled && avail <= 0) { g_pa_reading = 0; return 0; }
     }
 
-    /* ── 2. Una sola read bloccante del chunk intero ────────────────────────*/
-    size_t bytes = (size_t)num_frames * (size_t)g_pa_frame_bytes;
+    /* -- 2. Una sola read bloccante del chunk intero ----------------------------
+     * While recovering backlog, k more frames go into the scratch and are
+     * resampled into num_frames (ae_squeeze). */
+    int k = 0;
+    if (g_pa_drain > 0 && g_pa_scratch) {
+        k = num_frames * PA_DRAIN_PERMILLE / 1000;
+        if (k < 1) k = 1;
+        if (k > g_pa_drain) k = g_pa_drain;
+        if ((size_t)(num_frames + k) * (size_t)g_pa_frame_bytes > g_pa_scratch_sz) k = 0;
+    }
+    int16_t *dst = (k > 0) ? g_pa_scratch : buf;
+    size_t bytes = (size_t)(num_frames + k) * (size_t)g_pa_frame_bytes;
     int err = 0;
-    if (fn_pa_simple_read(g_pa_stream, buf, bytes, &err) < 0) {
+    if (fn_pa_simple_read(g_pa_stream, dst, bytes, &err) < 0) {
         if (g_pa_stopping) { g_pa_reading = 0; return 0; }
+        g_pa_drain = 0;
+        bytes = (size_t)num_frames * (size_t)g_pa_frame_bytes;
 
         const char *msg = fn_pa_strerror ? fn_pa_strerror(err) : "unknown";
         g_pa_err_streak++;
@@ -1852,6 +2023,11 @@ static jint pulse_read(int16_t *buf, int num_frames) {
         return -1;
     }
 
+    if (k > 0) {
+        ae_squeeze(g_pa_scratch, num_frames + k, buf, num_frames, g_pa_channels);
+        g_pa_drain   -= k;
+        g_pa_drained += k;
+    }
     g_pa_err_streak = 0;
     g_pa_reading = 0;
     return (jint)num_frames;

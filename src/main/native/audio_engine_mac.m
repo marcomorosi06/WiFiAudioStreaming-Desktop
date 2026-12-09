@@ -72,6 +72,41 @@ static void ring_write(const int16_t *src, size_t n_shorts) {
     __atomic_store_n(&g_ring->write_pos, wp + n_shorts, __ATOMIC_RELEASE);
 }
 
+/* -- Gradual backlog recovery ------------------------------------------------
+ * When the reading thread is late (a heavy game), audio queues in the ring.
+ * It used to be cut at once above 10 reads (~100 ms): an audible gap. Now,
+ * above RING_DRAIN_START reads of backlog, a read takes 1% more audio and
+ * resamples it (mac_squeeze, the same as ae_squeeze in audio_engine.c): 17
+ * cents of pitch for a few seconds, no gap, until it is under
+ * RING_DRAIN_STOP reads. Only above RING_HARD reads (~300 ms) is it cut. */
+#define RING_DRAIN_START   4
+#define RING_DRAIN_STOP    2
+#define RING_HARD         30
+#define RING_DRAIN_PERMILLE 10
+static int      g_ring_draining = 0;
+static int16_t *g_ring_scratch  = NULL;
+static size_t   g_ring_scratch_shorts = 0;
+
+static void mac_squeeze(const int16_t *in, int in_frames,
+                        int16_t *out, int out_frames, int channels) {
+    if (out_frames <= 1 || in_frames <= 1) {
+        for (int c = 0; c < channels && out_frames > 0; c++) out[c] = in[c];
+        return;
+    }
+    const int64_t step = ((int64_t)(in_frames - 1) << 16) / (out_frames - 1);
+    for (int i = 0; i < out_frames; i++) {
+        int64_t p = (int64_t)i * step;
+        int idx = (int)(p >> 16);
+        int frac = (int)(p & 0xFFFF);
+        if (i == out_frames - 1 || idx >= in_frames - 1) { idx = in_frames - 1; frac = 0; }
+        for (int c = 0; c < channels; c++) {
+            int a = in[idx * channels + c];
+            int b = (frac != 0) ? in[(idx + 1) * channels + c] : a;
+            out[i * channels + c] = (int16_t)(a + (((b - a) * frac) >> 16));
+        }
+    }
+}
+
 static int ring_read(int16_t *dst, size_t n_shorts) {
     if (!g_ring) return 0;
     uint64_t rp = g_ring->read_pos;
@@ -80,9 +115,35 @@ static int ring_read(int16_t *dst, size_t n_shorts) {
     if (available < n_shorts) return 0;
 
     size_t cap_shorts = RING_CAPACITY / sizeof(int16_t);
-    uint64_t max_latency = (uint64_t)n_shorts * 10;
-    if (available > max_latency) {
+    if (available > (uint64_t)n_shorts * RING_HARD) {
+        /* Emergency only: as far behind as this, the gap is the lesser evil. */
         rp = wp - (uint64_t)n_shorts * 2;
+        available = wp - rp;
+        g_ring_draining = 0;
+    }
+
+    if (!g_ring_draining && available > (uint64_t)n_shorts * RING_DRAIN_START)
+        g_ring_draining = 1;
+    else if (g_ring_draining && available < (uint64_t)n_shorts * RING_DRAIN_STOP)
+        g_ring_draining = 0;
+
+    int frames = (int)(n_shorts / 2);
+    int k = g_ring_draining ? frames * RING_DRAIN_PERMILLE / 1000 : 0;
+    if (g_ring_draining && k < 1) k = 1;
+    size_t in_shorts = n_shorts + (size_t)k * 2;
+    if (k > 0 && (available < in_shorts || frames < 2)) k = 0;
+    if (k > 0 && in_shorts > g_ring_scratch_shorts) {
+        int16_t *p = (int16_t *)realloc(g_ring_scratch, in_shorts * sizeof(int16_t));
+        if (p) { g_ring_scratch = p; g_ring_scratch_shorts = in_shorts; } else k = 0;
+    }
+
+    if (k > 0) {
+        for (size_t i = 0; i < in_shorts; i++) {
+            g_ring_scratch[i] = g_ring->buf[(rp + i) & (cap_shorts - 1)];
+        }
+        mac_squeeze(g_ring_scratch, frames + k, dst, frames, 2);
+        __atomic_store_n(&g_ring->read_pos, rp + in_shorts, __ATOMIC_RELEASE);
+        return 1;
     }
 
     for (size_t i = 0; i < n_shorts; i++) {
@@ -93,6 +154,7 @@ static int ring_read(int16_t *dst, size_t n_shorts) {
 }
 
 static void ring_reset(void) {
+    g_ring_draining = 0;
     if (!g_ring) return;
     uint64_t wp = __atomic_load_n(&g_ring->write_pos, __ATOMIC_ACQUIRE);
     __atomic_store_n(&g_ring->read_pos, wp, __ATOMIC_RELEASE);
@@ -305,6 +367,7 @@ jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
             mac_set_error("Allocazione ring buffer fallita");
             return JNI_FALSE;
         }
+        g_ring_draining = 0;
 
         g_sema = dispatch_semaphore_create(0);
         __block int start_ok = 0;

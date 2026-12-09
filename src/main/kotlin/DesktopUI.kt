@@ -2790,8 +2790,20 @@ private fun snapVolume(raw: Float, tolerance: Float): Float {
 }
 
 // Indicatore rosso pulsante "Live"
+// It pulses only while the window has the focus. An endless animation redraws
+// the window at every frame of the screen, and on Linux the window is drawn by
+// the CPU (skiko SOFTWARE): behind a heavy game that CPU time was taken from
+// the audio capture, which then fell behind (audible glitches).
 @Composable
 fun LivePulse() {
+    if (!androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .background(MaterialTheme.colorScheme.error, CircleShape)
+        )
+        return
+    }
     val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
     val alpha by infiniteTransition.animateFloat(
         initialValue = 1f, targetValue = 0.3f, label = "alpha",

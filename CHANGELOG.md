@@ -7,6 +7,25 @@ the versions before 1.3.0 are on the GitHub releases page and in the app
 
 ## 1.3.0 - 2026-12-07
 
+### Audio under heavy games (Linux, Windows, macOS)
+
+- The capture no longer cuts its backlog: under a heavy game (Red Dead
+  Redemption 2 through Proton) the capture thread falls behind now and then,
+  and the backlog it then cut once every ~2 s was real audio, a glitch every
+  2 s on the client. It is now recovered gradually: for a few seconds each
+  read takes 1% more audio and resamples it (17 cents of pitch, no gap). Only
+  a backlog above 200 ms is still cut at once.
+- Windows: the queued audio left by a late read is now recovered the same
+  way; before, it stayed queued for good (up to 1 s more latency). Sleep(1)
+  in the capture loop now lasts 1 ms (timeBeginPeriod while streaming) instead
+  of a 15.6 ms timer tick, which made the reads come in bursts. The capture
+  thread runs in MMCSS "Pro Audio", the class Windows gives audio threads.
+- macOS: the capture ring no longer drops 100 ms at once when the reader is
+  late; it recovers the same way, and cuts only above about 300 ms.
+- The "live" dots of the window pulse only while the window has the focus:
+  the endless animation redrew the window at every screen frame, drawn by the
+  CPU on Linux, taking time from the capture behind a game.
+
 ### Licences, checked by every build
 
 - Every licence text copied from another project is pinned in

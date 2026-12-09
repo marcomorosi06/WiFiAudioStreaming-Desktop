@@ -485,11 +485,21 @@ fun KitChip(text: String, icon: ImageVector?, hue: Hue, modifier: Modifier = Mod
     }
 }
 
-/** A dot that beats: something is live. */
+/**
+ * A dot that beats: something is live. It beats only while the window has the
+ * focus: an endless animation redraws the window at every frame of the screen,
+ * which on Linux the CPU draws (skiko SOFTWARE), and behind a heavy game that
+ * time was taken from the audio capture (see LivePulse).
+ */
 @Composable
 fun LiveDot(color: Color, modifier: Modifier = Modifier) {
+    val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     val beat = remember { Animatable(1f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(focused) {
+        if (!focused) {
+            beat.snapTo(1f)
+            return@LaunchedEffect
+        }
         while (isActive) {
             beat.animateTo(1.35f, tween(520))
             beat.animateTo(1f, tween(680))
