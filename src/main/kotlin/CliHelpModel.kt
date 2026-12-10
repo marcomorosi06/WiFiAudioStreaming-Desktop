@@ -1011,8 +1011,12 @@ object CliHelpModel {
                         tokens = listOf("--usb"),
                         detail = "The phone becomes the gateway and wfas finds the link. The jitter " +
                                 "is lower and steadier than on Wi-Fi, which lets the buffer shrink. " +
-                                "With WFAS v3 the cable is then the only way: nothing goes over " +
-                                "Wi-Fi, and it waits for the cable if it is not up yet. On macOS " +
+                                "The cable is then the only way, for every protocol: WFAS sends " +
+                                "nothing over Wi-Fi or another network and waits for the cable if " +
+                                "it is not up yet (WFAS v2 too, unless --wifi on); --http serves " +
+                                "the cable address to callers on the cable only; --rtp goes " +
+                                "through the cable; --dlna and --snapcast, which need a network, " +
+                                "do not start. Without the cable nothing is sent. On macOS " +
                                 "recent phones (NCM) need no driver, older ones (RNDIS) do. Saved as " +
                                 "net.usbMode."
                     ),
@@ -1033,12 +1037,15 @@ object CliHelpModel {
                         brief = "server, client: whether WFAS also goes over Wi-Fi.",
                         default = "auto",
                         tokens = listOf("--wifi"),
-                        detail = "on    over Wi-Fi and over the cable\n" +
-                                "auto  over Wi-Fi until the USB cable is up, then the cable only\n" +
+                        detail = "on    over Wi-Fi and over the cable, even with --usb (WFAS v2;\n" +
+                                "      WFAS v3 keeps to the cable with --usb)\n" +
+                                "auto  over Wi-Fi while USB mode is off; with --usb the cable\n" +
+                                "      only, waiting for it when it is not there\n" +
                                 "off   never over Wi-Fi: the cable, and the other protocols\n\n" +
-                                "With off, no cable and no --rtp, --http, --dlna or --snapcast " +
-                                "there is nothing to serve, and the server does not start. Saved " +
-                                "as net.wfasMode."
+                                "With off and nothing else that can run (no cable, and none of " +
+                                "--rtp, --http, --dlna or --snapcast that may run), there is " +
+                                "nothing to serve and the server does not start. Saved as " +
+                                "net.wfasMode."
                     )
                 )
             )

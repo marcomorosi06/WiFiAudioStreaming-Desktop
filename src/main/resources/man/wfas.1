@@ -38,7 +38,7 @@ devices | control | config | firewall | update | licenses
 help [topic | all]
 .SH DESCRIPTION
 .PP
-wfas sends the audio of this computer to other devices on the same network, or plays theirs. Its own protocol is WFAS v3: devices pair once, only paired devices connect, and the audio is always encrypted. WFAS v2, the legacy protocol, stays available for devices that do not have v3 yet (\-\-v2 for one run, 'wfas protocol v2' for the device). wfas also speaks RTP, HTTP, DLNA and Snapcast, so devices that know nothing about WFAS can play the same audio, and it listens to RTP streams and Snapcast servers too.
+wfas sends the audio of this computer to other devices on the same network, or plays theirs. Its own protocol is WFAS v3: devices pair once, only paired devices connect, and the audio is always encrypted. That encryption is experimental and must be treated as not secure: prefer the USB cable or a network you trust, and see 'wfas notice', which every command needs accepted once. WFAS v2, the legacy protocol, stays available for devices that do not have v3 yet (\-\-v2 for one run, 'wfas protocol v2' for the device). wfas also speaks RTP, HTTP, DLNA and Snapcast, so devices that know nothing about WFAS can play the same audio, and it listens to RTP streams and Snapcast servers too.
 .PP
 Every command line has the form 'wfas <command> [arguments] [options]'; the options belong to the command they follow. Every run uses the saved settings, the same ones as the desktop application, and an option on the command line wins for that run; \-\-no\-config ignores them. Launched by a double click wfas opens the application; from a terminal with no command it prints a short hint.
 .PP
@@ -806,7 +806,7 @@ Without either, WFAS v2 binds both families and joins both groups (239.255.0.1 a
 Stream over the USB cable (USB tethering on the phone).
 .RS
 .PP
-The phone becomes the gateway and wfas finds the link. The jitter is lower and steadier than on Wi\-Fi, which lets the buffer shrink. With WFAS v3 the cable is then the only way: nothing goes over Wi\-Fi, and it waits for the cable if it is not up yet. On macOS recent phones (NCM) need no driver, older ones (RNDIS) do. Saved as net.usbMode.
+The phone becomes the gateway and wfas finds the link. The jitter is lower and steadier than on Wi\-Fi, which lets the buffer shrink. The cable is then the only way, for every protocol: WFAS sends nothing over Wi\-Fi or another network and waits for the cable if it is not up yet (WFAS v2 too, unless \-\-wifi on); \-\-http serves the cable address to callers on the cable only; \-\-rtp goes through the cable; \-\-dlna and \-\-snapcast, which need a network, do not start. Without the cable nothing is sent. On macOS recent phones (NCM) need no driver, older ones (RNDIS) do. Saved as net.usbMode.
 .RE
 .TP
 .B \-\-no\-usb
@@ -828,12 +828,14 @@ Default: auto.
 .PP
 .RS 2
 .nf
-on    over Wi\-Fi and over the cable
-auto  over Wi\-Fi until the USB cable is up, then the cable only
+on    over Wi\-Fi and over the cable, even with \-\-usb (WFAS v2;
+      WFAS v3 keeps to the cable with \-\-usb)
+auto  over Wi\-Fi while USB mode is off; with \-\-usb the cable
+      only, waiting for it when it is not there
 off   never over Wi\-Fi: the cable, and the other protocols
 .fi
 .RE
-With off, no cable and no \-\-rtp, \-\-http, \-\-dlna or \-\-snapcast there is nothing to serve, and the server does not start. Saved as net.wfasMode.
+With off and nothing else that can run (no cable, and none of \-\-rtp, \-\-http, \-\-dlna or \-\-snapcast that may run), there is nothing to serve and the server does not start. Saved as net.wfasMode.
 .RE
 .PP
 See also: wfas help server, wfas help client, wfas help troubleshooting.
@@ -1409,7 +1411,7 @@ On Linux, where the settings, the WFAS v3 records and the control session files 
 Done.
 .TP
 .B 1
-Usage error, or a confirmation that was not given (\-\-yes missing without a terminal).
+Usage error, or a confirmation that was not given (\-\-yes missing without a terminal), or the security notice not accepted ('wfas notice').
 .TP
 .B 2
 Not found: no pairing, no server answered, the pairing window or the invite expired, no running instance to ask.
@@ -1425,7 +1427,7 @@ Refused by the control channel of a running instance.
 .SH NOTES
 WFAS v2 only: a unicast server is bound to the address of its client for the whole session, so control messages from any other address are discarded and a third device on the network cannot end someone else's session. WFAS v3 authenticates every packet of a paired session instead.
 .PP
-The SDP descriptor of 'wfas server \-\-rtp' describes raw 16\-bit PCM (L16) over RTP, which VLC, ffplay and GStreamer play.
+The SDP descriptor of 'wfas server \-\-rtp' describes raw 16\-bit PCM (L16) over RTP, which VLC, ffplay and GStreamer play. With WFAS v3, RTP always goes to its multicast group, and the descriptor says so.
 .PP
 No audio is recorded or saved: it is processed in memory while it streams. The privacy policy of the project lists everything wfas keeps, and where.
 .SH LICENSING

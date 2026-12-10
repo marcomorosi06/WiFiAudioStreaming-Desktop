@@ -215,14 +215,22 @@ fun snapcastProtocolChecks() {
     check(
         "snapcast alone can start the server",
         WfasPolicy.canStartServerWith(
-            WfasPolicy.MODE_OFF, usbReady = false, rtpEnabled = false,
+            WfasPolicy.MODE_OFF, usbOn = false, usbReady = false, rtpEnabled = false,
             httpEnabled = false, dlnaEnabled = false, snapcastEnabled = true
+        )
+    )
+    // USB mode is the cable only: WFAS may start on the cable and wait for it.
+    check(
+        "USB mode: WFAS on the cable can start the server before the cable is up",
+        WfasPolicy.canStartServerWith(
+            WfasPolicy.MODE_OFF, usbOn = true, usbReady = false, rtpEnabled = false,
+            httpEnabled = false, dlnaEnabled = false, snapcastEnabled = false
         )
     )
     check(
         "no protocol still refuses",
         !WfasPolicy.canStartServerWith(
-            WfasPolicy.MODE_OFF, usbReady = false, rtpEnabled = false,
+            WfasPolicy.MODE_OFF, usbOn = false, usbReady = false, rtpEnabled = false,
             httpEnabled = false, dlnaEnabled = false, snapcastEnabled = false
         )
     )

@@ -16,7 +16,9 @@ object CliHelpMan {
     private const val DESCRIPTION =
         "wfas sends the audio of this computer to other devices on the same network, or plays " +
         "theirs. Its own protocol is WFAS v3: devices pair once, only paired devices connect, and " +
-        "the audio is always encrypted. WFAS v2, the legacy protocol, stays available for devices " +
+        "the audio is always encrypted. That encryption is experimental and must be treated as not " +
+        "secure: prefer the USB cable or a network you trust, and see 'wfas notice', which every " +
+        "command needs accepted once. WFAS v2, the legacy protocol, stays available for devices " +
         "that do not have v3 yet (--v2 for one run, 'wfas protocol v2' for the device). wfas also " +
         "speaks RTP, HTTP, DLNA and Snapcast, so devices that know nothing about WFAS can play the " +
         "same audio, and it listens to RTP streams and Snapcast servers too.\n" +
@@ -32,7 +34,8 @@ object CliHelpMan {
 
     private val EXIT_STATUS = listOf(
         "0" to "Done.",
-        "1" to "Usage error, or a confirmation that was not given (--yes missing without a terminal).",
+        "1" to "Usage error, or a confirmation that was not given (--yes missing without a terminal), " +
+            "or the security notice not accepted ('wfas notice').",
         "2" to "Not found: no pairing, no server answered, the pairing window or the invite expired, " +
             "no running instance to ask.",
         "3" to "Disconnected: a session that was running ended.",
@@ -47,7 +50,8 @@ object CliHelpMan {
         "paired session instead.",
 
         "The SDP descriptor of 'wfas server --rtp' describes raw 16-bit PCM (L16) over RTP, which " +
-        "VLC, ffplay and GStreamer play.",
+        "VLC, ffplay and GStreamer play. With WFAS v3, RTP always goes to its multicast group, and " +
+        "the descriptor says so.",
 
         "No audio is recorded or saved: it is processed in memory while it streams. The privacy " +
         "policy of the project lists everything wfas keeps, and where."
