@@ -182,6 +182,8 @@ class Wfas3Engine(
 
     private class Group(val addr: Wfas3Addr, val ch: DatagramChannel, val key: MembershipKey?, val sessions: MutableSet<Int>)
     private val groups = HashMap<Wfas3Addr, Group>()
+    /** Session -> pair slot of every session that is up (see setMayReceive). */
+    private val livePairs = HashMap<Int, Int>()
 
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<Wfas3Listener>()
     @Volatile var audioSink: Wfas3AudioSink? = null
@@ -444,6 +446,7 @@ class Wfas3Engine(
         lock.withLock {
             Wfas3Native.nDestroy(h)
             h = 0L
+            livePairs.clear()
             closeSockets()
             outBuf.fill(0)
         }
@@ -478,6 +481,53 @@ class Wfas3Engine(
     }
 
     fun pair(slot: Int): Wfas3PairInfo? = pairs().firstOrNull { it.slot == slot }
+
+    /** True while a session with the pair in [slot] is up. */
+    fun hasSession(slot: Int): Boolean = lock.withLock { livePairs.containsValue(slot) }
+
+    /**
+     * Lets the paired device in [slot] receive this device's audio, or stops
+     * it ([allow]). The permission is kept only in the local pair record and
+     * is never sent, so this changes nothing on the network: the record is
+     * exported, its permission byte changed, imported back into the same slot
+     * and stored. An import drops the sessions of the pair without telling
+     * the roles, so the change is refused (E_STATE) while a session with that
+     * device is up. A guest pair has no record and is refused (E_ARG).
+     */
+    fun setMayReceive(slot: Int, allow: Boolean): Int = lock.withLock {
+        if (h == 0L || failed) return W3.E_STATE
+        if (livePairs.containsValue(slot)) return W3.E_STATE
+        val rec = ByteArray(W3.PAIR_RECORD_LEN)
+        val old = ByteArray(W3.PAIR_RECORD_LEN)
+        try {
+            var st = Wfas3Native.nPairExport(h, slot, rec)
+            if (st != W3.OK) return st
+            System.arraycopy(rec, 0, old, 0, rec.size)
+            val perms = rec[REC_PERMS].toInt() and 0xFF
+            val next = if (allow) perms or W3.PERM_RECEIVE else perms and W3.PERM_RECEIVE.inv()
+            if (next == perms) return W3.OK
+            rec[REC_PERMS] = next.toByte()
+            st = Wfas3Native.nPairImport(h, slot, rec)
+            if (st != W3.OK) {
+                Wfas3Native.nPairImport(h, slot, old)
+                return st
+            }
+            // Store what the core now holds, exported afresh.
+            rec.fill(0)
+            st = Wfas3Native.nPairExport(h, slot, rec)
+            val stored = st == W3.OK && try { store.savePair(slot, rec); true } catch (_: Exception) { false }
+            if (!stored) {
+                // Back to the record that is on disk, so memory and disk agree.
+                Wfas3Native.nPairImport(h, slot, old)
+                return W3.E_STATE
+            }
+            W3.OK
+        } finally {
+            rec.fill(0)
+            old.fill(0)
+            selector?.wakeup()
+        }
+    }
 
     /** Remove a pair: its sessions close with FORGET and BYE, the record is erased. */
     fun removePair(slot: Int): Int = callOut { Wfas3Native.nPairRemove(h, slot, outBuf) }
@@ -582,11 +632,11 @@ class Wfas3Engine(
 
     /**
      * Client: pair with a code (typed, scanned, or the label of a headless
-     * device). The server plays to this device; it may receive this device's
-     * audio only with [allowReceive]: by default a pairing made to listen does
-     * not let the other side pull the audio of this computer.
+     * device). The server plays to this device. By default the pairing works
+     * both ways: the other side may also receive this device's audio. With
+     * [allowReceive] false it may not; [setMayReceive] changes that later.
      */
-    fun pairWithCode(code: String, guest: Boolean, mic: Boolean, replace: Int = -1, allowReceive: Boolean = false): Int {
+    fun pairWithCode(code: String, guest: Boolean, mic: Boolean, replace: Int = -1, allowReceive: Boolean = true): Int {
         val flags = (if (guest) W3.PAIR_GUEST else 0) or (if (mic) W3.PAIR_MIC else 0)
         val perms = (if (allowReceive) W3.PERM_RECEIVE else 0) or (if (mic) W3.PERM_MICROPHONE else 0)
         return callOut { Wfas3Native.nPairStart(h, W3.PAIR_CODE, code, null, null, name, flags, perms, replace, outBuf) }
@@ -594,7 +644,7 @@ class Wfas3Engine(
 
     /** Client: pair in PIN mode with the beacon the user chose and the PIN typed; see [pairWithCode]. */
     fun pairWithPin(beacon: Wfas3Beacon, pin: String, guest: Boolean, mic: Boolean, replace: Int = -1,
-                    allowReceive: Boolean = false): Int {
+                    allowReceive: Boolean = true): Int {
         if (pin.length != 8 || pin.any { it !in '0'..'9' }) return W3.E_ARG
         val p = ByteArray(8) { pin[it].code.toByte() }
         val flags = (if (guest) W3.PAIR_GUEST else 0) or (if (mic) W3.PAIR_MIC else 0)
@@ -1010,6 +1060,8 @@ class Wfas3Engine(
         }
         if ((ev and W3.EV_GROUP_JOIN) != 0) groupJoin(out.addr, session)
         if ((ev and W3.EV_GROUP_LEAVE) != 0) groupLeave(out.addr, session)
+        if ((ev and W3.EV_SESSION_DOWN) != 0) livePairs.remove(session)
+        if ((ev and W3.EV_SESSION_UP) != 0) livePairs[session] = pair
         if ((ev and W3.EV_SESSION_DOWN) != 0) {
             // A session that goes down leaves any group it joined.
             val gone = groups.values.filter { it.sessions.contains(session) }.map { it.addr }
@@ -1183,6 +1235,8 @@ class Wfas3Engine(
     companion object {
         /** Tries of one store before the engine stops, and the pause that grows between them. */
         private const val STORE_TRIES = 3
+        /** Offset of the permission byte in a pair record (wfas3_pair_export). */
+        private const val REC_PERMS = 2
         private const val STORE_RETRY_MS = 50L
         private const val STORE_EVENTS = W3.EV_STORE_DEVICE or W3.EV_STORE_PAIR or W3.EV_PAIR_ERASED
 

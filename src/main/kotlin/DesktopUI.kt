@@ -373,6 +373,7 @@ fun AppContent(
                     val serverReady = !(isServer && !appSettings.useNativeEngine && virtualDriverStatus is VirtualDriverStatus.Missing)
                     val startAllowed = WfasPolicy.canStartServerWith(
                         appSettings.wfasMode,
+                        UsbLink.cableOnly(),
                         UsbLink.isReady(),
                         appSettings.rtpEnabled,
                         appSettings.httpEnabled,
@@ -527,6 +528,7 @@ fun AppContent(
                 if (!isStreaming && !externalLive) {
                     val startAllowed = WfasPolicy.canStartServerWith(
                         appSettings.wfasMode,
+                        UsbLink.cableOnly(),
                         UsbLink.isReady(),
                         appSettings.rtpEnabled,
                         appSettings.httpEnabled,
@@ -1083,11 +1085,12 @@ fun WelcomeScreen(
 private fun WelcomeIntro(modifier: Modifier, compact: Boolean, onStart: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val body: @Composable ColumnScope.() -> Unit = {
-        MorphingBlob(Blob(12, 0.035f), scheme.primaryContainer, Modifier.size(if (compact) 64.dp else 88.dp)) {
+        val mark = LocalAppMark.current
+        MorphingBlob(Blob(12, 0.035f), mark.shape, Modifier.size(if (compact) 64.dp else 88.dp)) {
             Icon(
                 painter = painterResource("icon-nobg.png"),
                 contentDescription = "WiFi Audio Streaming",
-                tint = scheme.onPrimaryContainer,
+                tint = mark.ink,
                 modifier = Modifier.size(if (compact) 46.dp else 64.dp)
             )
         }
@@ -1168,6 +1171,8 @@ fun SettingsScreen(
     onCustomColorChange: (Long?) -> Unit,
     onClose: () -> Unit,
     onShowWelcome: () -> Unit = {},
+    onShowSecurityNotice: () -> Unit = {},
+    onFactoryReset: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     checkingForUpdate: Boolean = false
 ) {
@@ -1265,6 +1270,8 @@ fun SettingsScreen(
                         onStreamingPortChange("9090")
                         onMicPortChange("9092")
                         onCustomColorChange(null)
+                        // Pairings, keys and the first-run screens too (FactoryReset).
+                        onFactoryReset()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -1485,6 +1492,15 @@ fun SettingsScreen(
                                             icon = Icons.Outlined.Palette,
                                             checked = appSettings.materialHues,
                                             onCheckedChange = { onAppSettingsChange(appSettings.copy(materialHues = it)) }
+                                        )
+
+                                        // Black and white: goes over the theme colour and the Material colours.
+                                        SwitchSetting(
+                                            title = Strings.get("settings_monochrome_title"),
+                                            description = Strings.get("settings_monochrome_desc"),
+                                            icon = Icons.Outlined.Contrast,
+                                            checked = appSettings.monochrome,
+                                            onCheckedChange = { onAppSettingsChange(appSettings.copy(monochrome = it)) }
                                         )
 
                                         // GPU or CPU drawing (RenderApi): read at start only.
@@ -2028,6 +2044,16 @@ fun SettingsScreen(
                                             Icon(Icons.Outlined.Celebration, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text(stringResource("show_welcome_screen"))
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+
+                                        OutlinedButton(
+                                            onClick = { onShowSecurityNotice() },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Outlined.GppMaybe, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(stringResource("security_notice_button"))
                                         }
                                         Spacer(Modifier.height(8.dp))
 
@@ -4524,6 +4550,7 @@ fun NetworkSettingsContent(
     )
     if (!WfasPolicy.canStartServerWith(
             appSettings.wfasMode,
+            UsbLink.cableOnly(),
             UsbLink.isReady(),
             appSettings.rtpEnabled,
             appSettings.httpEnabled,
@@ -5664,12 +5691,13 @@ fun AppRail(place: AppPlace, isServer: Boolean, live: Boolean, modeLocked: Boole
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // The outline of the app icon, in the colours of the theme.
-        MorphingBlob(if (live) Blob.LIVE else Blob(12, 0.035f), scheme.primaryContainer, Modifier.size(52.dp), spin = live) {
+        // The app's mark: the icon's own colours, or the custom theme's (LocalAppMark).
+        val mark = LocalAppMark.current
+        MorphingBlob(if (live) Blob.LIVE else Blob(12, 0.035f), mark.shape, Modifier.size(52.dp), spin = live) {
             Icon(
                 painter = painterResource("icon-nobg.png"),
                 contentDescription = "WiFi Audio Streaming",
-                tint = scheme.onPrimaryContainer,
+                tint = mark.ink,
                 modifier = Modifier.size(40.dp)
             )
         }

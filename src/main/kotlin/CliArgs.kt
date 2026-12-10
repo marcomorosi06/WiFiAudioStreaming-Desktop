@@ -166,6 +166,8 @@ data class CliArgs(
     val v3Cmd:           V3Command?      = null,
     val v3Pin:           Boolean         = false,
     val v3Guest:         Boolean         = false,
+    /** pair --one-way: the server may not listen to this computer. */
+    val v3OneWay:        Boolean         = false,
     val v3NoAsk:         Boolean         = false,
     val v3Yes:           Boolean         = false,
     val legacyV2:        Boolean         = false,

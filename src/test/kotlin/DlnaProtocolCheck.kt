@@ -223,6 +223,7 @@ fun main() {
     snapcastOverlayChecks()
     cliReceiveChecks()
     cliGrammarChecks()
+    serverDeliveryChecks()
 
     println()
     if (failures == 0) println("ALL CHECKS PASSED") else println("$failures CHECK(S) FAILED")

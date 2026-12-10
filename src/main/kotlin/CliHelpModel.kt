@@ -217,9 +217,10 @@ object CliHelpModel {
                         detail = "WFAS v3: every paired device, on UDP " + wfas3.W3.GROUP_PORT + "; the " +
                                 "microphone of the clients is unicast only. WFAS v2: the " +
                                 "239.255.0.1 and [ff02::5746] groups, and --auth-mode applies to " +
-                                "unicast only. RTP, HTTP, DLNA and Snapcast are served from the " +
-                                "multicast path, so with any of them multicast is on, and the " +
-                                "server says so."
+                                "unicast only. With WFAS v2, RTP, HTTP, DLNA and Snapcast are served " +
+                                "from the multicast path, so with any of them multicast is on, and " +
+                                "the server says so; WFAS v3 leaves the choice to you (RTP goes to " +
+                                "its own group either way)."
                     ),
                     HelpEntry(
                         syntax = "--v2",
@@ -648,6 +649,12 @@ object CliHelpModel {
                         tokens = listOf("--yes")
                     ),
                     HelpEntry(
+                        syntax = "--one-way",
+                        brief = "pair: only this computer listens to the server. Without it a pairing works " +
+                                "both ways: the server may also listen to this computer.",
+                        tokens = listOf("--one-way")
+                    ),
+                    HelpEntry(
                         syntax = "--guest",
                         brief = "pair: refused here. A guest pairing lives only in memory, so it would end with the command; pair as a guest from the app.",
                         tokens = listOf("--guest")
@@ -675,8 +682,10 @@ object CliHelpModel {
         intro = "Besides WFAS, 'wfas server' can speak four standard protocols at the same time, " +
                 "so devices that have never heard of WFAS can play the audio. None of them is " +
                 "authenticated or encrypted: the protection of WFAS covers the WFAS stream only, " +
-                "and these send the same audio in the clear to anyone who asks. They are served " +
-                "from the multicast path, so with any of them multicast is on. Receiving RTP and " +
+                "and these send the same audio in the clear to anyone who asks. With WFAS v2 they " +
+                "are served from the multicast path, so with any of them multicast is on; WFAS v3 " +
+                "feeds them from its own capture, one by one or to a group as chosen, and sends " +
+                "RTP to its own group. Receiving RTP and " +
                 "Snapcast is under 'wfas help receive'.",
         blocks = listOf(
             HelpBlock(
@@ -1238,8 +1247,10 @@ object CliHelpModel {
                     HelpEntry(syntax = "config edit", brief = "Open it in \$VISUAL, \$EDITOR or the default editor."),
                     HelpEntry(
                         syntax = "config reset",
-                        brief = "Every setting back to its default, the saved WFAS v2 key too.",
-                        detail = "WFAS v3 pairings and keys are kept. It asks first, or wants --yes."
+                        brief = "A fresh start: every setting back to its default, the saved WFAS v2 key too.",
+                        detail = "Every WFAS v3 pairing and key is erased as well, and the welcome and the " +
+                                "security notice show again. Refused, with nothing changed, while the app or " +
+                                "another wfas holds the pairings. It asks first, or wants --yes."
                     ),
                     HelpEntry(syntax = "config export [file]", brief = "Write the settings to a file, or to stdout."),
                     HelpEntry(syntax = "config import <file>", brief = "Load settings from a file."),

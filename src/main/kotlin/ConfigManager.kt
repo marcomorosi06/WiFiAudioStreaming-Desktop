@@ -205,6 +205,8 @@ object ConfigManager {
             { it.app.customThemeColor?.let { c -> colorLongToString(c) } }, { s, v -> appCopy(s) { copy(customThemeColor = parseColor("app.customThemeColor", v)) } }),
         CfgField("app.materialColors", CfgKind.BOOL, emptyList(), "Give the sections their own Material colours (off: everything follows the theme colour)",
             { it.app.materialHues }, { s, v -> appCopy(s) { copy(materialHues = coerceBool("app.materialColors", v)) } }),
+        CfgField("app.blackAndWhite", CfgKind.BOOL, emptyList(), "Black and white: greys only, pure black in the dark theme (goes over the theme colour)",
+            { it.app.monochrome }, { s, v -> appCopy(s) { copy(monochrome = coerceBool("app.blackAndWhite", v)) } }),
         CfgField("app.launchAtStartup", CfgKind.BOOL, emptyList(), "Launch app at OS login",
             { it.app.launchAtStartup }, { s, v -> appCopy(s) { copy(launchAtStartup = coerceBool("app.launchAtStartup", v)) } }),
         CfgField("app.autoConnectClientEnabled", CfgKind.BOOL, emptyList(), "Client auto-connects on launch",

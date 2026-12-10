@@ -435,16 +435,12 @@ fun Wfas3ServerCard(
             // The latency is the setting people reach for most: in view, not in the fold.
             LatencyPicker(app.v3LatencyMs) { onChange(app.copy(v3LatencyMs = it)) }
             // Chosen before starting: a running session keeps the way it began.
-            val all = isMulticast || app.rtpEnabled || app.httpEnabled || app.dlnaEnabled || app.snapcastEnabled
+            // The other protocols take their audio from the v3 capture, so they never
+            // force the group: each device or all together stays the user's choice.
+            val all = isMulticast
             if (!live) DeliveryPicker(
                 shared = isMulticast,
-                lockedBy = ProtocolStatus.names(
-                    wfas = false,
-                    rtp = app.rtpEnabled,
-                    http = app.httpEnabled,
-                    dlna = app.dlnaEnabled,
-                    snapcast = app.snapcastEnabled
-                ),
+                lockedBy = emptyList(),
                 onChange = onMulticastChange
             )
             if (live) {
@@ -1096,6 +1092,28 @@ private fun DeviceDetail(p: Wfas3PairInfo, onRemoved: () -> Unit) {
             }
         }
         RemoveInPlace(p, onRemoved)
+    }
+    if (!p.guest) {
+        // Whether it may listen to this computer: kept only here, changed at once.
+        var problem by remember(p.slot) { mutableStateOf<Wfas3Desktop.PermChange?>(null) }
+        ToggleTile(
+            Icons.Outlined.SwapHoriz,
+            Strings.get("w3u_may_listen_desktop"),
+            Strings.get(if (p.mayReceive) "w3u_may_listen_on_desktop" else "w3u_may_listen_off_desktop", p.name.ifBlank { "?" }),
+            p.mayReceive,
+            { on ->
+                val r = Wfas3Desktop.setMayReceive(p.slot, on)
+                problem = if (r == Wfas3Desktop.PermChange.DONE) null else r
+            },
+            Modifier.fillMaxWidth()
+        )
+        problem?.let { r ->
+            Text(
+                Strings.get(if (r == Wfas3Desktop.PermChange.CONNECTED) "w3u_may_listen_busy" else "w3u_may_listen_failed", p.name.ifBlank { "?" }),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
     }
     Overline(Strings.get("w3u_devices_means"))
     if (p.suspect) FactRow(Icons.Outlined.Autorenew, Strings.get("w3_badge_suspect"), Strings.get("w3u_fact_suspect_desc"))

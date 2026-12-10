@@ -135,6 +135,7 @@ internal class CliBuilder {
     var v3Cmd: V3Command? = null
     var v3Pin = false
     var v3Guest = false
+    var v3OneWay = false
     var v3NoAsk = false
     var yes = false
     var legacyV2 = false
@@ -191,9 +192,10 @@ internal class CliBuilder {
         guiExplicit = guiExplicit && runMode == RunMode.GUI,
         port = port,
         micPort = micPort,
-        // RTP, HTTP, DLNA and Snapcast run in the multicast path of the
-        // server (the unicast WFAS v2 path serves a single peer), so they
-        // need it. The server says so when it starts.
+        // With WFAS v2, RTP, HTTP, DLNA and Snapcast run in the multicast path
+        // of the server (its unicast path serves a single peer), so they need
+        // it, and the server says so when it starts. WFAS v3 does not: the
+        // server takes the implied multicast back (runCliServer).
         multicast = multicast || rtp || http || dlna || snapcast,
         multicastImplied = !multicast && (rtp || http || dlna || snapcast),
         rtp = rtp,
@@ -255,6 +257,7 @@ internal class CliBuilder {
         v3Cmd = v3Cmd,
         v3Pin = v3Pin,
         v3Guest = v3Guest,
+        v3OneWay = v3OneWay,
         v3NoAsk = v3NoAsk,
         v3Yes = yes,
         legacyV2 = legacyV2,
@@ -598,6 +601,7 @@ object CliGrammar {
         flag("--pin") { v3Pin = true },
         flag("--mic") { mic = true },
         flag("--guest") { v3Guest = true },
+        flag("--one-way") { v3OneWay = true },
     )
     internal val INVITE: List<Opt> = listOf(
         flag("--pin") { v3Pin = true },

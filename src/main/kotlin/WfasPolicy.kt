@@ -25,12 +25,17 @@ object WfasPolicy {
         }
     }
 
-    fun enabledOnUsb(): Boolean = UsbLink.isReady()
+    // With USB mode on, WFAS is allowed on the cable even before the cable is
+    // there: a peer or an interface counts as USB only once it is up.
+    fun enabledOnUsb(): Boolean = UsbLink.cableOnly()
 
+    // OFF_ON_USB: off the network for as long as USB mode is on, not only
+    // while the cable is up, so that a cable that drops never hands the
+    // stream to the network. ALWAYS is the user's explicit choice of both.
     fun enabledOnNetwork(): Boolean = when (mode) {
         MODE_OFF -> false
         MODE_ALWAYS -> true
-        else -> !UsbLink.isReady()
+        else -> !UsbLink.cableOnly()
     }
 
     fun enabledOn(iface: NetworkInterface): Boolean =
@@ -61,12 +66,15 @@ object WfasPolicy {
         dlnaEnabled: Boolean = false,
         snapcastEnabled: Boolean = false
     ): Boolean =
-        enabledAnywhere() || rtpEnabled || httpEnabled || dlnaEnabled || snapcastEnabled
+        enabledAnywhere() || (if (UsbLink.cableOnly()) UsbLink.isReady() && (rtpEnabled || httpEnabled)
+            else rtpEnabled || httpEnabled || dlnaEnabled || snapcastEnabled)
 
-    // Versione pura per la UI: Compose non ricompone leggendo UsbLink.isReady(),
-    // quindi lo stato del collegamento va passato come parametro osservabile.
+    // Pure version for the UI: Compose does not recompose on UsbLink.isReady(),
+    // so the state of the link comes in as observable parameters.
+    // With USB mode on, HTTP and RTP need the cable and DLNA and Snapcast stay off.
     fun canStartServerWith(
         mode: String,
+        usbOn: Boolean,
         usbReady: Boolean,
         rtpEnabled: Boolean,
         httpEnabled: Boolean,
@@ -76,8 +84,10 @@ object WfasPolicy {
         val onNetwork = when (mode) {
             MODE_OFF -> false
             MODE_ALWAYS -> true
-            else -> !usbReady
+            else -> !usbOn
         }
-        return onNetwork || usbReady || rtpEnabled || httpEnabled || dlnaEnabled || snapcastEnabled
+        val sidecars = if (usbOn) usbReady && (rtpEnabled || httpEnabled)
+            else rtpEnabled || httpEnabled || dlnaEnabled || snapcastEnabled
+        return onNetwork || usbOn || sidecars
     }
 }

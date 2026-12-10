@@ -212,8 +212,8 @@ object Changelog {
                     icon = Icons.Outlined.Lock,
                     title = Bilingual("Only your devices can listen", "Ascoltano solo i tuoi dispositivi"),
                     body = Bilingual(
-                        "Only the devices you paired can connect, and the audio is always encrypted. Someone just visiting can be paired as a guest: they listen, and are forgotten when they disconnect.",
-                        "Possono connettersi solo i dispositivi che hai abbinato, e l'audio \u00e8 sempre cifrato. Chi \u00e8 solo di passaggio pu\u00f2 essere abbinato come ospite: ascolta, e viene dimenticato quando si disconnette."
+                        "Only the devices you paired can connect, and the audio is always encrypted. Someone just visiting can be paired as a guest: they listen, and are forgotten when they disconnect. The encryption is experimental and must not be trusted: prefer the USB cable or a network you trust (Settings, Security notice).",
+                        "Possono connettersi solo i dispositivi che hai abbinato, e l'audio \u00e8 sempre cifrato. Chi \u00e8 solo di passaggio pu\u00f2 essere abbinato come ospite: ascolta, e viene dimenticato quando si disconnette. La crittografia \u00e8 sperimentale e non va considerata affidabile: preferisci il cavo USB o una rete di cui ti fidi (Impostazioni, Avviso di sicurezza)."
                     )
                 ),
                 ChangelogItem(

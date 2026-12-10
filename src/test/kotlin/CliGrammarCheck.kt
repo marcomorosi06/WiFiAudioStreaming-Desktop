@@ -32,6 +32,17 @@ fun cliGrammarChecks() {
         check("...and says it was implied", it.multicastImplied)
     }
     check("--multicast asked is not 'implied'", !cli("server", "--multicast", "--rtp").multicastImplied)
+    // What runCliServer makes of it (ServerDelivery, issue #7): with WFAS v3 the
+    // implied multicast is taken back; with v2 it stays.
+    cli("server", "--http").let {
+        val chosen = it.multicast && !it.multicastImplied
+        check("wfas server --http with v3: unicast", !ServerDelivery.multicast(chosen, true, it.rtp, it.http, it.dlna, it.snapcast))
+        check("wfas server --http with v2: multicast", ServerDelivery.multicast(chosen, false, it.rtp, it.http, it.dlna, it.snapcast))
+    }
+    cli("server", "--multicast", "--http").let {
+        val chosen = it.multicast && !it.multicastImplied
+        check("wfas server --multicast --http with v3: multicast", ServerDelivery.multicast(chosen, true, it.rtp, it.http, it.dlna, it.snapcast))
+    }
     cli("server", "--v2", "--port", "9500", "--hear-local", "--wifi", "auto").let {
         check("--v2", it.legacyV2)
         eq("--port", it.port, 9500)

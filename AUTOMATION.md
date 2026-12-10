@@ -305,7 +305,7 @@ The same rules as the app:
 - A server is chosen by its **pairing**, never by an address alone. An address only says where to look.
 - A pairing request is never accepted without a person, unless you asked for it explicitly (`--no-ask`, with a code only).
 - No option carries a key; no output prints one.
-- Switching to the legacy protocol (`wfas protocol v2`), erasing the keys (`wfas reset-keys`) and resetting the settings (`wfas config reset`) need a confirmation, or `--yes`.
+- Switching to the legacy protocol (`wfas protocol v2`), erasing the keys (`wfas reset-keys`) and resetting everything (`wfas config reset`: the settings, every WFAS v3 pairing and key, and the first-run screens) need a confirmation, or `--yes`.
 - A microphone of the computer is captured only when it is named (`--mic-input`); the microphone of a client only when its pairing allows it.
 - A command line of 1.x is never run with a guess: it is refused with its replacement.
 

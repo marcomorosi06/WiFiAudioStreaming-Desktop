@@ -74,6 +74,42 @@ line is not run with a guess: wfas says what it is now and points here.
 
 ### WFAS v3, the new native protocol
 
+- RTP, HTTP, DLNA and Snapcast no longer force multicast with WFAS v3: the
+  server delivers to each device or to the group as chosen, and feeds them
+  from its own capture either way (RTP goes to its own group). Before, the
+  browser stream alone put every listener on multicast, which many routers
+  do not carry from a wired computer to Wi-Fi, so a phone on Wi-Fi found
+  nothing and heard nothing (issue #7). In 1.x the switch even showed
+  unicast meanwhile. WFAS v2 still needs multicast for them, and its switch
+  says so. The window, its auto-start, wfas gui server and wfas server all
+  decide this in one place (ServerDelivery), with a check in
+  runSourceChecks.
+- Reset All Settings (the window) and `wfas config reset` are a fresh
+  start: besides the default settings, every WFAS v3 pairing and key is
+  erased, and the welcome screen, the changelog, the security notice and
+  the welcome of the command line show again (the window shows them at
+  once, after stopping a stream). While another process of the app holds
+  the pairings, nothing is reset.
+- USB mode means the cable only, for every protocol. WFAS v3 already kept
+  to the cable; now WFAS v2 ("Off with USB mode on") stays off the network
+  for as long as USB mode is on, not only while the cable is up, so a cable
+  that drops no longer hands the stream to the network, and its group
+  stream waits for the cable instead of leaving through another interface.
+  HTTP is served on the cable address only, to callers on the cable; RTP
+  goes to the group through the cable only; DLNA and Snapcast, which need a
+  network, stay off. Nothing is sent while the cable is not there. "Always
+  on" keeps WFAS v2 on both, as chosen. The group stream of WFAS v2 no
+  longer leaves through the system default interface when WFAS is off on
+  every interface.
+- A security notice after the welcome screen and the changelog, on a first
+  install and on an update: the WFAS v3 encryption is experimental, made by
+  a student, and must be treated as not secure; prefer the USB cable or a
+  network you trust; no warranty, as in the EUPL. The window starts only
+  once it is accepted (Close the app quits); Settings shows it again. The
+  command line asks for it in the terminal the first time WFAS v3 is
+  needed (yes to accept); without a terminal it cannot be asked, and WFAS
+  v3 does not start. Kept as security_notice_accepted_version in the
+  settings.
 - WFAS v3 is the default: devices pair once (QR, code or PIN, with a 6-digit
   code to compare) and from then on only paired devices connect; the audio
   is always encrypted, and a v3 server does not announce itself. Guests can
@@ -88,9 +124,32 @@ line is not run with a guess: wfas says what it is now and points here.
 
 ### Window and command line
 
-- The default colours (no custom theme colour) come from the icon: its
-  deep indigo as the main colour, its light blue as the second, in place of
-  Material's stock violet (`AppPalette.kt`).
+- The default colours (no custom theme colour) come from the icon, in
+  place of Material's stock violet (`AppPalette.kt`): its light blue leads
+  (buttons, switches, selections), the containers are the icon as drawn
+  (light blue with indigo in the light theme, indigo with light blue in the
+  dark one), the indigo's family is the second colour and the surfaces are
+  a cool grey between the two. The mark in the rail and on the welcome
+  screen keeps the icon's own colours in both themes.
+- Pairing both ways (WFAS v3): every new pairing lets each side listen to
+  the other; before, a pairing made to listen let only this computer
+  listen, and the other side was refused. Each paired device has "Can
+  listen to this computer", which takes that back or gives it again at
+  once, without pairing again (also for pairings made before). The
+  permission is kept only on this computer: nothing changes on the network
+  and the engine is untouched. `wfas pair --one-way` pairs one way only.
+- Black and white (Settings > Appearance, config key app.blackAndWhite):
+  greys only, on pure black (#000000) in the dark theme and white in the
+  light one; it goes over the theme colour and the Material colours, errors
+  stay red.
+- The System theme follows a dark desktop on Linux too: Compose only reads
+  it on Windows and macOS, so on a dark Plasma the window came out light. It
+  is read from the XDG desktop portal (Plasma, GNOME and others), else from
+  Plasma's kdeglobals or GNOME's settings, and followed while the app runs.
+- Material colours (Settings > Appearance) no longer paint the window in
+  stock amber, green, pink and teal: each family is soft (low chroma, made
+  in OKLCH at even lightness) and turned towards the theme's primary, as
+  Material harmonizes custom colours.
 - GPU acceleration switch (Settings > Appearance, `ui.renderer`): the window
   can be drawn by the graphics card or by the processor. AUTO keeps the
   platform default (GPU on Windows and macOS, CPU on Linux); the choice takes

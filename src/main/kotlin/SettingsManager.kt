@@ -33,6 +33,9 @@ data class AppSettings(
     // Off: every colour of the window comes from the theme. On: the sections
     // get their own Material colours (amber, green, pink, teal) on top of it.
     val materialHues: Boolean = false,
+    // Black and white: greys only, on pure black (#000000) in the dark theme.
+    // It goes over the theme colour and the Material colours.
+    val monochrome: Boolean = false,
     val rtpEnabled: Boolean = false,
     val httpEnabled: Boolean = false,
     val httpPort: String = "8080",
@@ -254,6 +257,7 @@ object SettingsRepository {
     private const val HAS_SEEN_WELCOME_KEY     = "has_seen_welcome"
     private const val HAS_SEEN_CLI_WELCOME_KEY = "has_seen_cli_welcome"
     private const val LAST_SEEN_CHANGELOG_KEY  = "last_seen_changelog_version"
+    private const val SECURITY_NOTICE_KEY      = "security_notice_accepted_version"
     private const val AUTO_UPDATE_CHECK_KEY    = "auto_update_check"
     private const val SECURITY_MODE_KEY        = "server_security_mode"
     private const val AUTH_KEY_KEY             = "server_auth_key"
@@ -269,6 +273,17 @@ object SettingsRepository {
     fun markCliWelcomeSeen()         { prefs.putBoolean(HAS_SEEN_CLI_WELCOME_KEY, true); runCatching { prefs.flush() } }
     fun lastSeenChangelog(): String  = prefs.get(LAST_SEEN_CHANGELOG_KEY, "")
     fun setLastSeenChangelog(v: String) { prefs.put(LAST_SEEN_CHANGELOG_KEY, v); runCatching { prefs.flush() } }
+    /** The version of the security notice accepted, 0 if none (SecurityNotice). */
+    fun securityNoticeVersion(): Int = prefs.getInt(SECURITY_NOTICE_KEY, 0)
+    fun setSecurityNoticeVersion(v: Int) { prefs.putInt(SECURITY_NOTICE_KEY, v); runCatching { prefs.flush() } }
+
+    /** A reset (FactoryReset): the welcome screens, the changelog and the security notice show again. */
+    fun resetFirstRun() {
+        if (defaultsOnly) return
+        listOf(HAS_SEEN_WELCOME_KEY, HAS_SEEN_CLI_WELCOME_KEY, LAST_SEEN_CHANGELOG_KEY, SECURITY_NOTICE_KEY)
+            .forEach { prefs.remove(it) }
+        runCatching { prefs.flush() }
+    }
     fun isAutoUpdateCheckEnabled(): Boolean = loadSettings().app.autoUpdateCheckEnabled
     fun setAutoUpdateCheckEnabled(b: Boolean) {
         val s = loadSettings()

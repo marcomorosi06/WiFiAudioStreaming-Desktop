@@ -98,7 +98,6 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
@@ -160,9 +159,9 @@ val LocalMaterialHues: ProvidableCompositionLocal<Boolean> = compositionLocalOf 
  * secondary; Amber (what asks for attention) takes the tertiary, and Red is
  * the error colour.
  *
- * With [LocalMaterialHues] on, the fixed hues get colours of their own, as
- * in the Material 3 Expressive palettes. They lean a little towards the
- * primary of the scheme, so they sit well with any seed colour.
+ * With [LocalMaterialHues] on, the fixed hues get colours of their own,
+ * muted and harmonized with the theme's primary (harmonizedTone), so they
+ * sit well with the icon's colours and with any seed colour.
  */
 @Composable
 fun toneOf(hue: Hue): Tone {
@@ -186,35 +185,92 @@ fun toneOf(hue: Hue): Tone {
         }
     }
     val dark = scheme.background.luminance() < 0.5f
-    fun fixed(light: Tone, darkTone: Tone): Tone {
-        val t = if (dark) darkTone else light
-        return Tone(
-            lerp(t.container, scheme.primaryContainer, 0.12f),
-            t.onContainer,
-            lerp(t.accent, scheme.primary, 0.12f)
-        )
+    val base = when (hue) {
+        Hue.Amber -> 80.0
+        Hue.Violet -> 300.0
+        Hue.Green -> 150.0
+        Hue.Pink -> 350.0
+        else -> 210.0 // Teal
     }
-    return when (hue) {
-        Hue.Amber -> fixed(
-            Tone(Color(0xFFFFE08B), Color(0xFF3A2C00), Color(0xFF7A5900)),
-            Tone(Color(0xFF5A4300), Color(0xFFFFE08B), Color(0xFFF2C14A))
-        )
-        Hue.Violet -> fixed(
-            Tone(Color(0xFFEADDFF), Color(0xFF21005D), Color(0xFF6750A4)),
-            Tone(Color(0xFF4F378B), Color(0xFFEADDFF), Color(0xFFD0BCFF))
-        )
-        Hue.Green -> fixed(
-            Tone(Color(0xFFB7F2C2), Color(0xFF00210B), Color(0xFF1E6C35)),
-            Tone(Color(0xFF005226), Color(0xFFB7F2C2), Color(0xFF8BD89A))
-        )
-        Hue.Pink -> fixed(
-            Tone(Color(0xFFFFD8E8), Color(0xFF3B0727), Color(0xFF8E4A6D)),
-            Tone(Color(0xFF71335A), Color(0xFFFFD8E8), Color(0xFFFFAFD6))
-        )
-        else -> fixed(
-            Tone(Color(0xFFB8EAFF), Color(0xFF001F29), Color(0xFF00677F)),
-            Tone(Color(0xFF004E60), Color(0xFFB8EAFF), Color(0xFF5FD4FD))
-        )
+    return harmonizedTone(base, Oklch.of(scheme.primary).h, dark)
+}
+
+/*
+ * The fixed hues of the Material colours. They used to be the stock Material
+ * containers (saturated amber, green, pink, teal side by side), which made
+ * the window look like a carnival next to the icon. Now each is made from
+ * its hue in OKLCH (perceptually even, so every family is equally light):
+ *  - harmonized with the theme's primary as Material does for custom
+ *    colours: turned towards it by half the difference, at most 15 degrees;
+ *  - with a low chroma (0.04 to 0.10), so the families stay apart by hue but
+ *    none shouts;
+ *  - at fixed lightness: containers at L 0.90 (light theme) or 0.36 (dark),
+ *    their text at 0.27 or 0.92, accents at 0.50 or 0.80, which keeps the
+ *    contrast of text on a container above 7:1.
+ * A colour out of the sRGB gamut keeps its lightness and hue and loses
+ * chroma until it fits.
+ */
+private fun harmonizedTone(baseHue: Double, primaryHue: Double, dark: Boolean): Tone {
+    val diff = ((baseHue - primaryHue + 540.0) % 360.0) - 180.0
+    val h = (baseHue - kotlin.math.sign(diff) * minOf(kotlin.math.abs(diff) * 0.5, 15.0) + 360.0) % 360.0
+    return if (dark) {
+        Tone(Oklch(0.36, 0.06, h).toColor(), Oklch(0.92, 0.04, h).toColor(), Oklch(0.80, 0.08, h).toColor())
+    } else {
+        Tone(Oklch(0.90, 0.05, h).toColor(), Oklch(0.27, 0.06, h).toColor(), Oklch(0.50, 0.10, h).toColor())
+    }
+}
+
+/** A colour in OKLCH: lightness 0..1, chroma, hue in degrees. */
+private data class Oklch(val l: Double, val c: Double, val h: Double) {
+
+    fun toColor(): Color {
+        fun rgb(chroma: Double): DoubleArray {
+            val a = chroma * kotlin.math.cos(Math.toRadians(h))
+            val b = chroma * kotlin.math.sin(Math.toRadians(h))
+            val l3 = (l + 0.3963377774 * a + 0.2158037573 * b).let { it * it * it }
+            val m3 = (l - 0.1055613458 * a - 0.0638541728 * b).let { it * it * it }
+            val s3 = (l - 0.0894841775 * a - 1.2914855480 * b).let { it * it * it }
+            return doubleArrayOf(
+                4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+                -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+                -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
+            )
+        }
+        fun fits(v: DoubleArray) = v.all { it in -1e-4..(1 + 1e-4) }
+        var out = rgb(c)
+        if (!fits(out)) {
+            var lo = 0.0
+            var hi = c
+            repeat(20) {
+                val mid = (lo + hi) / 2
+                if (fits(rgb(mid))) lo = mid else hi = mid
+            }
+            out = rgb(lo)
+        }
+        fun encode(x: Double): Float {
+            val v = x.coerceIn(0.0, 1.0)
+            return (if (v <= 0.0031308) 12.92 * v else 1.055 * Math.pow(v, 1 / 2.4) - 0.055).toFloat().coerceIn(0f, 1f)
+        }
+        return Color(encode(out[0]), encode(out[1]), encode(out[2]))
+    }
+
+    companion object {
+        fun of(color: Color): Oklch {
+            fun decode(x: Float): Double {
+                val v = x.toDouble()
+                return if (v <= 0.04045) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+            }
+            val r = decode(color.red)
+            val g = decode(color.green)
+            val b = decode(color.blue)
+            val l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+            val m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+            val s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+            val lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+            val a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+            val bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+            return Oklch(lightness, kotlin.math.hypot(a, bb), (Math.toDegrees(kotlin.math.atan2(bb, a)) + 360.0) % 360.0)
+        }
     }
 }
 

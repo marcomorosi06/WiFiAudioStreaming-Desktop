@@ -118,7 +118,11 @@ https://private-user-images.githubusercontent.com/229497341/628825916-c36bb746-a
 
 ## ⚠️ Security & Encryption Notice
 
-The optional WFAS encryption feature is provided **"AS IS"** and is intended primarily as a lightweight privacy and traffic-protection layer for trusted local networks (LAN/P2P).
+**The WFAS v3 encryption is experimental and must be treated as NOT SECURE.** WFAS v3 encrypts the pairing and the audio, but the protocol and its code are new and have not been reviewed by any independent expert, and they were written by a student, not a cryptographer. Assume that someone on the same network could listen to your audio or tamper with it; the same goes for the optional encryption of WFAS v2. Always prefer the USB cable, or a home or office network you trust, and do not use the app on public or shared networks. The window shows this notice after the welcome screen and the changelog, on a first install and on an update, and starts only once it is accepted (it can be read again in the settings); the command line asks for it in the terminal the first time WFAS v3 is needed, and WFAS v3 does not start before.
+
+The software is provided under the EUPL 1.2, **"AS IS"** and without any warranty; to the extent permitted by law, the author is not liable for any damage or problem arising from its use.
+
+The optional WFAS encryption feature is intended at most as a lightweight privacy and traffic-protection layer for trusted local networks (LAN/P2P).
 
 It is **not intended to provide protection against high-threat attackers, hostile networks, or security-critical environments**, and it should not be relied upon as a substitute for a dedicated secure transport or other security mechanisms where stronger guarantees are required.
 

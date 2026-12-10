@@ -669,7 +669,14 @@ object Wfas3Desktop : Wfas3Listener {
     }
 
     /** Words for the last failure of the engine, for a status line. */
-    fun failureText(): String = when (failure.value) {
+    /**
+     * The command line asks for the security notice in the terminal, the
+     * first time WFAS v3 is needed; the window asks for it on its own screen.
+     */
+    @Volatile var askNoticeInTerminal = false
+    @Volatile private var noticeMissing = false
+
+    fun failureText(): String = if (noticeMissing) Strings.get("w3_fail_notice") else when (failure.value) {
         Wfas3Failure.LIBRARY -> Strings.get("w3_fail_library")
         Wfas3Failure.SELFTEST -> Strings.get("w3_fail_selftest")
         Wfas3Failure.DEVICE_RECORD -> Strings.get("w3_fail_device_record")
@@ -685,6 +692,13 @@ object Wfas3Desktop : Wfas3Listener {
 
     /** Start the engine if needed. Returns null (and sets [failure]) if it cannot run. */
     fun ensure(app: AppSettings): Wfas3Engine? {
+        // Nothing of WFAS v3 runs before the security notice is accepted (SecurityNotice).
+        if (!SecurityNotice.accepted() && !(askNoticeInTerminal && SecurityNotice.ensureAcceptedInTerminal())) {
+            noticeMissing = true
+            AppDebug.log("[WFAS3] engine not started: the security notice is not accepted")
+            return null
+        }
+        noticeMissing = false
         synchronized(lock) {
             engine?.let {
                 if (it.isRunning) return it
@@ -1135,14 +1149,15 @@ object Wfas3Desktop : Wfas3Listener {
         return false
     }
 
-    // A pairing from this PC is made to listen: the server gets no permission
-    // to receive this computer's audio (see Wfas3Engine.pairWithCode).
-    fun pairWithCode(app: AppSettings, code: String, guest: Boolean, mic: Boolean, replace: Int = -1): Boolean {
+    // A pairing from this PC works both ways by default: the server may also
+    // listen to this computer (see Wfas3Engine.pairWithCode); setMayReceive
+    // takes that back, or gives it again, later.
+    fun pairWithCode(app: AppSettings, code: String, guest: Boolean, mic: Boolean, replace: Int = -1, allowReceive: Boolean = true): Boolean {
         val e = ensure(app) ?: return false
         pairing.value = ClientPairing.Waiting(pin = false)
         pairingActive = true
         if (!portReady(e)) return false
-        val st = e.pairWithCode(code.trim(), guest, mic, replace)
+        val st = e.pairWithCode(code.trim(), guest, mic, replace, allowReceive)
         if (st != W3.OK) {
             pairingActive = false
             updateNetwork()
@@ -1167,12 +1182,12 @@ object Wfas3Desktop : Wfas3Listener {
         updateNetwork()
     }
 
-    fun pairWithPin(b: Wfas3Beacon, pin: String, guest: Boolean, mic: Boolean, replace: Int = -1): Boolean {
+    fun pairWithPin(b: Wfas3Beacon, pin: String, guest: Boolean, mic: Boolean, replace: Int = -1, allowReceive: Boolean = true): Boolean {
         val e = engine ?: return false
         pairing.value = ClientPairing.Waiting(pin = true)
         pairingActive = true
         if (!portReady(e)) return false
-        val st = e.pairWithPin(b, pin, guest, mic, replace)
+        val st = e.pairWithPin(b, pin, guest, mic, replace, allowReceive)
         if (st != W3.OK) {
             pairingActive = false
             updateNetwork()
@@ -1196,6 +1211,26 @@ object Wfas3Desktop : Wfas3Listener {
     fun removePair(slot: Int) {
         engine?.removePair(slot)
         refreshPairs()
+    }
+
+    /** Result of [setMayReceive]. */
+    enum class PermChange { DONE, CONNECTED, FAILED }
+
+    /**
+     * Lets the paired device in [slot] listen to this computer, or stops it.
+     * Only the local record changes; nothing is sent. Refused while this
+     * computer is connected to that device.
+     */
+    fun setMayReceive(slot: Int, allow: Boolean): PermChange {
+        val e = engine ?: return PermChange.FAILED
+        if (e.hasSession(slot)) return PermChange.CONNECTED
+        val st = e.setMayReceive(slot, allow)
+        refreshPairs()
+        return when {
+            st == W3.OK -> PermChange.DONE
+            e.hasSession(slot) -> PermChange.CONNECTED
+            else -> PermChange.FAILED
+        }
     }
 
     /**

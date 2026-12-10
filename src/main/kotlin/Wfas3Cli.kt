@@ -757,7 +757,7 @@ object Wfas3Cli {
             println("  " + dim("Next time run 'wfas pair' without the code: it is asked here and stays out of the shell history."))
         }
         say("  Pairing...", args)
-        return Wfas3Desktop.pairWithCode(app, code, guest = false, mic = args.mic)
+        return Wfas3Desktop.pairWithCode(app, code, guest = false, mic = args.mic, allowReceive = !args.v3OneWay)
     }
 
     private fun pairByPin(app: AppSettings, args: CliArgs): Boolean {
@@ -799,7 +799,7 @@ object Wfas3Cli {
             return false
         }
         say("  Pairing...", args)
-        return Wfas3Desktop.pairWithPin(b, pin, guest = false, mic = args.mic)
+        return Wfas3Desktop.pairWithPin(b, pin, guest = false, mic = args.mic, allowReceive = !args.v3OneWay)
     }
 
     // -- 'wfas --server' with WFAS v3 -------------------------------------------------

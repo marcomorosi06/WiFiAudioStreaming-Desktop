@@ -154,6 +154,20 @@ object UsbLink {
 
     fun isReady(): Boolean = enabled && activeInterface() != null
 
+    /**
+     * USB mode means the cable only: while it is on, no audio leaves through
+     * any other network, whatever protocol. WFAS v3 keeps to the cable in its
+     * engine (Wfas3Engine.keepToLink); WFAS v2 through WfasPolicy; HTTP and
+     * RTP serve the cable alone, and DLNA and Snapcast, which only work on a
+     * network, stay off. While the cable is not there nothing is sent.
+     */
+    fun cableOnly(): Boolean = enabled
+
+    /** The IPv4 address of this computer on the cable, or null while it is not there. */
+    fun cableAddress(): java.net.InetAddress? = activeInterface()?.let { iface ->
+        runCatching { iface.inetAddresses.toList().firstOrNull { it is Inet4Address && !it.isLoopbackAddress } }.getOrNull()
+    }
+
     fun effectiveLatencyMs(configured: Int): Int =
         if (isReady()) latencyMs else configured
 

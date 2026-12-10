@@ -165,16 +165,19 @@ object ConfigCli {
         if (!yes) {
             if (json || !ConsoleInput.hasTty) throw ConfigException(
                 "'config reset' erases every setting, so it needs --yes when nobody can answer a question.")
-            System.err.println("This puts every setting back to its default, the saved WFAS v2 key included.")
-            System.err.println("WFAS v3 pairings and keys are kept. 'wfas config export <file>' keeps a copy first.")
-            if (!ConsoleInput.askYesNo("Reset the settings? [y/N]", 60_000L, default = false)) {
+            System.err.println("This is a fresh start: every setting goes back to its default, the saved WFAS v2")
+            System.err.println("key included, every WFAS v3 pairing and key is erased (paired devices will need to")
+            System.err.println("pair again), and the welcome and the security notice show again.")
+            System.err.println("'wfas config export <file>' keeps a copy of the settings first.")
+            if (!ConsoleInput.askYesNo("Reset everything? [y/N]", 60_000L, default = false)) {
                 println("Nothing changed.")
                 return
             }
         }
-        SettingsRepository.saveSettings(ConfigManager.DEFAULTS)
-        if (json) println("{\"status\": \"ok\", \"reset\": true, \"path\": \"${jsonEscape(ConfigPaths.configFile().path)}\"}")
-        else println("Configuration reset to defaults: ${ConfigPaths.configFile().path}")
+        if (!FactoryReset.all()) throw ConfigException(
+            "nothing was reset: ${Wfas3Desktop.failureText()} Close the app (and any running wfas) and try again.")
+        if (json) println("{\"status\": \"ok\", \"reset\": true, \"pairings_erased\": true, \"path\": \"${jsonEscape(ConfigPaths.configFile().path)}\"}")
+        else println("Reset done: settings back to their defaults (${ConfigPaths.configFile().path}), WFAS v3 pairings and keys erased.")
     }
 
     private fun doEdit(json: Boolean) {

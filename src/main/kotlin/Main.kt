@@ -17,7 +17,6 @@
 
 import androidx.compose.desktop.ui.tooling.preview.Preview
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1983,6 +1982,14 @@ object NetworkHandler_v1 {
         safariMode: Boolean,
         onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
     ) = launch {
+        // USB mode is the cable only: the page is served on the cable address
+        // alone, to callers on the cable, and not at all while it is not there.
+        val cableOnly = UsbLink.cableOnly()
+        val cableAddress = if (cableOnly) UsbLink.cableAddress() else null
+        if (cableOnly && cableAddress == null) {
+            AppDebug.log("HTTP server not started: USB mode keeps the audio on the cable, and the cable is not there")
+            return@launch
+        }
         val aacQueue  = java.util.concurrent.ArrayBlockingQueue<ByteArray>(64)
         val opusQueue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(64)
         aacPcmQueue  = aacQueue
@@ -2213,7 +2220,7 @@ object NetworkHandler_v1 {
         val acceptorJob = launch(Dispatchers.IO) {
             val serverSocket = java.net.ServerSocket().apply {
                 reuseAddress = true
-                bind(java.net.InetSocketAddress(httpPort))
+                bind(if (cableAddress != null) java.net.InetSocketAddress(cableAddress, httpPort) else java.net.InetSocketAddress(httpPort))
                 soTimeout = 500
             }
             // Chiusura sincrona nel finally — garantisce che la porta sia libera
@@ -2231,6 +2238,13 @@ object NetworkHandler_v1 {
                         if (e !is CancellationException && !serverSocket.isClosed)
                             AppDebug.log("HTTP accept: ${e.message}")
                         break
+                    }
+                    // Bound to the cable address, a caller from another network could
+                    // still reach it through this computer's routing: only the cable is served.
+                    if (cableOnly && !UsbLink.isUsbPeer(sock.inetAddress?.hostAddress)) {
+                        AppDebug.log("HTTP: connection from ${sock.inetAddress} refused, not on the USB cable")
+                        runCatching { sock.close() }
+                        continue
                     }
                     if (liveConnections.incrementAndGet() > HTTP_MAX_CONNECTIONS) {
                         liveConnections.decrementAndGet()
@@ -2595,6 +2609,13 @@ object NetworkHandler_v1 {
         port: Int,
         isMulticast: Boolean
     ) = launch(Dispatchers.IO) {
+        // USB mode is the cable only: the group stream goes through the cable,
+        // and RTP does not start while the cable is not there.
+        val cable = if (UsbLink.cableOnly()) UsbLink.activeInterface() else null
+        if (UsbLink.cableOnly() && cable == null) {
+            AppDebug.log("RTP not started: USB mode keeps the audio on the cable, and the cable is not there")
+            return@launch
+        }
         val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(25)
         rtpPcmQueue = queue
         rtpSkippedBytes.set(0L)
@@ -2613,7 +2634,7 @@ object NetworkHandler_v1 {
         val socket: DatagramSocket = if (isMulticast) {
             MulticastSocket().apply {
                 timeToLive = 4
-                getActiveNetworkInterface()?.let { networkInterface = it }
+                (cable ?: getActiveNetworkInterface())?.let { networkInterface = it }
             }
         } else DatagramSocket()
 
@@ -2983,10 +3004,16 @@ object NetworkHandler_v1 {
         }
 
         if (StreamingProtocol.RTP in capabilities.protocols) {
-            rtpJob = scope.launchRtpSidecar(audioSettings, rtpPort, isMulticast)
+            // With WFAS v3, RTP goes to its own multicast group: v3 does not hand out
+            // the addresses of its clients, so there is no unicast RTP target.
+            rtpJob = scope.launchRtpSidecar(audioSettings, rtpPort, ServerDelivery.rtpToGroup(isMulticast, v3))
         }
 
-        if (dlnaConfig != null && dlnaConfig.enabled) {
+        // DLNA and Snapcast work on a network only: with USB mode (cable only) they stay off.
+        if (UsbLink.cableOnly() && (dlnaConfig?.enabled == true || snapcastConfig?.enabled == true)) {
+            AppDebug.log("[Server] DLNA and Snapcast not started: USB mode keeps the audio on the cable")
+        }
+        if (dlnaConfig != null && dlnaConfig.enabled && !UsbLink.cableOnly()) {
             val manager = DlnaSessionManager(
                 scope = scope,
                 sampleRate = audioSettings.sampleRate.toInt(),
@@ -3002,7 +3029,7 @@ object NetworkHandler_v1 {
             manager.start()
         }
 
-        if (snapcastConfig != null && snapcastConfig.enabled) {
+        if (snapcastConfig != null && snapcastConfig.enabled && !UsbLink.cableOnly()) {
             val manager = SnapcastSessionManager(
                 scope = scope,
                 config = snapcastConfig,
@@ -3035,13 +3062,15 @@ object NetworkHandler_v1 {
         startAnnouncingPresence(isMulticast, port, annCaps, audioSettings)
 
         if (!WfasPolicy.enabledOnNetwork()) {
+            val cableOnly = UsbLink.cableOnly()
+            val cableUp = UsbLink.isReady()
             val summary = ProtocolStatus.summary(
                 wfas = false,
-                rtp = StreamingProtocol.RTP in capabilities.protocols,
-                http = StreamingProtocol.HTTP in capabilities.protocols,
-                dlna = dlnaConfig?.enabled == true,
+                rtp = StreamingProtocol.RTP in capabilities.protocols && (!cableOnly || cableUp),
+                http = StreamingProtocol.HTTP in capabilities.protocols && (!cableOnly || cableUp),
+                dlna = dlnaConfig?.enabled == true && !cableOnly,
                 conjunction = Strings.get("list_and"),
-                snapcast = snapcastConfig?.enabled == true
+                snapcast = snapcastConfig?.enabled == true && !cableOnly
             )
             if (summary.isNotEmpty()) onStatusUpdate("status_serving_protocols", arrayOf(summary))
         }
@@ -3133,12 +3162,35 @@ object NetworkHandler_v1 {
                             socket.bind(java.net.InetSocketAddress(0))
                             socket.timeToLive = 4
                             socket.loopbackMode = true
-                            MulticastNet.chooseSendInterface(getActiveNetworkInterface()) { WfasPolicy.enabledOn(it) }
-                                ?.let { socket.networkInterface = it }
+                            // The interface the group stream goes out on; with USB mode, the cable only.
+                            var sendIface: java.net.NetworkInterface? =
+                                if (UsbLink.cableOnly()) UsbLink.activeInterface()
+                                else MulticastNet.chooseSendInterface(getActiveNetworkInterface()) { WfasPolicy.enabledOn(it) }
+                            sendIface?.let { socket.networkInterface = it }
                             val group = MulticastNet.audioGroup(socket.networkInterface)
                             var sendFailureLogged = false
+                            var lastIfaceLook = 0L
+
+                            // False while the stream may not leave where the socket points
+                            // (USB mode without the cable, WFAS off on that network). When
+                            // the cable comes back the socket moves onto it. Before, with no
+                            // allowed interface the stream left through the system default.
+                            fun allowed(): Boolean {
+                                val i = sendIface
+                                if (i != null && WfasPolicy.enabledOn(i) && (!UsbLink.cableOnly() || MulticastNet.isUsbInterface(i))) return true
+                                val now = System.currentTimeMillis()
+                                if (now - lastIfaceLook < 1000L) return false
+                                lastIfaceLook = now
+                                val next = if (UsbLink.cableOnly()) UsbLink.activeInterface() else null
+                                if (next != null && runCatching { socket.networkInterface = next }.isSuccess) {
+                                    sendIface = next
+                                    return WfasPolicy.enabledOn(next)
+                                }
+                                return false
+                            }
 
                             fun emit(bytes: ByteArray, size: Int = bytes.size) {
+                                if (!allowed()) return
                                 try {
                                     socket.send(DatagramPacket(bytes, size, group, port))
                                 } catch (e: Exception) {
@@ -5087,6 +5139,10 @@ fun main(args: Array<String>) {
 
     CliPathInstaller.refreshIfOutdated()
 
+    // From the command line the security notice is asked in the terminal
+    // (Wfas3Desktop.ensure); the window turns this off and shows its screen.
+    Wfas3Desktop.askNoticeInTerminal = true
+
     // A WFAS v2 invite link is opened in two ways only: alone (the operating
     // system passes it to the registered handler, maybe with options), or by
     // 'wfas v2 join <link>'. Only then is it handed to a running instance,
@@ -5241,6 +5297,7 @@ object GuiRaise {
 }
 
 fun startGuiApplication(cliArgs: CliArgs) = application {
+    Wfas3Desktop.askNoticeInTerminal = false
     val loadedSettings = SettingsRepository.loadSettings()
     // La chiave del pairing QR non e' stata salvata: se ne conia una per questa
     // sessione, altrimenti il modo chiave partirebbe senza chiave.
@@ -5281,6 +5338,10 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
         )
     }
     var changelogStandalone by remember { mutableStateOf(SettingsRepository.hasSeenWelcome()) }
+    // After the welcome screen and the changelog: the security notice, until accepted.
+    var showNotice          by remember { mutableStateOf(!SecurityNotice.accepted()) }
+    // Shown again from the settings, to read.
+    var rereadNotice        by remember { mutableStateOf(false) }
     var showDonation        by remember {
         mutableStateOf(
             SettingsRepository.hasSeenWelcome() &&
@@ -5527,7 +5588,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val useDarkTheme = when (appSettings.theme) {
         Theme.Light  -> false
         Theme.Dark   -> true
-        Theme.System -> isSystemInDarkTheme()
+        Theme.System -> SystemTheme.isDark()
     }
 
     val windowState = rememberWindowState(size = DpSize(600.dp, 800.dp))
@@ -5955,14 +6016,22 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
             }
         }
         val customColor = appSettings.customThemeColor?.toULong()?.let { Color(it) }
-        val currentColorScheme = if (customColor != null) {
-            MaterialYouGenerator.generateDynamicColorScheme(customColor, useDarkTheme)
-        } else {
-            if (useDarkTheme) WfasDarkColors else WfasLightColors
+        val monochrome = appSettings.monochrome
+        val currentColorScheme = when {
+            monochrome -> if (useDarkTheme) WfasMonoDark else WfasMonoLight
+            customColor != null -> MaterialYouGenerator.generateDynamicColorScheme(customColor, useDarkTheme)
+            else -> if (useDarkTheme) WfasDarkColors else WfasLightColors
         }
 
         MaterialTheme(colorScheme = currentColorScheme) {
-          CompositionLocalProvider(LocalMaterialHues provides appSettings.materialHues) {
+          CompositionLocalProvider(
+              LocalMaterialHues provides (appSettings.materialHues && !monochrome),
+              LocalAppMark provides when {
+                  monochrome -> AppMark(currentColorScheme.primary, currentColorScheme.onPrimary)
+                  customColor != null -> AppMark(currentColorScheme.primaryContainer, currentColorScheme.onPrimaryContainer)
+                  else -> AppMark(IconBlue, IconIndigo)
+              }
+          ) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 authRequestPeer?.let { peer ->
                     AlertDialog(
@@ -6148,8 +6217,9 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                         val mic = micPort.toIntOrNull() ?: 9092
                         val rtp = appSettings.rtpPort.toIntOrNull() ?: 9094
 
-                        isMulticastMode = appSettings.autoStartMulticast || appSettings.rtpEnabled ||
-                                appSettings.httpEnabled || appSettings.dlnaEnabled || appSettings.snapcastEnabled
+                        // Only WFAS v2 needs its group path for the other protocols (ServerDelivery).
+                        isMulticastMode = ServerDelivery.multicast(appSettings.autoStartMulticast, Wfas3Desktop.v3Enabled,
+                            appSettings.rtpEnabled, appSettings.httpEnabled, appSettings.dlnaEnabled, appSettings.snapcastEnabled)
 
                         NetworkHandler_v1.launchServerInstance(
                             audioSettings, port, isMulticastMode, serverCapabilities,
@@ -6198,8 +6268,8 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                             val mic  = cliArgs.micPort
                             val rtp  = cliArgs.rtpPort
 
-                            if (cliArgs.multicast || cliArgs.rtp || cliArgs.http ||
-                                cliArgs.dlna || cliArgs.snapcast
+                            if (ServerDelivery.multicast(cliArgs.multicast && !cliArgs.multicastImplied, Wfas3Desktop.v3Enabled,
+                                    cliArgs.rtp, cliArgs.http, cliArgs.dlna, cliArgs.snapcast)
                             ) isMulticastMode = true
 
                             val protocols = mutableSetOf(StreamingProtocol.WFAS)
@@ -6332,8 +6402,8 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                     val mic  = micPort.toIntOrNull() ?: 9092
                     val rtp  = appSettings.rtpPort.toIntOrNull() ?: 9094
 
-                    isMulticastMode = multicast || settings.rtpEnabled ||
-                            settings.httpEnabled || settings.dlnaEnabled || settings.snapcastEnabled
+                    isMulticastMode = ServerDelivery.multicast(multicast, Wfas3Desktop.v3Enabled,
+                        settings.rtpEnabled, settings.httpEnabled, settings.dlnaEnabled, settings.snapcastEnabled)
 
                     // A previous auto-start may have left its own (auto-start)
                     // security on the shared handler. A manual start uses the
@@ -6849,6 +6919,28 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                             onClose                = { showSettings   = false },
                             onCustomColorChange    = { color -> appSettings = appSettings.copy(customThemeColor = color) },
                             onShowWelcome          = { showSettings = false; showWelcome = true },
+                            onShowSecurityNotice   = { rereadNotice = true },
+                            onFactoryReset         = {
+                                // A fresh start: pairings and keys go, then the welcome screen,
+                                // the changelog and the security notice show again.
+                                scope.launch {
+                                    // Nothing may stream on keys that are about to go.
+                                    if (isStreaming) {
+                                        NetworkHandler_v1.stopCurrentStream()
+                                        isStreaming = false
+                                    }
+                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FactoryReset.eraseAndForget() }
+                                    if (!ok) {
+                                        connectionStatus = Wfas3Desktop.failureText()
+                                        return@launch
+                                    }
+                                    showSettings = false
+                                    showNotice = true
+                                    rereadNotice = false
+                                    changelogStandalone = false
+                                    showWelcome = true
+                                }
+                            },
                             checkingForUpdate      = checkingForUpdate,
                             onCheckForUpdates      = {
                                 if (!checkingForUpdate) {
@@ -6898,7 +6990,23 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                             }
                         )
 
-                        if (showDonation && !showWelcome && !showChangelog) {
+                        SecurityNoticeScreen(
+                            visible  = (showNotice && !showWelcome && !showChangelog) || rereadNotice,
+                            asking   = showNotice,
+                            onAccept = {
+                                SecurityNotice.accept()
+                                showNotice = false
+                                rereadNotice = false
+                                // Whatever tried to start WFAS v3 before was refused: start it now.
+                                if (Wfas3Settings.isV3(appSettings)) scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    Wfas3Desktop.ensure(appSettings)
+                                    Wfas3Desktop.refreshPairs()
+                                }
+                            },
+                            onDismiss = { if (showNotice) performQuit() else rereadNotice = false }
+                        )
+
+                        if (showDonation && !showWelcome && !showChangelog && !showNotice) {
                             val snoozeLater = {
                                 showDonation = false
                                 val c = SettingsRepository.donationDismissCount() + 1

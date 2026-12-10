@@ -201,17 +201,19 @@ private fun reportLink(args: CliArgs) {
 private fun buildSdp(args: CliArgs, serverIp: String, audio: AudioSettings_V1): String {
     val sessionId = System.currentTimeMillis() / 1000
     val multicastIp = "239.255.0.1"
-    val destIp = if (args.multicast) multicastIp else serverIp
+    // With WFAS v3, RTP always goes to its multicast group (Main.kt, launchRtpSidecar).
+    val group = ServerDelivery.rtpToGroup(args.multicast, Wfas3Desktop.v3Enabled)
+    val destIp = if (group) multicastIp else serverIp
     val sampleRate = audio.sampleRate.toInt()
     val channels = audio.channels
     val payloadType = 96
-    val ttl = if (args.multicast) "/4" else ""
+    val ttl = if (group) "/4" else ""
     return buildString {
         appendLine("v=0")
         appendLine("o=- $sessionId $sessionId IN IP4 $serverIp")
         appendLine("s=WiFi Audio Streaming")
         appendLine("i=WFAS RTP stream -wfas.app")
-        if (args.multicast)
+        if (group)
             appendLine("c=IN IP4 $destIp$ttl")
         else
             appendLine("c=IN IP4 $destIp")
@@ -577,7 +579,13 @@ private fun handleServerConsoleCommand(
 private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     // WFAS v3 has its own port and pairing: the v2 key, invite and ports do not apply.
     val v3 = Wfas3Desktop.v3Enabled
-    val args = if (rawArgs.qr && !v3) prepareQrKey(rawArgs) else rawArgs
+    // RTP, HTTP, DLNA and Snapcast need the group path of WFAS v2 only: WFAS v3
+    // feeds them from its own capture, so with v3 they leave the choice of
+    // --multicast to the user.
+    val chosen = rawArgs.multicast && !rawArgs.multicastImplied
+    val delivery = ServerDelivery.multicast(chosen, v3, rawArgs.rtp, rawArgs.http, rawArgs.dlna, rawArgs.snapcast)
+    val unforced = rawArgs.copy(multicast = delivery, multicastImplied = delivery && !chosen)
+    val args = if (unforced.qr && !v3) prepareQrKey(unforced) else unforced
     if (v3) {
         // The UDP port itself is checked when it opens; the engine says why if it cannot.
         if (Wfas3Desktop.ensure(settings.app) == null) {
