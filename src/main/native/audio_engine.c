@@ -20,16 +20,22 @@
  * Native audio capture engine for WiFi Audio Streaming Desktop.
  * Implements audio loopback (capturing what is being played) via:
  * - Windows : WASAPI Loopback (no virtual driver required)
- * - Linux   : PulseAudio/PipeWire simple API (default sink monitor)
+ * - Linux   : PulseAudio/PipeWire (monitor of the default or chosen sink)
  * - macOS   : stub — delegated to audio_engine_mac.m (ScreenCaptureKit)
  *
  * JNI Interface exposed to Kotlin (package com.marcomorosi.wfas):
  *
  * boolean AudioEngine_nativeStart(int sampleRate, int channels, int bufferFrames)
  * boolean AudioEngine_nativeRead(short[] outBuf, int numSamples)
+ * boolean AudioEngine_nativeSelectCaptureDevice(String id)  null = automatic
+ * String[] AudioEngine_nativeListCaptureDevices()            Windows: id, name, "1" if default
  * void    AudioEngine_nativeStop()
  * String  AudioEngine_nativeGetError()
  */
+
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE     /* pipe2 */
+#endif
 
 #include <jni.h>
 #include <stdint.h>
@@ -393,6 +399,31 @@ static int is_virtual_device(const wchar_t *name) {
     return 0;
 }
 
+/* The output chosen by the user (its endpoint id), empty = automatic. */
+static wchar_t g_capture_id[512];
+
+/* The chosen output, or NULL: never another one in its place. Looked up among
+ * the outputs in use, so an id that names a microphone is not found either. */
+static IMMDevice *find_capture_device(IMMDeviceEnumerator *enumerator, const wchar_t *id) {
+    IMMDeviceCollection *collection = NULL;
+    IMMDevice *found = NULL;
+    HRESULT hr = IMMDeviceEnumerator_EnumAudioEndpoints(
+        enumerator, eRender, DEVICE_STATE_ACTIVE, &collection);
+    if (FAILED(hr) || !collection) return NULL;
+    UINT count = 0;
+    IMMDeviceCollection_GetCount(collection, &count);
+    for (UINT i = 0; i < count && !found; i++) {
+        IMMDevice *dev = NULL;
+        wchar_t *dev_id = NULL;
+        if (FAILED(IMMDeviceCollection_Item(collection, i, &dev)) || !dev) continue;
+        if (SUCCEEDED(IMMDevice_GetId(dev, &dev_id)) && dev_id && wcscmp(dev_id, id) == 0) found = dev;
+        else IUnknown_Release((IUnknown *)dev);
+        if (dev_id) CoTaskMemFree(dev_id);
+    }
+    IUnknown_Release((IUnknown *)collection);
+    return found;
+}
+
 static IMMDevice *pick_best_render_device(IMMDeviceEnumerator *enumerator) {
     IMMDevice *default_dev    = NULL;
     IMMDevice *best_real_dev  = NULL;
@@ -701,6 +732,19 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     return TRUE;
 }
 
+/* A start that failed half way gives everything back: above all the mute, which
+ * wasapi_stop leaves alone because the engine never started. */
+static jboolean wasapi_start_failed(void) {
+    if (g_capture_client) { IUnknown_Release((IUnknown *)g_capture_client); g_capture_client = NULL; }
+    if (g_mix_format)     { CoTaskMemFree(g_mix_format); g_mix_format = NULL; }
+    if (g_audio_client)   { IUnknown_Release((IUnknown *)g_audio_client); g_audio_client = NULL; }
+    restore_render_endpoint_mute();
+    if (g_device)         { IUnknown_Release((IUnknown *)g_device); g_device = NULL; }
+    if (g_enumerator)     { IUnknown_Release((IUnknown *)g_enumerator); g_enumerator = NULL; }
+    CoUninitialize();
+    return JNI_FALSE;
+}
+
 static jboolean wasapi_start(int sample_rate, int channels) {
     if (g_initialized) {
         wasapi_stop();
@@ -714,18 +758,24 @@ static jboolean wasapi_start(int sample_rate, int channels) {
 
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator_local, NULL, CLSCTX_ALL,
                           &IID_IMMDeviceEnumerator_local, (void **)&g_enumerator);
-    if (FAILED(hr)) { set_error("CoCreateInstance enumerator failed: 0x%08lX", hr); return JNI_FALSE; }
+    if (FAILED(hr)) { set_error("CoCreateInstance enumerator failed: 0x%08lX", hr); return wasapi_start_failed(); }
 
-    g_device = pick_best_render_device(g_enumerator);
-    if (!g_device) { set_error("No render device found"); return JNI_FALSE; }
+    if (g_capture_id[0]) {
+        g_device = find_capture_device(g_enumerator, g_capture_id);
+        if (!g_device) { set_error("The chosen output is not connected"); return wasapi_start_failed(); }
+        AE_LOG("[AudioEngine] Selected: the output chosen by the user.\n");
+    } else {
+        g_device = pick_best_render_device(g_enumerator);
+        if (!g_device) { set_error("No render device found"); return wasapi_start_failed(); }
+    }
 
     if (g_mute_render) mute_render_endpoint(g_device);
 
     hr = IMMDevice_Activate(g_device, &IID_IAudioClient_local, CLSCTX_ALL, NULL, (void **)&g_audio_client);
-    if (FAILED(hr)) { set_error("IMMDevice_Activate failed: 0x%08lX", hr); return JNI_FALSE; }
+    if (FAILED(hr)) { set_error("IMMDevice_Activate failed: 0x%08lX", hr); return wasapi_start_failed(); }
 
     hr = IAudioClient_GetMixFormat(g_audio_client, &g_mix_format);
-    if (FAILED(hr)) { set_error("GetMixFormat failed: 0x%08lX", hr); return JNI_FALSE; }
+    if (FAILED(hr)) { set_error("GetMixFormat failed: 0x%08lX", hr); return wasapi_start_failed(); }
 
     if (g_mix_format->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
         WAVEFORMATEXTENSIBLE *ext = (WAVEFORMATEXTENSIBLE *)g_mix_format;
@@ -743,13 +793,13 @@ static jboolean wasapi_start(int sample_rate, int channels) {
 
     hr = IAudioClient_Initialize(g_audio_client, AUDCLNT_SHAREMODE_SHARED,
                                  AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000, 0, g_mix_format, NULL);
-    if (FAILED(hr)) { set_error("IAudioClient_Initialize failed: 0x%08lX", hr); return JNI_FALSE; }
+    if (FAILED(hr)) { set_error("IAudioClient_Initialize failed: 0x%08lX", hr); return wasapi_start_failed(); }
 
     hr = IAudioClient_GetService(g_audio_client, &IID_IAudioCaptureClient_local, (void **)&g_capture_client);
-    if (FAILED(hr)) { set_error("GetService CaptureClient failed: 0x%08lX", hr); return JNI_FALSE; }
+    if (FAILED(hr)) { set_error("GetService CaptureClient failed: 0x%08lX", hr); return wasapi_start_failed(); }
 
     hr = IAudioClient_Start(g_audio_client);
-    if (FAILED(hr)) { set_error("IAudioClient_Start failed: 0x%08lX", hr); return JNI_FALSE; }
+    if (FAILED(hr)) { set_error("IAudioClient_Start failed: 0x%08lX", hr); return wasapi_start_failed(); }
 
     g_channels_req = channels;
     g_rate_req     = sample_rate;
@@ -1472,7 +1522,10 @@ static jboolean wasapi_sink_open(const wchar_t *device_hint, int sample_rate, in
 #elif defined(__linux__)
 
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <stdarg.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1530,6 +1583,223 @@ static int load_libpulse(void) {
         return 0;
     }
     return 1;
+}
+
+/* -- Capture stream that cannot be moved -------------------------------------
+ * pa_simple lets the sound server move the stream when its source goes away.
+ * Unplugging the captured output then went on with another source: another
+ * output, or (PulseAudio) the default source, a microphone, sent to every
+ * listener. PA_STREAM_DONT_MOVE ends the stream instead, and only the full
+ * API can ask for it. These functions take the place of pa_simple_* for the
+ * capture, with the same behaviour otherwise (flags and semantics). */
+#define PA_CONTEXT_READY_       4
+#define PA_CONTEXT_FAILED_      5
+#define PA_CONTEXT_TERMINATED_  6
+#define PA_STREAM_READY_        2
+#define PA_STREAM_FAILED_       3
+#define PA_STREAM_TERMINATED_   4
+#define PA_ERR_NODATA_          21  /* pa_stream_get_latency: not known yet   */
+#define PA_CAPTURE_FLAGS        (0x0002 | 0x0008 | 0x0200 | 0x2000)
+        /* INTERPOLATE_TIMING | AUTO_TIMING_UPDATE | DONT_MOVE | ADJUST_LATENCY */
+
+typedef void (*pa_notify_t)(void *, void *);
+typedef void (*pa_request_t)(void *, size_t, void *);
+
+static struct {
+    void *(*ml_new)(void);            int (*ml_start)(void *);
+    void (*ml_stop)(void *);          void (*ml_free)(void *);
+    void (*ml_lock)(void *);          void (*ml_unlock)(void *);
+    void (*ml_wait)(void *);          void (*ml_signal)(void *, int);
+    void *(*ml_api)(void *);
+    void *(*ctx_new)(void *, const char *);
+    int (*ctx_connect)(void *, const char *, int, const void *);
+    void (*ctx_disconnect)(void *);   void (*ctx_unref)(void *);
+    int (*ctx_state)(void *);         int (*ctx_errno)(void *);
+    void (*ctx_state_cb)(void *, pa_notify_t, void *);
+    void *(*st_new)(void *, const char *, const pa_sample_spec_t *, const void *);
+    int (*st_record)(void *, const char *, const pa_buffer_attr_t *, int);
+    int (*st_disconnect)(void *);     void (*st_unref)(void *);
+    int (*st_state)(void *);
+    void (*st_state_cb)(void *, pa_notify_t, void *);
+    void (*st_read_cb)(void *, pa_request_t, void *);
+    void (*st_latency_cb)(void *, pa_notify_t, void *);
+    int (*st_peek)(void *, const void **, size_t *);
+    int (*st_drop)(void *);
+    int (*st_latency)(void *, uint64_t *, int *);
+    const char *(*st_device)(void *);
+} pa;
+
+static int load_capture_api(void) {
+    static int ready = 0;
+    if (ready) return 1;
+    const struct { void *slot; const char *name; } syms[] = {
+        { &pa.ml_new,         "pa_threaded_mainloop_new" },
+        { &pa.ml_start,       "pa_threaded_mainloop_start" },
+        { &pa.ml_stop,        "pa_threaded_mainloop_stop" },
+        { &pa.ml_free,        "pa_threaded_mainloop_free" },
+        { &pa.ml_lock,        "pa_threaded_mainloop_lock" },
+        { &pa.ml_unlock,      "pa_threaded_mainloop_unlock" },
+        { &pa.ml_wait,        "pa_threaded_mainloop_wait" },
+        { &pa.ml_signal,      "pa_threaded_mainloop_signal" },
+        { &pa.ml_api,         "pa_threaded_mainloop_get_api" },
+        { &pa.ctx_new,        "pa_context_new" },
+        { &pa.ctx_connect,    "pa_context_connect" },
+        { &pa.ctx_disconnect, "pa_context_disconnect" },
+        { &pa.ctx_unref,      "pa_context_unref" },
+        { &pa.ctx_state,      "pa_context_get_state" },
+        { &pa.ctx_errno,      "pa_context_errno" },
+        { &pa.ctx_state_cb,   "pa_context_set_state_callback" },
+        { &pa.st_new,         "pa_stream_new" },
+        { &pa.st_record,      "pa_stream_connect_record" },
+        { &pa.st_disconnect,  "pa_stream_disconnect" },
+        { &pa.st_unref,       "pa_stream_unref" },
+        { &pa.st_state,       "pa_stream_get_state" },
+        { &pa.st_state_cb,    "pa_stream_set_state_callback" },
+        { &pa.st_read_cb,     "pa_stream_set_read_callback" },
+        { &pa.st_latency_cb,  "pa_stream_set_latency_update_callback" },
+        { &pa.st_peek,        "pa_stream_peek" },
+        { &pa.st_drop,        "pa_stream_drop" },
+        { &pa.st_latency,     "pa_stream_get_latency" },
+        { &pa.st_device,      "pa_stream_get_device_name" },
+    };
+    for (size_t i = 0; i < sizeof(syms) / sizeof(syms[0]); i++) {
+        /* libpulse is a dependency of libpulse-simple: found through it. */
+        void *f = dlsym(g_libpulse, syms[i].name);
+        if (!f) { set_error("libpulse has no %s", syms[i].name); return 0; }
+        memcpy(syms[i].slot, &f, sizeof(f));
+    }
+    ready = 1;
+    return 1;
+}
+
+typedef struct {
+    void *ml, *ctx, *st;
+    const uint8_t *data;      /* the fragment being read, NULL = none */
+    size_t len, pos;
+} cap_t;
+
+static volatile int g_pa_stopping;   /* below, with the state of the engine */
+
+static void cap_on_change(void *obj, void *user) { (void)obj; pa.ml_signal(((cap_t *)user)->ml, 0); }
+static void cap_on_data(void *obj, size_t n, void *user) { (void)obj; (void)n; pa.ml_signal(((cap_t *)user)->ml, 0); }
+
+/* With the lock held: whether context and stream still work. */
+static int cap_alive(cap_t *c) {
+    int cs = pa.ctx_state(c->ctx);
+    if (cs == PA_CONTEXT_FAILED_ || cs == PA_CONTEXT_TERMINATED_) return 0;
+    if (!c->st) return 1;
+    int ss = pa.st_state(c->st);
+    return ss != PA_STREAM_FAILED_ && ss != PA_STREAM_TERMINATED_;
+}
+
+static void cap_free(void *h) {
+    cap_t *c = (cap_t *)h;
+    if (!c) return;
+    if (c->ml) pa.ml_stop(c->ml);
+    if (c->st) { pa.st_disconnect(c->st); pa.st_unref(c->st); }
+    if (c->ctx) { pa.ctx_disconnect(c->ctx); pa.ctx_unref(c->ctx); }
+    if (c->ml) pa.ml_free(c->ml);
+    free(c);
+}
+
+static void *cap_new(const char *device, const pa_sample_spec_t *ss,
+                     const pa_buffer_attr_t *attr, int *error) {
+    cap_t *c = (cap_t *)calloc(1, sizeof(cap_t));
+    if (!c) return NULL;
+    *error = 0;
+    c->ml = pa.ml_new();
+    if (c->ml) c->ctx = pa.ctx_new(pa.ml_api(c->ml), "WiFi Audio Streaming");
+    if (!c->ctx) { cap_free(c); return NULL; }
+    pa.ctx_state_cb(c->ctx, cap_on_change, c);
+    if (pa.ctx_connect(c->ctx, NULL, 0, NULL) < 0) { *error = pa.ctx_errno(c->ctx); cap_free(c); return NULL; }
+    pa.ml_lock(c->ml);
+    int ok = pa.ml_start(c->ml) >= 0;
+    while (ok && pa.ctx_state(c->ctx) != PA_CONTEXT_READY_) {
+        if (!cap_alive(c)) ok = 0; else pa.ml_wait(c->ml);
+    }
+    if (ok) ok = (c->st = pa.st_new(c->ctx, "Loopback Capture", ss, NULL)) != NULL;
+    if (ok) {
+        pa.st_state_cb(c->st, cap_on_change, c);
+        pa.st_read_cb(c->st, cap_on_data, c);
+        pa.st_latency_cb(c->st, cap_on_change, c);
+        ok = pa.st_record(c->st, device, attr, PA_CAPTURE_FLAGS) >= 0;
+    }
+    while (ok && pa.st_state(c->st) != PA_STREAM_READY_) {
+        if (!cap_alive(c)) ok = 0; else pa.ml_wait(c->ml);
+    }
+    /* What the server really connected: never another source than the one asked. */
+    if (ok) {
+        const char *real = pa.st_device(c->st);
+        if (real && device[0] != '@' && strcmp(real, device) != 0) {
+            AE_LOG("[AudioEngine/Linux] asked for %s, got %s: refused.\n", device, real);
+            ok = 0;
+        }
+    }
+    if (!ok) *error = pa.ctx_errno(c->ctx);
+    pa.ml_unlock(c->ml);
+    if (!ok) { cap_free(c); return NULL; }
+    return c;
+}
+
+static int cap_read(void *h, void *out, size_t bytes, int *error) {
+    cap_t *c = (cap_t *)h;
+    uint8_t *dst = (uint8_t *)out;
+    int ok = 1;
+    pa.ml_lock(c->ml);
+    while (bytes > 0) {
+        if (!cap_alive(c)) { ok = 0; break; }
+        if (!c->data) {
+            const void *d = NULL;
+            size_t n = 0;
+            if (pa.st_peek(c->st, &d, &n) < 0) { ok = 0; break; }
+            if (n == 0) {
+                if (g_pa_stopping) { ok = 0; break; }
+                pa.ml_wait(c->ml);
+                continue;
+            }
+            if (!d) {                       /* a hole: nothing was recorded there */
+                if (pa.st_drop(c->st) < 0) { ok = 0; break; }
+                continue;
+            }
+            c->data = (const uint8_t *)d; c->len = n; c->pos = 0;
+        }
+        size_t take = c->len - c->pos;
+        if (take > bytes) take = bytes;
+        memcpy(dst, c->data + c->pos, take);
+        dst += take; bytes -= take; c->pos += take;
+        if (c->pos == c->len) {
+            c->data = NULL;
+            if (pa.st_drop(c->st) < 0) { ok = 0; break; }
+        }
+    }
+    if (!ok) *error = pa.ctx_errno(c->ctx);
+    pa.ml_unlock(c->ml);
+    return ok ? 0 : -1;
+}
+
+static uint64_t cap_get_latency(void *h, int *error) {
+    cap_t *c = (cap_t *)h;
+    uint64_t t = (uint64_t)-1;
+    int negative = 0;
+    pa.ml_lock(c->ml);
+    for (;;) {
+        if (!cap_alive(c)) { *error = pa.ctx_errno(c->ctx); t = (uint64_t)-1; break; }
+        if (pa.st_latency(c->st, &t, &negative) >= 0) { if (negative) t = 0; break; }
+        *error = pa.ctx_errno(c->ctx);
+        if (*error != PA_ERR_NODATA_ || g_pa_stopping) { t = (uint64_t)-1; break; }
+        pa.ml_wait(c->ml);
+    }
+    pa.ml_unlock(c->ml);
+    return t;
+}
+
+/* Wakes a read that waits, for the stop. */
+static void cap_wake(void *h) {
+    cap_t *c = (cap_t *)h;
+    if (!c) return;
+    pa.ml_lock(c->ml);
+    pa.ml_signal(c->ml, 0);
+    pa.ml_unlock(c->ml);
 }
 
 /* ── Stop-flag for safe shutdown ──────────────────────────────────────────── */
@@ -1604,28 +1874,84 @@ static int  g_linux_atexit_reg   = 0;
 
 static void linux_restore_sink_mute(void);  /* forward */
 
-static void linux_atexit_handler(void) { linux_restore_sink_mute(); }
+static void linux_unmute_left(void);        /* forward */
+static void linux_probe_reset(void);
+static double pa_ms_since(const struct timespec *t0);
 
-static void linux_save_and_mute_sink(void) {
-    /* Check current mute state with LC_ALL=C so we always get "yes"/"no". */
-    FILE *fp = popen("LC_ALL=C pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null", "r");
-    if (!fp) return;
-    char buf[32] = {0};
-    int already_muted = 0;
-    if (fgets(buf, sizeof(buf), fp)) {
-        already_muted = (strstr(buf, "yes") != NULL);
+static void linux_atexit_handler(void) { linux_restore_sink_mute(); linux_unmute_left(); }
+
+/* Runs pactl without a shell: the name of an output comes from outside (the
+ * sound server, the settings) and must never be read as a command. LC_ALL=C
+ * keeps "yes"/"no" untranslated. The first line of the output goes to [out]. */
+static int run_pactl(char *const argv[], char *out, size_t out_size) {
+    extern char **environ;
+    int fd[2];
+    if (out && out_size) out[0] = '\0';
+    if (pipe2(fd, O_CLOEXEC) != 0) return 0;
+
+    size_t n = 0;
+    while (environ[n]) n++;
+    char **env = (char **)calloc(n + 2, sizeof(char *));
+    if (!env) { close(fd[0]); close(fd[1]); return 0; }
+    size_t k = 0;
+    for (size_t e = 0; e < n; e++)
+        if (strncmp(environ[e], "LC_ALL=", 7) != 0) env[k++] = environ[e];
+    env[k] = (char *)"LC_ALL=C";
+
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    pid_t pid = -1;
+    int rc = posix_spawnp(&pid, "pactl", &fa, NULL, argv, env);
+    posix_spawn_file_actions_destroy(&fa);
+    free(env);
+    close(fd[1]);
+
+    if (rc == 0) {
+        FILE *fp = fdopen(fd[0], "r");
+        if (fp) {
+            char rest[256];
+            if (out && out_size && fgets(out, (int)out_size, fp)) out[strcspn(out, "\r\n")] = '\0';
+            while (fgets(rest, sizeof(rest), fp)) { }
+            fclose(fp);
+        } else close(fd[0]);
+        int status = 0;
+        /* The JVM may reap the child first: what counts is the output. */
+        if (waitpid(pid, &status, 0) < 0) return 1;
+        return WIFEXITED(status) && WEXITSTATUS(status) == 0;
     }
-    pclose(fp);
+    close(fd[0]);
+    return 0;
+}
 
-    if (already_muted) {
-        g_did_mute_sink = 0;   /* already muted — leave it alone */
-        return;
-    }
+/* The output that was muted, by name: the default one can change meanwhile, and
+ * giving the sound back to the new default left the old one muted. */
+static char g_muted_sink[512];
+/* One that was unplugged before the sound could be given back: the server
+ * remembers it muted, so it is tried again at the next start and at the exit. */
+static char g_left_muted[512];
+static char g_no_mute_sink[512];           /* see the mute probe */
 
-    FILE *fp2 = popen("LC_ALL=C pactl set-sink-mute @DEFAULT_SINK@ 1 2>/dev/null", "r");
-    if (fp2) pclose(fp2);
+static int linux_unmute(const char *sink) {
+    char *set[] = { "pactl", "--", "set-sink-mute", (char *)sink, "0", NULL };
+    return run_pactl(set, NULL, 0);
+}
+
+static void linux_mute_sink(const char *sink) {
+    if (g_left_muted[0] && linux_unmute(g_left_muted)) g_left_muted[0] = '\0';
+    char *get[] = { "pactl", "--", "get-sink-mute", (char *)sink, NULL };
+    char *set[] = { "pactl", "--", "set-sink-mute", (char *)sink, "1", NULL };
+    char buf[64];
+    g_did_mute_sink = 0;
+    if (strcmp(sink, g_no_mute_sink) == 0) return;
+    if (!run_pactl(get, buf, sizeof(buf)) || strstr(buf, "yes")) return;   /* already muted: leave it alone */
+    if (!run_pactl(set, NULL, 0)) return;
+    snprintf(g_muted_sink, sizeof(g_muted_sink), "%s", sink);
     g_did_mute_sink = 1;
-    AE_LOG("[AudioEngine/Linux] Default sink muted.\n");
+    linux_probe_reset();
+    AE_LOG("[AudioEngine/Linux] Output muted: %s\n", sink);
 
     if (!g_linux_atexit_reg) {
         g_linux_atexit_reg = 1;
@@ -1636,28 +1962,97 @@ static void linux_save_and_mute_sink(void) {
 static void linux_restore_sink_mute(void) {
     if (!g_did_mute_sink) return;
     g_did_mute_sink = 0;
-    FILE *fp = popen("LC_ALL=C pactl set-sink-mute @DEFAULT_SINK@ 0 2>/dev/null", "r");
-    if (fp) pclose(fp);
-    AE_LOG("[AudioEngine/Linux] Default sink unmuted.\n");
+    if (!linux_unmute(g_muted_sink)) memcpy(g_left_muted, g_muted_sink, sizeof(g_left_muted));
+    AE_LOG("[AudioEngine/Linux] Output unmuted: %s\n", g_muted_sink);
 }
 
-/* ── Monitor-source name ──────────────────────────────────────────────────── */
-static char g_monitor_name[256];
+static void linux_unmute_left(void) {
+    if (g_left_muted[0] && linux_unmute(g_left_muted)) g_left_muted[0] = '\0';
+}
 
-static const char *get_default_monitor(void) {
-    FILE *fp = popen("LC_ALL=C pactl get-default-sink 2>/dev/null", "r");
-    if (!fp) return NULL;
-    char sink[200] = {0};
-    if (fgets(sink, sizeof(sink), fp)) {
-        sink[strcspn(sink, "\r\n")] = 0;
-        if (strlen(sink) > 0) {
-            snprintf(g_monitor_name, sizeof(g_monitor_name), "%s.monitor", sink);
-            pclose(fp);
-            return g_monitor_name;
+/* -- Mute probe --------------------------------------------------------------
+ * On some outputs (virtual ones, above all) the mute silences the monitor too,
+ * and the stream would carry silence. Same check as on Windows (issue #35):
+ * after a silence with the output muted, unmute it for a moment. Sound that is
+ * there only while unmuted, and stops once muted again, means that this output
+ * cannot be muted: it stays unmuted, and is not muted again in this run. */
+enum { LP_IDLE = 0, LP_UNMUTED = 1, LP_REMUTED = 2 };
+#define LP_FIRST_WAIT_MS 3000.0
+#define LP_MAX_WAIT_MS   30000.0
+#define LP_WINDOW_MS     600.0
+/* Audio captured before a mute change can still be queued: ignore it. */
+#define LP_GRACE_MS      200.0
+
+static int             g_lp_state   = LP_IDLE;
+static double          g_lp_wait_ms = LP_FIRST_WAIT_MS;
+static struct timespec g_lp_t0;            /* last sound, or start of the phase */
+static void linux_probe_reset(void) {
+    g_lp_state   = LP_IDLE;
+    g_lp_wait_ms = LP_FIRST_WAIT_MS;
+    clock_gettime(CLOCK_MONOTONIC, &g_lp_t0);
+}
+
+static int linux_probe_mute(int muted) {
+    char *set[] = { "pactl", "--", "set-sink-mute", g_muted_sink, muted ? "1" : "0", NULL };
+    int ok = run_pactl(set, NULL, 0);
+    clock_gettime(CLOCK_MONOTONIC, &g_lp_t0);
+    return ok;
+}
+
+/* After every read, with the audio it gave. */
+static void linux_probe_step(const int16_t *pcm, int samples) {
+    if (!g_did_mute_sink) return;
+    int heard = 0;
+    for (int i = 0; i < samples && !heard; i++) heard = pcm[i] != 0;
+    double ms = pa_ms_since(&g_lp_t0);
+
+    switch (g_lp_state) {
+    case LP_IDLE:
+        if (heard) { linux_probe_reset(); return; }
+        if (ms >= g_lp_wait_ms && linux_probe_mute(0)) g_lp_state = LP_UNMUTED;
+        return;
+    case LP_UNMUTED:
+        if (heard && ms >= LP_GRACE_MS) {
+            linux_probe_mute(1);
+            g_lp_state = LP_REMUTED;
+        } else if (ms >= LP_WINDOW_MS) {
+            /* Silent even so: nothing is playing. Look again later. */
+            linux_probe_mute(1);
+            g_lp_state = LP_IDLE;
+            g_lp_wait_ms = (g_lp_wait_ms * 2 > LP_MAX_WAIT_MS) ? LP_MAX_WAIT_MS : g_lp_wait_ms * 2;
         }
+        return;
+    case LP_REMUTED:
+        if (heard && ms >= LP_GRACE_MS) { linux_probe_reset(); return; }   /* it works muted */
+        if (ms >= LP_WINDOW_MS) {
+            memcpy(g_no_mute_sink, g_muted_sink, sizeof(g_no_mute_sink));
+            linux_restore_sink_mute();
+            g_lp_state = LP_IDLE;
+            AE_LOG("[AudioEngine/Linux] Mute silences the capture of this output: left unmuted.\n");
+        }
+        return;
     }
-    pclose(fp);
-    return NULL;
+}
+
+/* -- What is captured --------------------------------------------------------
+ * The monitor of an output, always: never a source name on its own, which
+ * could be a microphone. */
+static char g_capture_id[512];     /* chosen by the user, empty = automatic    */
+static char g_sink_name[512];      /* the output in use                        */
+static char g_monitor_name[528];
+
+static void choose_monitor(void) {
+    g_sink_name[0] = '\0';
+    if (g_capture_id[0]) {
+        snprintf(g_sink_name, sizeof(g_sink_name), "%s", g_capture_id);
+    } else {
+        char *argv[] = { "pactl", "get-default-sink", NULL };
+        run_pactl(argv, g_sink_name, sizeof(g_sink_name));
+    }
+    if (g_sink_name[0]) snprintf(g_monitor_name, sizeof(g_monitor_name), "%s.monitor", g_sink_name);
+    /* No pactl: the server knows the monitor of its default output by this
+     * name. No name at all would be the default source, a microphone. */
+    else snprintf(g_monitor_name, sizeof(g_monitor_name), "@DEFAULT_MONITOR@");
 }
 
 /* ── Helper temporali ─────────────────────────────────────────────────────── */
@@ -1678,7 +2073,7 @@ static double pa_ms_since(const struct timespec *t0) {
 static int pa_avail_frames(void) {
     if (!fn_pa_simple_get_latency || !g_pa_stream || g_pa_rate <= 0) return -1;
     int err = 0;
-    uint64_t usec = fn_pa_simple_get_latency(g_pa_stream, &err);
+    uint64_t usec = cap_get_latency(g_pa_stream, &err);
     if (usec == (uint64_t)-1) return -1;
     uint64_t frames = (usec * (uint64_t)g_pa_rate) / 1000000ULL;
     if (frames > (uint64_t)INT32_MAX) return INT32_MAX;
@@ -1709,7 +2104,7 @@ static double pulse_discard_frames(int frames) {
         int n = frames - dropped;
         if (n > max_per_read) n = max_per_read;
         int err = 0;
-        if (fn_pa_simple_read(g_pa_stream, g_pa_scratch,
+        if (cap_read(g_pa_stream, g_pa_scratch,
                               (size_t)n * (size_t)g_pa_frame_bytes, &err) < 0) {
             AE_LOG("[AudioEngine/Linux] Scarto interrotto: %s\n",
                    fn_pa_strerror ? fn_pa_strerror(err) : "?");
@@ -1761,15 +2156,11 @@ static int pulse_open_stream(void) {
     attr.fragsize  = frag;
 
     int error = 0;
-    void *s = fn_pa_simple_new(
-        NULL, "WiFi Audio Streaming", PA_STREAM_RECORD,
-        g_monitor_name[0] ? g_monitor_name : NULL, "Loopback Capture",
-        &ss, NULL, &attr, &error);
+    void *s = cap_new(g_monitor_name, &ss, &attr, &error);
 
     if (!s) {
-        const char *msg = fn_pa_strerror ? fn_pa_strerror(error) : "unknown";
-        set_error("pa_simple_new failed: %s (device: %s)",
-                  msg, g_monitor_name[0] ? g_monitor_name : "default");
+        const char *msg = !error ? "not available" : fn_pa_strerror ? fn_pa_strerror(error) : "unknown";
+        set_error("Capture not opened: %s (device: %s)", msg, g_monitor_name);
         return 0;
     }
 
@@ -1832,7 +2223,7 @@ static void pulse_prime_stream(void) {
         struct timespec t0;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         int err = 0;
-        if (fn_pa_simple_read(g_pa_stream, tmp, drain_bytes, &err) < 0) break;
+        if (cap_read(g_pa_stream, tmp, drain_bytes, &err) < 0) break;
         if (pa_ms_since(&t0) >= expected_ms * 0.7 && i > 0) break;
     }
     free(tmp);
@@ -1844,12 +2235,21 @@ static int pulse_recreate_stream(void) {
 
     void *old = g_pa_stream;
     g_pa_stream = NULL;
-    if (old) fn_pa_simple_free(old);
+    if (old) cap_free(old);
     if (g_pa_stopping) return 0;
 
+    /* The same output if the user chose it; otherwise the default one, which
+     * is another if the old one was unplugged: it is muted in its place. */
+    char before[sizeof(g_sink_name)];
+    memcpy(before, g_sink_name, sizeof(before));
+    choose_monitor();
     if (!pulse_open_stream()) {
         g_pa_initialized = 0;
         return 0;
+    }
+    if (g_mute_render && strcmp(before, g_sink_name) != 0) {
+        linux_restore_sink_mute();
+        linux_mute_sink(g_sink_name[0] ? g_sink_name : "@DEFAULT_SINK@");
     }
     pulse_prime_stream();
     AE_LOG("[AudioEngine/Linux] Stream ricreato.\n");
@@ -1859,10 +2259,10 @@ static int pulse_recreate_stream(void) {
 /* ── pulse_start / pulse_read / pulse_stop ──────────────────────────────── */
 
 static jboolean pulse_start(int sample_rate, int channels) {
-    if (!load_libpulse()) return JNI_FALSE;
+    if (!load_libpulse() || !load_capture_api()) return JNI_FALSE;
 
     if (g_pa_stream) {
-        fn_pa_simple_free(g_pa_stream);
+        cap_free(g_pa_stream);
         g_pa_stream = NULL;
     }
 
@@ -1870,10 +2270,7 @@ static jboolean pulse_start(int sample_rate, int channels) {
     g_pa_channels = channels > 0 ? channels : 2;
     g_channels_req = g_pa_channels;   /* usato dal wrapper JNI */
 
-    const char *device = get_default_monitor();
-    if (device && device != g_monitor_name)
-        snprintf(g_monitor_name, sizeof(g_monitor_name), "%s", device);
-    if (!device) g_monitor_name[0] = '\0';
+    choose_monitor();
 
     g_pa_stopping  = 0;
     g_pa_reading   = 0;
@@ -1881,7 +2278,7 @@ static jboolean pulse_start(int sample_rate, int channels) {
 
     if (!pulse_open_stream()) return JNI_FALSE;
 
-    if (g_mute_render) linux_save_and_mute_sink();
+    if (g_mute_render) linux_mute_sink(g_sink_name[0] ? g_sink_name : "@DEFAULT_SINK@");
 
     g_pa_initialized = 1;
 
@@ -1894,7 +2291,7 @@ static jboolean pulse_start(int sample_rate, int channels) {
            g_pa_frag_frames * 1000 / g_pa_rate,
            PA_BACKLOG_HARD_MS, PA_BACKLOG_TARGET_MS,
            fn_pa_simple_get_latency ? "si" : "NO (fallback bloccante)",
-           g_monitor_name[0] ? g_monitor_name : "default");
+           g_monitor_name);
     return JNI_TRUE;
 }
 
@@ -1999,7 +2396,7 @@ static jint pulse_read(int16_t *buf, int num_frames) {
     int16_t *dst = (k > 0) ? g_pa_scratch : buf;
     size_t bytes = (size_t)(num_frames + k) * (size_t)g_pa_frame_bytes;
     int err = 0;
-    if (fn_pa_simple_read(g_pa_stream, dst, bytes, &err) < 0) {
+    if (cap_read(g_pa_stream, dst, bytes, &err) < 0) {
         if (g_pa_stopping) { g_pa_reading = 0; return 0; }
         g_pa_drain = 0;
         bytes = (size_t)num_frames * (size_t)g_pa_frame_bytes;
@@ -2012,13 +2409,13 @@ static jint pulse_read(int16_t *buf, int num_frames) {
             AE_LOG("[AudioEngine/Linux] read fallita (%s) — stream ricreato.\n", msg);
             err = 0;
             if (g_pa_stream &&
-                fn_pa_simple_read(g_pa_stream, buf, bytes, &err) >= 0) {
+                cap_read(g_pa_stream, buf, bytes, &err) >= 0) {
                 g_pa_err_streak = 0;
                 g_pa_reading = 0;
                 return (jint)num_frames;
             }
         }
-        set_error("pa_simple_read failed: %s", msg);
+        set_error("Capture failed: %s", msg);
         g_pa_reading = 0;
         return -1;
     }
@@ -2029,6 +2426,7 @@ static jint pulse_read(int16_t *buf, int num_frames) {
         g_pa_drained += k;
     }
     g_pa_err_streak = 0;
+    linux_probe_step(buf, num_frames * g_pa_channels);
     g_pa_reading = 0;
     return (jint)num_frames;
 }
@@ -2038,12 +2436,13 @@ static void pulse_stop(void) {
     g_pa_stopping    = 1;
     g_pa_initialized = 0;
     __sync_synchronize();
+    if (g_pa_reading) cap_wake(g_pa_stream);
 
     /* Wait for an in-progress read to finish (max ~500 ms). */
     for (int w = 0; g_pa_reading && w < 500; w++) usleep(1000);
 
     if (g_pa_stream) {
-        fn_pa_simple_free(g_pa_stream);
+        cap_free(g_pa_stream);
         g_pa_stream = NULL;
     }
     if (g_pa_scratch) {
@@ -2222,6 +2621,103 @@ Java_AudioEngine_nativeStart(JNIEnv *env, jobject thiz,
 #else
     set_error("Unsupported platform");
     return JNI_FALSE;
+#endif
+}
+
+/*
+ * nativeSelectCaptureDevice: the output to capture from the next start, by the
+ * id that nativeListCaptureDevices (Windows) or the sound server (Linux: the
+ * name of the sink) gives it; null or empty = automatic. False if it cannot be
+ * one: a start with an id cut short could take another device.
+ */
+JNIEXPORT jboolean JNICALL
+Java_AudioEngine_nativeSelectCaptureDevice(JNIEnv *env, jobject thiz, jstring id) {
+    (void)thiz;
+#if defined(_WIN32)
+    g_capture_id[0] = L'\0';
+    if (!id) return JNI_TRUE;
+    jsize n = (*env)->GetStringLength(env, id);
+    if (n >= (jsize)(sizeof(g_capture_id) / sizeof(g_capture_id[0]))) return JNI_FALSE;
+    (*env)->GetStringRegion(env, id, 0, n, (jchar *)g_capture_id);
+    g_capture_id[n] = L'\0';
+    return JNI_TRUE;
+#elif defined(__linux__)
+    g_capture_id[0] = '\0';
+    if (!id) return JNI_TRUE;
+    const char *u = (*env)->GetStringUTFChars(env, id, NULL);
+    if (!u) return JNI_FALSE;
+    int fits = strlen(u) < sizeof(g_capture_id);
+    if (fits) strcpy(g_capture_id, u);
+    (*env)->ReleaseStringUTFChars(env, id, u);
+    return fits ? JNI_TRUE : JNI_FALSE;
+#else
+    /* macOS captures the audio of the whole system. */
+    (void)env;
+    return id ? JNI_FALSE : JNI_TRUE;
+#endif
+}
+
+/* The outputs in use, three strings each: id, name, "1" for the default one.
+ * null where this library does not list them (Linux: the app asks pactl). */
+JNIEXPORT jobjectArray JNICALL
+Java_AudioEngine_nativeListCaptureDevices(JNIEnv *env, jobject thiz) {
+    (void)thiz;
+#if defined(_WIN32)
+    jobjectArray result = NULL;
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDeviceCollection *collection = NULL;
+    IMMDevice *default_dev = NULL;
+    wchar_t *default_id = NULL;
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) return NULL;
+
+    jclass string_class = (*env)->FindClass(env, "java/lang/String");
+    if (string_class &&
+        SUCCEEDED(CoCreateInstance(&CLSID_MMDeviceEnumerator_local, NULL, CLSCTX_ALL,
+                                   &IID_IMMDeviceEnumerator_local, (void **)&enumerator)) &&
+        SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(
+            enumerator, eRender, DEVICE_STATE_ACTIVE, &collection)) && collection) {
+        if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &default_dev)) && default_dev)
+            IMMDevice_GetId(default_dev, &default_id);
+        UINT count = 0;
+        IMMDeviceCollection_GetCount(collection, &count);
+        result = (*env)->NewObjectArray(env, (jsize)count * 3, string_class, NULL);
+        for (UINT i = 0; result && i < count; i++) {
+            IMMDevice *dev = NULL;
+            wchar_t *dev_id = NULL;
+            IPropertyStore *props = NULL;
+            PROPVARIANT pv;
+            PropVariantInit(&pv);
+            if (FAILED(IMMDeviceCollection_Item(collection, i, &dev)) || !dev) continue;
+            if (SUCCEEDED(IMMDevice_GetId(dev, &dev_id)) && dev_id) {
+                const wchar_t *name = dev_id;
+                if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &props)) && props &&
+                    SUCCEEDED(IPropertyStore_GetValue(props, &PKEY_Device_FriendlyName_local, &pv)) &&
+                    pv.vt == VT_LPWSTR && pv.pwszVal) name = pv.pwszVal;
+                const wchar_t *text[3] = { dev_id, name,
+                    (default_id && wcscmp(default_id, dev_id) == 0) ? L"1" : L"" };
+                for (int k = 0; k < 3; k++) {
+                    jstring js = (*env)->NewString(env, (const jchar *)text[k], (jsize)wcslen(text[k]));
+                    if (!js) break;
+                    (*env)->SetObjectArrayElement(env, result, (jsize)i * 3 + k, js);
+                    (*env)->DeleteLocalRef(env, js);
+                }
+            }
+            PropVariantClear(&pv);
+            if (props) IUnknown_Release((IUnknown *)props);
+            if (dev_id) CoTaskMemFree(dev_id);
+            IUnknown_Release((IUnknown *)dev);
+        }
+    }
+    if (default_id) CoTaskMemFree(default_id);
+    if (default_dev) IUnknown_Release((IUnknown *)default_dev);
+    if (collection) IUnknown_Release((IUnknown *)collection);
+    if (enumerator) IUnknown_Release((IUnknown *)enumerator);
+    if (SUCCEEDED(com)) CoUninitialize();
+    return result;
+#else
+    (void)env;
+    return NULL;
 #endif
 }
 

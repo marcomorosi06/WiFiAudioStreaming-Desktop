@@ -122,6 +122,8 @@ data class CliArgs(
     val volume:          Float?          = null,
     val mute:            Boolean         = false,
     val muteRender:      Boolean?        = null,
+    /** The output to capture (CaptureDevices): null, the saved one; "auto", the automatic choice. */
+    val captureDevice:   String?         = null,
     val persist:         Boolean?        = null,
     val watch:           Boolean         = false,
     val json:            Boolean         = false,

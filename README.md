@@ -155,7 +155,7 @@ What the app sends, stores and to whom is described in [`PRIVACY_POLICY.md`](PRI
 ## Send Audio (Server Mode)
 
 1. Open the app and select **Send (Server)**.
-2. On **Linux**, the virtual sink is created automatically. On **Windows and macOS**, the native engine captures system audio directly with no extra setup.
+2. On **Linux**, the virtual sink is created automatically. On **Windows and macOS**, the native engine captures system audio directly with no extra setup. To send one output only (headphones, a virtual cable) instead of the default one, choose it in **Audio to Send** (Windows and Linux).
 3. Select **Multicast** (multiple clients) or **Unicast** (single client). In Unicast the server serves one client at a time: while a session is running it stops advertising itself, and any other device that tries to connect is told the server is busy instead of being left waiting.
 4. Optionally set an authorization mode (**Off**, **Ask**, or **Key**) in Settings → Security to control who can connect, and enable encryption if you set a key.
 5. Click **Start Server**.
@@ -199,6 +199,7 @@ wfas invite                             # on a server: show a code to pair with
 wfas server                             # serve the paired devices (WFAS v3)
 wfas server --rtp                       # also stream plain RTP
 wfas server --hear-local                # keep hearing the audio on this computer too
+wfas server --capture Headset           # send one output, not the default one (Windows, Linux)
 wfas server --snapcast --snapcast-codec flac   # multiroom, half the bandwidth
 wfas server --no-config                 # the defaults, whatever is saved
 wfas server --v2 --persist              # a WFAS v2 server that outlives its clients

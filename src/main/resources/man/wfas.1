@@ -186,13 +186,22 @@ Received and lost packets, jitter, buffer and delay of each client; with \-\-jso
 .RE
 .SS Capture
 .TP
+.B \-\-capture <output | auto>
+Send the audio of one output, not of the default one (Windows, Linux).
+.br
+Default: the saved choice, else auto.
+.RS
+.PP
+An output listed by 'wfas devices': its whole name, a part that only one output has, or its id. If it is not connected the server does not start, and if it goes away for more than a few seconds the server stops (exit code 4): it never sends another output instead. auto is the default output of the system. Native engine only; macOS always captures the whole system. Saved as server.captureDevice.
+.RE
+.TP
 .B \-\-hear\-local
 Keep playing on this computer's speakers while streaming.
 .br
 Default: off: local playback is muted for the session.
 .RS
 .PP
-While capturing, the server mutes local playback so the audio is not heard twice. What it mutes is the output, not the capture: the WASAPI render endpoint on Windows, the default PulseAudio/PipeWire sink on Linux, the system volume on macOS; the previous state comes back when the server stops. Native engine only. Saved as server.muteRender (off keeps the speakers on).
+While capturing, the server mutes local playback so the audio is not heard twice. What it mutes is the output, not the capture: the WASAPI render endpoint on Windows, the captured PulseAudio/PipeWire sink on Linux, the system volume on macOS; the previous state comes back when the server stops. Native engine only. Saved as server.muteRender (off keeps the speakers on).
 .RE
 .TP
 .B \-\-legacy\-engine
@@ -869,6 +878,9 @@ Reads the system audio without lowering its volume. A theme is a hex colour such
 .B \-\-viz [theme]
 server, client, rtp listen, snapcast listen: draw the spectrum of the audio.
 .TP
+.B monitor \-\-capture <output>
+The spectrum of one output, as 'wfas server \-\-capture' would send it.
+.TP
 .B \-\-groove [amount]
 With the spectrum: follow the melody instead of the raw levels.
 .RS
@@ -908,7 +920,7 @@ control: the WFAS v2 key of an instance in key mode.
 .SS Devices, updates, licences
 .TP
 .B devices
-The audio devices, with the exact name for \-\-output and \-\-mic\-input.
+The audio devices, with the exact name for \-\-output, \-\-mic\-input and \-\-capture.
 .RS
 .PP
 A device normally appears only if it answers a format probe, which fails while another sound server (PulseAudio, PipeWire, JACK) holds it, as on many Linux systems. When none answers, all are listed, and the list says so.
@@ -1167,6 +1179,9 @@ An Opus, synchronised stream for this run.
 .TP
 .B wfas server \-\-hear\-local
 Keep hearing the audio on this computer too.
+.TP
+.B wfas server \-\-capture Headset
+Send only what plays on that output.
 .TP
 .B wfas server \-\-mic\-routing virtual
 The clients' microphone as a microphone here.

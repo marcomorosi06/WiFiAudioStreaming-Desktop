@@ -99,6 +99,7 @@ internal class CliBuilder {
     var volume: Float? = null
     var mute = false
     var muteRender: Boolean? = null
+    var captureDevice: String? = null
     var persist: Boolean? = null
     var watch = false
     var json = false
@@ -221,6 +222,7 @@ internal class CliBuilder {
         volume = volume,
         mute = mute,
         muteRender = muteRender,
+        captureDevice = captureDevice,
         persist = persist,
         watch = watch,
         json = json,
@@ -509,6 +511,11 @@ object CliGrammar {
 
     // -- the options of each command --------------------------------------------------
 
+    private val CAPTURE = value("--capture") {
+        if (it.isBlank()) CliErrors.usage("--capture takes the name of an output, or auto ('wfas devices' lists them)", "server")
+        captureDevice = it
+    }
+
     internal val SERVER: List<Opt> = listOf(
         flag("--v2") { legacyV2 = true },
         portOpt("--port") { port = it },
@@ -516,6 +523,7 @@ object CliGrammar {
         flag("--multicast") { multicast = true },
         flag("--persist") { persist = true },
         flag("--hear-local") { muteRender = false },
+        CAPTURE,
         flag("--legacy-engine") { useNativeEngine = false },
         value("--mic-routing") {
             micRouting = when (it.lowercase()) {
@@ -555,6 +563,7 @@ object CliGrammar {
     internal val GUI: List<Opt> = listOf(TRAY)
 
     internal val MONITOR: List<Opt> = listOf(
+        CAPTURE,
         optional("--groove", accepts = { isGroove(it) }) { groove = grooveOf(it) },
     )
 

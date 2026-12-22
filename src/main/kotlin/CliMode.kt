@@ -448,17 +448,38 @@ fun runCli(rawArgs: CliArgs) {
     }
 }
 
+/**
+ * The output named by --capture or by the settings, or the end of the program
+ * with the reason: capturing another one instead would send audio that nobody
+ * asked to send.
+ */
+private fun resolveCapture(spec: String?, savedName: String, args: CliArgs): CaptureChoice {
+    val found = CaptureDevices.resolve(spec, savedName)
+    val problem = CaptureDevices.problem(found) ?: return (found as CaptureDevices.Found.Ok).choice
+    val code = if (found is CaptureDevices.Found.Ambiguous) ExitCode.USAGE_ERROR else ExitCode.RESOURCE_ERROR
+    if (args.json) jsonLine("event" to "error", "status" to "error", "error" to "capture_device", "message" to problem, "exit" to code)
+    else {
+        err(red("!") + " " + problem)
+        err(dim("    'wfas devices' lists the outputs; '--capture auto' leaves the choice to wfas."))
+    }
+    kotlin.system.exitProcess(code)
+}
+
 private suspend fun runCliMonitor(args: CliArgs, settings: AllSettings) {
     val audio = settings.audio
+    if (args.captureDevice != null && !CaptureDevices.platformSupported)
+        CliErrors.usage("--capture works on Windows and Linux: macOS captures the whole system", "runtime")
 
     if (!AudioEngine.loadLibrary()) {
         out(red("!") + " Native audio engine not available: ${AudioEngine.getLoadError() ?: "unknown error"}", args)
         return
     }
 
+    val capture = resolveCapture(args.captureDevice, "", args)
+
     val viz = AudioVisualizer(
         channels = audio.channels,
-        label = "monitor  system audio",
+        label = "monitor  " + if (capture.automatic) "system audio" else capture.label,
         sampleRate = audio.sampleRate.toInt(),
         theme = args.vizTheme,
         volumeEnabled = false,
@@ -474,7 +495,8 @@ private suspend fun runCliMonitor(args: CliArgs, settings: AllSettings) {
         sampleRate   = audio.sampleRate.toInt(),
         channels     = audio.channels,
         bufferFrames = bufFrames,
-        muteRender   = false
+        muteRender   = false,
+        captureDevice = capture.id
     )
     if (!engine.start()) {
         viz.stop()
@@ -488,13 +510,19 @@ private suspend fun runCliMonitor(args: CliArgs, settings: AllSettings) {
                 val frame = engine.readFrame() ?: break
                 if (frame.isNotEmpty()) viz.feedFrame(frame)
             }
+            if (engine.failed && !done.isCompleted) done.complete(Unit)
         }
         done.await()
         job.cancelAndJoin()
     }
 
+    val lost = engine.failed
     engine.stop()
     viz.stop()
+    if (lost) {
+        err(red("!") + " Capture ended: ${engine.lastError}")
+        kotlin.system.exitProcess(ExitCode.RESOURCE_ERROR)
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -573,6 +601,21 @@ private fun handleServerConsoleCommand(
 }
 
 private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
+    // What is captured is settled first: without it nothing else starts.
+    if (rawArgs.captureDevice != null && !CaptureDevices.isAuto(rawArgs.captureDevice)) {
+        if (!CaptureDevices.platformSupported)
+            CliErrors.usage("--capture works on Windows and Linux: macOS captures the whole system", "server")
+        if (!rawArgs.useNativeEngine)
+            CliErrors.usage("--capture needs the native engine, and this run uses the legacy one (--legacy-engine, or app.useNativeEngine off)", "server")
+    }
+    val captureSpec = rawArgs.captureDevice ?: settings.app.captureDevice
+    val capture = if (rawArgs.useNativeEngine && CaptureDevices.platformSupported) {
+        resolveCapture(captureSpec, if (rawArgs.captureDevice == null) settings.app.captureDeviceName else "", rawArgs)
+    } else {
+        if (!CaptureDevices.isAuto(captureSpec))
+            err(yellow("!") + " The saved output (server.captureDevice) does not apply here: this engine captures the system output.")
+        CaptureChoice.AUTO
+    }
     // WFAS v3 has its own port and pairing: the v2 key, invite and ports do not apply.
     val v3 = Wfas3Desktop.v3Enabled
     // RTP, HTTP, DLNA and Snapcast need the group path of WFAS v2 only: WFAS v3
@@ -645,6 +688,7 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
             "snapcast_control_port" to args.snapcastControlPort,
             "snapcast_codec" to args.snapcastCodec,
             "mute_render"   to muteRender,
+            "capture"       to if (capture.automatic) "auto" else capture.label,
             "persist"       to persist,
         )
     }
@@ -663,6 +707,7 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         }
         if (args.micRouting != MicRoutingMode.OFF) out("  ${dim("Mic")}     ${args.micRouting.name.lowercase().replace('_', '-')}", args)
         if (args.multicastImplied) out("  ${dim("Multicast")} ${dim("on: RTP, HTTP, DLNA and Snapcast are served from the multicast path")}", args)
+        if (!capture.automatic) out("  ${dim("Capture")} ${capture.label}", args)
         if (!muteRender) out("  ${dim("Speakers")} ${green("kept on")} ${dim("(local playback is not muted)")}", args)
         // A v3 server serves every paired device until it is stopped.
         if (persist && !v3) out(
@@ -693,6 +738,8 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     else null
 
     val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+    // Set when there is no audio to send any more: the program ends with an error.
+    var captureEnded: String? = null
 
     if (viz != null) {
         args.volume?.let { viz.setVolumePercent((it * 100).toInt()) }
@@ -765,6 +812,8 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
                 snapcastStreamName = args.snapcastStreamName
             )
             .toSnapcastConfig(),
+        captureDevice   = capture.id.orEmpty(),
+        captureDeviceName = capture.label,
         onAudioFrame    = viz?.let { v -> { samples -> v.feedFrame(samples) } },
     ) { key, fmtArgs ->
         val msg = if (fmtArgs.isEmpty()) Strings.get(key) else try { String.format(Strings.get(key), *fmtArgs) } catch (_: Exception) { key }
@@ -791,6 +840,11 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
         // va il processo ha finito. Con --persist il loop unicast resta in ascolto,
         // quindi qui non c'e' niente da chiudere.
         if (key.contains("disconnect") && !persist) {
+            if (!done.isCompleted) done.complete(Unit)
+        }
+        // No capture, no server: it ends, so that a script or a service manager sees it.
+        if (key == NetworkHandler_v1.CAPTURE_FAILED) {
+            captureEnded = msg
             if (!done.isCompleted) done.complete(Unit)
         }
     }
@@ -842,6 +896,12 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     }
     DebugHud.stop()
     viz?.stop()
+    captureEnded?.let { reason ->
+        NetworkHandler_v1.stopCurrentStream()
+        // The visualizer took its status line away with it.
+        if (viz != null) err(red("!") + " " + reason)
+        kotlin.system.exitProcess(ExitCode.RESOURCE_ERROR)
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

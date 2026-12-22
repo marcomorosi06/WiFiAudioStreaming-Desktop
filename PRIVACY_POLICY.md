@@ -144,6 +144,10 @@ The app makes no other connection to the internet.
   token, readable only by you, in `$XDG_RUNTIME_DIR/wfas` or a private folder
   (`wfas-<user>` in the temp folder, or `~/.cache/wfas/run`). It is deleted on
   exit.
+- **Capture log**: `capture-audit.log` in the configuration folder says when
+  this computer's audio or microphone was captured, which one (the name of the
+  chosen output or microphone) and for whom, so that you can check it. It
+  holds no audio, stays on this computer and is cut when it grows past 500 KB.
 - **RTP descriptor**: while a command line server runs with RTP, `stream.sdp`
   in the temp folder, describing the stream (address, port, format). It is
   deleted when that server stops.

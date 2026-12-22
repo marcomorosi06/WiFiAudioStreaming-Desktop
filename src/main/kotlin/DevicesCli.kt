@@ -83,16 +83,18 @@ object DevicesCli {
         val outputs = NetworkHandler_v1.findAvailableOutputMixers()
         val inputs = NetworkHandler_v1.findAvailableInputMixers()
         val degraded = NetworkHandler_v1.probeIsBlind()
+        val captures = CaptureDevices.list().orEmpty()
 
-        return if (json) printJson(probes, outputs, inputs, degraded)
-        else printHuman(probes, outputs, inputs, degraded)
+        return if (json) printJson(probes, outputs, inputs, degraded, captures)
+        else printHuman(probes, outputs, inputs, degraded, captures)
     }
 
     private fun printJson(
         probes: List<Probe>,
         outputs: List<Mixer.Info>,
         inputs: List<Mixer.Info>,
-        degraded: Boolean
+        degraded: Boolean,
+        captures: List<CaptureDevice>
     ): Int {
         val outNames = outputs.map { it.name }.toSet()
         val inNames = inputs.map { it.name }.toSet()
@@ -126,7 +128,10 @@ object DevicesCli {
             "\"degraded\": " + degraded,
             "\"default_output\": " + optStr(outputs.firstOrNull()?.name),
             "\"default_input\": " + optStr(inputs.firstOrNull()?.name),
-            "\"devices\": [" + items + "]"
+            "\"devices\": [" + items + "]",
+            "\"capture_devices\": [" + captures.joinToString(", ") {
+                "{\"name\": " + str(it.label) + ", \"id\": " + str(it.id) + ", \"default\": " + it.isDefault + "}"
+            } + "]"
         )
         println("{" + payload.joinToString(", ") + "}")
         return if (probes.isEmpty()) ExitCode.RESOURCE_ERROR else ExitCode.OK
@@ -136,8 +141,18 @@ object DevicesCli {
         probes: List<Probe>,
         outputs: List<Mixer.Info>,
         inputs: List<Mixer.Info>,
-        degraded: Boolean
+        degraded: Boolean,
+        captures: List<CaptureDevice>
     ): Int {
+        fun printCaptures(list: List<CaptureDevice>) {
+            if (list.isEmpty()) return
+            println("  " + bold("CAPTURE") + dim("  - outputs a server can send: pass any of these to --capture"))
+            val width = list.maxOf { it.label.length }.coerceIn(18, 48)
+            list.forEach { println("  ${if (it.isDefault) green("*") else " "} ${cyan(it.label.padEnd(width))}  ${dim(it.id)}") }
+            println("  " + dim("Without --capture: the saved choice (server.captureDevice), else the default output."))
+            println()
+        }
+
         println()
         println("  " + bold("Audio devices as seen by wfas"))
         println()
@@ -147,6 +162,7 @@ object DevicesCli {
             System.err.println("  " + dim("On Linux this usually means the runtime was built without ALSA support,"))
             System.err.println("  " + dim("or no sound card is visible to this user. Check 'aplay -l'."))
             println()
+            printCaptures(captures)
             return ExitCode.RESOURCE_ERROR
         }
 
@@ -194,6 +210,8 @@ object DevicesCli {
             }
             println()
         }
+
+        printCaptures(captures)
 
         println("  ${dim("* = used when --output or --mic-input is omitted.")}")
         println("  ${dim("Matching is partial and case-insensitive: a fragment such as 'Loopback' is enough.")}")

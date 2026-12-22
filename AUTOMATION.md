@@ -122,6 +122,8 @@ Some steps need a person: comparing the 6-digit codes of a PIN pairing, or answe
 
 To save them instead: `wfas config set wfas3.codec opus` (see `wfas config list` for every key).
 
+**What a server captures.** `wfas server --capture <output>` sends one output of this computer instead of the default one (Windows and Linux): a name, a part of it that only one output has, or an id, from `capture_devices` in `wfas devices --json`. The id names exactly one output, so it is the one to use in a script. If the output is not connected the server ends with exit code 4 (error `capture_device`); if it goes away while streaming, with the event `error_capture_failed` and exit code 4. Another output is never sent in its place. `--capture auto` ignores a saved choice (`server.captureDevice`) for that run.
+
 **Statistics.** `--stats [seconds]` (default 5) makes a server or a client print its session counters regularly; with `--json` one `stats` event each time. On the console, `s` prints them once, on a server and on a client.
 
 ---
@@ -364,6 +366,7 @@ Check ids: `protocol`, `engine`, `port`, `keys`, `pairings`, `network`, `firewal
 | `v3_off` | WFAS v2 (legacy) is the protocol of this device. |
 | `engine_unavailable` | The WFAS v3 engine does not load or fails its self-test. |
 | `port_in_use` | UDP 14114 is taken, usually by the app or another `wfas`. |
+| `capture_device` | The output to capture is not connected (exit code 4), or more than one matches the name (exit code 1). |
 | `storage` | The keys or pairings cannot be read or written. |
 | `network` | No usable network. |
 | `no_pairs` | No pairing yet. |
@@ -380,7 +383,8 @@ Check ids: `protocol`, `engine`, `port`, `keys`, `pairings`, `network`, `firewal
 
 | `event` | From | Fields |
 |---|---|---|
-| `server_starting` | server | `pid`, `ip`, `protocol`, `port`, `multicast`, `rtp`, `http`, `snapcast`, ... |
+| `server_starting` | server | `pid`, `ip`, `protocol`, `port`, `multicast`, `rtp`, `http`, `snapcast`, `capture` (the output, or `auto`), ... |
+| `error_capture_failed` | server | `message`. The audio cannot be captured any more: the server ends with exit code 4. |
 | `v3_server` | server | `device`, `port`, `multicast`, `stream` (as in `pairings`), `this_run_only`, `paired` |
 | `client_connected` / `client_disconnected` | server | `name` |
 | `peers` | server, console `l` | `peers`: `name`, `number`, `streaming`, `microphone`, `synchronised`, `multicast` |

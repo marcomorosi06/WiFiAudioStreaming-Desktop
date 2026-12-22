@@ -1901,7 +1901,9 @@ object NetworkHandler_v1 {
     // ── AudioEngine factory ────────────────────────────────────────────────────
     private fun buildAndStartEngine(
         audioSettings: AudioSettings_V1,
-        muteRender: Boolean = true
+        muteRender: Boolean,
+        capture: CaptureChoice,
+        onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
     ): AudioEngine? {
         val targetLatencyMs = 10
         val bufFrames = (audioSettings.sampleRate.toInt() * targetLatencyMs / 1000)
@@ -1910,14 +1912,42 @@ object NetworkHandler_v1 {
             sampleRate   = audioSettings.sampleRate.toInt(),
             channels     = audioSettings.channels,
             bufferFrames = bufFrames,
-            muteRender   = muteRender
+            muteRender   = muteRender,
+            captureDevice = capture.id
         )
         return if (engine.start()) {
             engine
         } else {
-            println("=== AudioEngine start failed: ${engine.lastError} ===")
+            // On stderr: with --json, stdout carries JSON only.
+            System.err.println("=== AudioEngine start failed: ${engine.lastError} ===")
+            if (capture.automatic) onStatusUpdate("error_virtual_driver_missing", emptyArray())
+            else onStatusUpdate(CAPTURE_FAILED, arrayOf(
+                // Disconnected since the server started, or there but not working.
+                CaptureDevices.problem(CaptureDevices.resolve(capture.id, capture.label))
+                    ?: Strings.get("capture_error_start", capture.label, engine.lastError)
+            ))
             null
         }
+    }
+
+    /**
+     * The key of the status that ends a server because there is no audio to
+     * send any more; the argument is the reason, ready to be shown.
+     */
+    const val CAPTURE_FAILED = "error_capture_failed"
+
+    /** After a capture loop: says why, when it was the capture that ended. True in that case. */
+    private fun reportCaptureLost(
+        engine: AudioEngine?,
+        capture: CaptureChoice,
+        onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
+    ): Boolean {
+        if (engine?.failed != true) return false
+        AppDebug.log("[Server] capture lost: ${engine.lastError}")
+        val reason = if (capture.automatic) Strings.get("capture_error_lost_auto")
+            else Strings.get("capture_error_lost", capture.label)
+        onStatusUpdate(CAPTURE_FAILED, arrayOf(reason))
+        return true
     }
 
     // ── FFmpeg grabber factory (motore legacy) ─────────────────────────────────
@@ -2861,6 +2891,7 @@ object NetworkHandler_v1 {
         micRoutingMode: MicRoutingMode,
         useNativeEngine: Boolean,
         muteRender: Boolean,
+        capture: CaptureChoice,
         micFeed: kotlinx.coroutines.channels.Channel<ShortArray>?,
         sidecarsWanted: Boolean,
         onAudioFrame: ((ShortArray) -> Unit)?,
@@ -2891,8 +2922,7 @@ object NetworkHandler_v1 {
         streamingJob = scope.launch(Dispatchers.IO) {
             try {
                 if (useNativeEngine) {
-                    serverEngine = buildAndStartEngine(audioSettings, muteRender)
-                    if (serverEngine == null) { onStatusUpdate("error_virtual_driver_missing", emptyArray()); return@launch }
+                    serverEngine = buildAndStartEngine(audioSettings, muteRender, capture, onStatusUpdate) ?: return@launch
                 } else {
                     serverGrabber = buildAndStartGrabber(audioSettings)
                     if (serverGrabber == null) { onStatusUpdate("error_virtual_driver_missing", emptyArray()); return@launch }
@@ -2902,7 +2932,12 @@ object NetworkHandler_v1 {
                 while (isActive) {
                     val samples: ShortArray = if (useNativeEngine) {
                         val engine = serverEngine ?: break
-                        engine.readFrame() ?: break
+                        val read = engine.readFrame()
+                        if (read == null) {
+                            reportCaptureLost(engine, capture, onStatusUpdate)
+                            break
+                        }
+                        read
                     } else {
                         val grabber = serverGrabber ?: break
                         val frame = try { grabber.grabSamples() } catch (e: org.bytedeco.javacv.FFmpegFrameGrabber.Exception) { break }
@@ -2957,6 +2992,8 @@ object NetworkHandler_v1 {
         persist: Boolean = false,
         dlnaConfig: DlnaServerConfig? = null,
         snapcastConfig: SnapcastServerConfig? = null,
+        captureDevice: String = "",
+        captureDeviceName: String = "",
         onAudioFrame: ((ShortArray) -> Unit)? = null,
         onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
     ) {
@@ -2974,6 +3011,8 @@ object NetworkHandler_v1 {
                     persist = persist,
                     dlnaConfig = dlnaConfig,
                     snapcastConfig = snapcastConfig,
+                    captureDevice = captureDevice,
+                    captureDeviceName = captureDeviceName,
                     onAudioFrame = onAudioFrame,
                     onStatusUpdate = onStatusUpdate
                 )
@@ -2996,12 +3035,25 @@ object NetworkHandler_v1 {
         persist: Boolean = false,
         dlnaConfig: DlnaServerConfig? = null,
         snapcastConfig: SnapcastServerConfig? = null,
+        captureDevice: String = "",
+        captureDeviceName: String = "",
         onAudioFrame: ((ShortArray) -> Unit)? = null,
         onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
     ) {
+        // The chosen output (desktop issue #32). Looked for before anything
+        // else starts: when it is not there, nothing is captured or announced.
+        val capture = if (useNativeEngine && CaptureDevices.platformSupported) {
+            val found = CaptureDevices.resolve(captureDevice, captureDeviceName)
+            CaptureDevices.problem(found)?.let {
+                onStatusUpdate(CAPTURE_FAILED, arrayOf(it))
+                return
+            }
+            (found as CaptureDevices.Found.Ok).choice
+        } else CaptureChoice.AUTO
         CaptureMonitor.begin(
             CaptureMonitor.Kind.SYSTEM_AUDIO,
-            Strings.get("capture_source_loopback"),
+            if (capture.automatic) Strings.get("capture_source_loopback")
+            else Strings.get("capture_source_output", capture.label),
             if (isMulticast) NetAddr.hostPort(multicastGroupHost(), port) else Strings.get("capture_peer_listeners", port)
         )
         val annCaps = capabilities.copy(serverWantsMic = micRoutingMode != MicRoutingMode.OFF)
@@ -3098,7 +3150,7 @@ object NetworkHandler_v1 {
             // WFAS v3: no v2 announcement and no v2 port. The v3 engine answers
             // only its paired devices, on its own port.
             startV3StreamLocked(audioSettings, isMulticast, micRoutingMode, useNativeEngine, muteRender,
-                v3MicFeed,
+                capture, v3MicFeed,
                 sidecarsWanted = StreamingProtocol.HTTP in capabilities.protocols ||
                     StreamingProtocol.RTP in capabilities.protocols ||
                     dlnaConfig?.enabled == true || snapcastConfig?.enabled == true,
@@ -3126,11 +3178,7 @@ object NetworkHandler_v1 {
             try {
                 if (isMulticast) {
                     if (useNativeEngine) {
-                        serverEngine = buildAndStartEngine(audioSettings, muteRender)
-                        if (serverEngine == null) {
-                            onStatusUpdate("error_virtual_driver_missing", emptyArray())
-                            return@launch
-                        }
+                        serverEngine = buildAndStartEngine(audioSettings, muteRender, capture, onStatusUpdate) ?: return@launch
                     } else {
                         serverGrabber = buildAndStartGrabber(audioSettings)
                         if (serverGrabber == null) {
@@ -3267,7 +3315,11 @@ object NetworkHandler_v1 {
                                 while (isActive) {
                                     if (useNativeEngine) {
                                         val engine  = serverEngine ?: break
-                                        val samples = engine.readFrame() ?: break
+                                        val samples = engine.readFrame()
+                                        if (samples == null) {
+                                            reportCaptureLost(engine, capture, onStatusUpdate)
+                                            break
+                                        }
                                         if (samples.isEmpty()) continue
                                         onAudioFrame?.invoke(samples)
 
@@ -3507,9 +3559,14 @@ object NetworkHandler_v1 {
                             WfasStats.add(WfasStats.Cat.HELLO, ackText.length)
 
                             if (useNativeEngine) {
-                                serverEngine = buildAndStartEngine(audioSettings, muteRender)
+                                serverEngine = buildAndStartEngine(audioSettings, muteRender, capture, onStatusUpdate)
                                 if (serverEngine == null) {
-                                    onStatusUpdate("error_virtual_driver_missing", emptyArray())
+                                    // The client was accepted: tell it that nothing will come.
+                                    runCatching {
+                                        socket.send(Datagram(buildPacket { writeText("BYE") }, clientAddress))
+                                        WfasStats.add(WfasStats.Cat.BYE, 3)
+                                    }
+                                    unicastPeerConnected.value = false
                                     break
                                 }
                             } else {
@@ -3521,6 +3578,7 @@ object NetworkHandler_v1 {
                             }
 
                             val clientAlive = java.util.concurrent.atomic.AtomicBoolean(true)
+                            val sessionEngine = serverEngine
 
                             // Nothing can be sent: this computer lost the network. The
                             // session is kept, the client waits for it (LinkRecovery).
@@ -3719,6 +3777,8 @@ object NetworkHandler_v1 {
                                     runCatching { grabberToStop?.release() }
                                 }
                             }
+                            // Without the capture there is nothing for the next client either.
+                            if (isActive && reportCaptureLost(sessionEngine, capture, onStatusUpdate)) break
                             if (!clientAlive.get() && isActive) {
                                 onStatusUpdate("status_client_disconnected", emptyArray())
                                 if (!persist) break
@@ -6508,12 +6568,21 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                             persist = cliArgs.persist ?: appSettings.serverPersist,
                             dlnaConfig = appSettings.toDlnaConfig(),
                             snapcastConfig = appSettings.toSnapcastConfig(),
+                            captureDevice = appSettings.captureDevice,
+                            captureDeviceName = appSettings.captureDeviceName,
                             onAudioFrame = vizSink
                         ) { key, args ->
                             if (key == "error_virtual_driver_missing") {
                                 isStreaming = false
                                 virtualDriverStatus = NetworkHandler_v1.checkVirtualDriverStatus(appSettings.useNativeEngine)
                                 connectionStatus = Strings.get("status_inactive")
+                            } else if (key == NetworkHandler_v1.CAPTURE_FAILED) {
+                                // No audio to send: the server stops and the reason stays on screen.
+                                scope.launch {
+                                    NetworkHandler_v1.stopCurrentStream()
+                                    isStreaming = false
+                                    connectionStatus = args.firstOrNull()?.toString().orEmpty()
+                                }
                             } else if (key == "status_client_disconnected") {
                                 // --persist: la sessione e' finita, il server no: resta in ascolto.
                                 if (cliArgs.persist ?: appSettings.serverPersist) {
@@ -6590,12 +6659,21 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                                     snapcastBufferMs = if (cliArgs.snapcast) cliArgs.snapcastBufferMs else appSettings.snapcastBufferMs,
                                     snapcastStreamName = if (cliArgs.snapcast) cliArgs.snapcastStreamName else appSettings.snapcastStreamName
                                 ).toSnapcastConfig(),
+                                captureDevice = appSettings.captureDevice,
+                                captureDeviceName = appSettings.captureDeviceName,
                                 onAudioFrame = vizSink
                             ) { key, args ->
                                 if (key == "error_virtual_driver_missing") {
                                     isStreaming = false
                                     virtualDriverStatus = NetworkHandler_v1.checkVirtualDriverStatus(cliArgs.useNativeEngine)
                                     connectionStatus = Strings.get("status_inactive")
+                                } else if (key == NetworkHandler_v1.CAPTURE_FAILED) {
+                                    // No audio to send: the server stops and the reason stays on screen.
+                                    scope.launch {
+                                        NetworkHandler_v1.stopCurrentStream()
+                                        isStreaming = false
+                                        connectionStatus = args.firstOrNull()?.toString().orEmpty()
+                                    }
                                 } else if (key == "status_client_disconnected") {
                                     // --persist: la sessione e' finita, il server no: resta in ascolto.
                                     if (cliArgs.persist ?: appSettings.serverPersist) {
@@ -6703,12 +6781,21 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                         persist = cliArgs.persist ?: settings.serverPersist,
                         dlnaConfig = settings.toDlnaConfig(),
                         snapcastConfig = settings.toSnapcastConfig(),
+                        captureDevice = settings.captureDevice,
+                        captureDeviceName = settings.captureDeviceName,
                         onAudioFrame = vizSink
                     ) { key, args ->
                         if (key == "error_virtual_driver_missing") {
                             isStreaming          = false
                             virtualDriverStatus  = NetworkHandler_v1.checkVirtualDriverStatus(appSettings.useNativeEngine)
                             connectionStatus     = Strings.get("status_inactive")
+                        } else if (key == NetworkHandler_v1.CAPTURE_FAILED) {
+                            // No audio to send: the server stops and the reason stays on screen.
+                            scope.launch {
+                                NetworkHandler_v1.stopCurrentStream()
+                                isStreaming = false
+                                connectionStatus = args.firstOrNull()?.toString().orEmpty()
+                            }
                         } else if (key == "status_client_disconnected") {
                             // --persist: la sessione e' finita, il server no: resta in ascolto.
                             if (cliArgs.persist ?: appSettings.serverPersist) {

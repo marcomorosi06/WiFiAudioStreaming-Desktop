@@ -298,13 +298,25 @@ object CliHelpModel {
                 heading = "Capture",
                 entries = listOf(
                     HelpEntry(
+                        syntax = "--capture <output | auto>",
+                        brief = "Send the audio of one output, not of the default one (Windows, Linux).",
+                        default = "the saved choice, else auto",
+                        tokens = listOf("--capture"),
+                        detail = "An output listed by 'wfas devices': its whole name, a part that only " +
+                                "one output has, or its id. If it is not connected the server does not " +
+                                "start, and if it goes away for more than a few seconds the server " +
+                                "stops (exit code 4): it never sends another output instead. auto is " +
+                                "the default output of the system. Native engine only; macOS always " +
+                                "captures the whole system. Saved as server.captureDevice."
+                    ),
+                    HelpEntry(
                         syntax = "--hear-local",
                         brief = "Keep playing on this computer's speakers while streaming.",
                         default = "off: local playback is muted for the session",
                         tokens = listOf("--hear-local"),
                         detail = "While capturing, the server mutes local playback so the audio is " +
                                 "not heard twice. What it mutes is the output, not the capture: the " +
-                                "WASAPI render endpoint on Windows, the default PulseAudio/PipeWire " +
+                                "WASAPI render endpoint on Windows, the captured PulseAudio/PipeWire " +
                                 "sink on Linux, the system volume on macOS; the previous state comes " +
                                 "back when the server stops. Native engine only. Saved as " +
                                 "server.muteRender (off keeps the speakers on)."
@@ -404,6 +416,7 @@ object CliHelpModel {
             "wfas server --multicast"             to "serve every paired device at once",
             "wfas server --codec opus --opus-kbps 192 --sync" to "an Opus, synchronised stream for this run",
             "wfas server --hear-local"            to "keep hearing the audio on this computer too",
+            "wfas server --capture Headset"       to "send only what plays on that output",
             "wfas server --mic-routing virtual"   to "the clients' microphone as a microphone here",
             "wfas server --rtp --sdp"             to "also plain RTP, and print its descriptor",
             "wfas server --stats 10 --json"       to "events and counters for a script",
@@ -1104,6 +1117,11 @@ object CliHelpModel {
                         tokens = listOf("--viz")
                     ),
                     HelpEntry(
+                        syntax = "monitor --capture <output>",
+                        brief = "The spectrum of one output, as 'wfas server --capture' would send it.",
+                        tokens = listOf("--capture")
+                    ),
+                    HelpEntry(
                         syntax = "--groove [amount]",
                         brief = "With the spectrum: follow the melody instead of the raw levels.",
                         tokens = listOf("--groove"),
@@ -1147,7 +1165,7 @@ object CliHelpModel {
                 entries = listOf(
                     HelpEntry(
                         syntax = "devices",
-                        brief = "The audio devices, with the exact name for --output and --mic-input.",
+                        brief = "The audio devices, with the exact name for --output, --mic-input and --capture.",
                         tokens = listOf("devices"),
                         detail = "A device normally appears only if it answers a format probe, which " +
                                 "fails while another sound server (PulseAudio, PipeWire, JACK) holds " +

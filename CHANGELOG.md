@@ -74,6 +74,31 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
   - After a gap the playback buffer fills again. It could stay empty, with
     half of the sound missing until the next connection.
   - The messages and the versions of the protocols are unchanged.
+- The server can capture one output of the computer instead of the default
+  one, on Windows and Linux (desktop issue #32): "Audio to Send" in the
+  window, `wfas server --capture <output>`, or server.captureDevice in
+  `wfas config`. "Automatic" is still the default.
+  - `wfas devices` lists the outputs, `wfas monitor --capture <output>` shows
+    the spectrum of one.
+  - If the chosen output is not connected the server does not start; if it
+    goes away the server stops, with the reason, and `wfas` ends with exit
+    code 4. It never sends another output instead.
+  - With the speakers muted while streaming, the captured output is the one
+    that is muted, and the one restored at the end.
+  - Not on macOS, which always captures the whole system, and not with the
+    legacy engine.
+- **Privacy fix, Linux:** when the output being captured was disconnected
+  (Bluetooth or USB headphones, for instance), PulseAudio could move the
+  recording to the microphone, and the server sent that. The recording now
+  never moves by itself to another device; "Automatic" goes on with the new
+  default output. The same with no `pactl` installed, where the default
+  source, often the microphone, was recorded.
+- A capture that breaks (the sound server restarts, a cable is plugged back)
+  resumes by itself within 10 seconds; after that the server stops and says
+  so. Before, it stayed on without sending anything.
+- When muting silences the capture too, as with virtual outputs on Linux, the
+  output is unmuted after a few seconds, as already happened on Windows. A
+  start that fails no longer leaves the output muted on Windows.
 
 ## 2.0.0 - 2026-12-07
 

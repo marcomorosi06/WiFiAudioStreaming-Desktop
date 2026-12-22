@@ -165,6 +165,15 @@ object ConfigManager {
             { it.app.snapcastStreamName }, { s, v -> appCopy(s) { copy(snapcastStreamName = coerceString("server.snapcastStreamName", v)) } }),
         CfgField("server.muteRender", CfgKind.BOOL, emptyList(), "Mute this machine's speakers while the server captures them (--hear-local keeps them on for one run)",
             { it.app.muteRender }, { s, v -> appCopy(s) { copy(muteRender = coerceBool("server.muteRender", v)) } }),
+        // Setting the output drops the old name; the file keeps the two in this order.
+        CfgField("server.captureDevice", CfgKind.STRING, emptyList(), "Output the server captures, a name or id from 'wfas devices' (Windows and Linux; empty or auto: automatic)",
+            { it.app.captureDevice },
+            { s, v ->
+                val spec = coerceString("server.captureDevice", v).trim()
+                appCopy(s) { copy(captureDevice = if (CaptureDevices.isAuto(spec)) "" else spec, captureDeviceName = "") }
+            }),
+        CfgField("server.captureDeviceName", CfgKind.STRING, emptyList(), "Name of that output when it was chosen, for the messages",
+            { it.app.captureDeviceName }, { s, v -> appCopy(s) { copy(captureDeviceName = CaptureDevices.clean(coerceString("server.captureDeviceName", v))) } }),
         CfgField("server.persist", CfgKind.BOOL, emptyList(), "Keep a unicast server waiting for the next client instead of exiting when one disconnects",
             { it.app.serverPersist }, { s, v -> appCopy(s) { copy(serverPersist = coerceBool("server.persist", v)) } }),
         CfgField("server.autoStartServer", CfgKind.BOOL, emptyList(), "Start server automatically on launch",

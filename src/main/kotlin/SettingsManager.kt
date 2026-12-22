@@ -76,6 +76,10 @@ data class AppSettings(
      */
     val autoStartEncryption: String = AutoStartSecurity.INHERIT,
     val muteRender: Boolean = true,
+    /** The output the server captures (CaptureDevice.id, or a name written by hand); empty: automatic. */
+    val captureDevice: String = "",
+    /** The name it had when it was chosen, shown when it is not connected. */
+    val captureDeviceName: String = "",
     val serverPersist: Boolean = false,
     val lastMulticastMode: Boolean = false,
     // The screen the window was on, server or client: it opens there next time.

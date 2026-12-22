@@ -25,12 +25,28 @@ class AudioEngine(
     val sampleRate: Int   = 48000,
     val channels:   Int   = 2,
     val bufferFrames: Int = 3200,
-    val muteRender: Boolean = true
+    val muteRender: Boolean = true,
+    /** The output to capture (CaptureDevice.id), null for the automatic choice. */
+    val captureDevice: String? = null
 ) {
     var lastError: String = ""
         private set
 
-    private var started = false
+    @Volatile private var started = false
+
+    /**
+     * True when the capture ended by itself, and not because of [stop]: the
+     * output was disconnected, or the sound system went away.
+     */
+    @Volatile var failed: Boolean = false
+        private set
+
+    // stop() can come from another thread while the capture is being reopened.
+    private val lifecycle = Any()
+    // False from a failed attempt to reopen until the next one that works.
+    @Volatile private var capturing = false
+    private var brokenSinceNs = 0L
+    private var lastReopenNs = 0L
 
     private val numSamplesPerRead = bufferFrames * 2
     private val readBufShort      = ShortArray(numSamplesPerRead)
@@ -39,6 +55,9 @@ class AudioEngine(
     private external fun nativeRead(outBuf: ShortArray, numSamples: Int): Int
     private external fun nativeStop()
     private external fun nativeGetError(): String
+
+    private external fun nativeSelectCaptureDevice(id: String?): Boolean
+    private external fun nativeListCaptureDevices(): Array<String?>?
 
     private external fun nativeMicSetMixEnabled(enabled: Boolean): Boolean
     private external fun nativeMicSetVolume(volume: Float)
@@ -60,6 +79,10 @@ class AudioEngine(
     private external fun nativeSetDebug(enabled: Boolean)
 
     companion object {
+        /** How long a capture that broke is tried again: a cable plugged back, a restart of the sound server. */
+        private const val REOPEN_WINDOW_NS = 10_000_000_000L
+        private const val REOPEN_EVERY_NS = 500_000_000L
+
         private var libraryLoaded = false
         private var loadError: String? = null
 
@@ -117,6 +140,15 @@ class AudioEngine(
         }
 
         fun getLoadError(): String? = loadError
+
+        /** The outputs as the native engine lists them (Windows), null when it cannot. */
+        fun captureDevices(): Array<String?>? = try {
+            if (libraryLoaded) AudioEngine().nativeListCaptureDevices() else null
+        } catch (e: UnsatisfiedLinkError) {
+            // A native library older than the app: nothing to choose from.
+            AppDebug.log("[AudioEngine] this native library cannot list the outputs")
+            null
+        }
     }
 
     fun start(): Boolean {
@@ -127,20 +159,70 @@ class AudioEngine(
         if (started) return true
 
         nativeSetDebug(AppDebug.enabled)
-        val ok = nativeStart(sampleRate, channels, bufferFrames, muteRender)
-        if (!ok) {
-            lastError = nativeGetError().ifEmpty { "Unknown error in nativeStart" }
-            return false
+        synchronized(lifecycle) {
+            if (!openLocked()) return false
+            started = true
+            capturing = true
         }
-        started = true
+        failed = false
+        brokenSinceNs = 0L
         lastError = ""
         return true
     }
 
+    private fun openLocked(): Boolean {
+        val selected = try {
+            nativeSelectCaptureDevice(captureDevice)
+        } catch (e: UnsatisfiedLinkError) {
+            // An older native library only knows the automatic choice.
+            captureDevice == null
+        }
+        if (!selected) {
+            lastError = "This native library cannot capture a chosen output"
+            return false
+        }
+        if (nativeStart(sampleRate, channels, bufferFrames, muteRender)) return true
+        lastError = nativeGetError().ifEmpty { "Unknown error in nativeStart" }
+        return false
+    }
+
     fun stop() {
-        if (!started) return
-        started = false
-        if (libraryLoaded) nativeStop()
+        synchronized(lifecycle) {
+            if (!started) return
+            started = false
+            if (libraryLoaded) nativeStop()
+        }
+    }
+
+    /**
+     * The capture broke: opened again, on the same output (or on the default
+     * one of the moment, when automatic), for a short time. False when that
+     * time is over or the engine was stopped meanwhile.
+     */
+    private suspend fun reopen(): Boolean {
+        val now = System.nanoTime()
+        if (brokenSinceNs == 0L) {
+            brokenSinceNs = now
+            AppDebug.log("[AudioEngine] capture interrupted: $lastError")
+        } else if (now - brokenSinceNs > REOPEN_WINDOW_NS) {
+            failed = started
+            AppDebug.log("[AudioEngine] capture stopped: $lastError")
+            return false
+        }
+        // Between two attempts the caller goes on as with a silent system: it
+        // must not be held here, because WFAS v3 fills the pause with silence.
+        if (lastReopenNs != 0L && now - lastReopenNs < REOPEN_EVERY_NS) {
+            capturing = false
+            delay(5)
+            return true
+        }
+        synchronized(lifecycle) {
+            if (!started) return false
+            nativeStop()
+            capturing = openLocked()
+        }
+        lastReopenNs = System.nanoTime()
+        return true
     }
 
     suspend fun readFrame(): ShortArray? = withContext(Dispatchers.IO) {
@@ -149,12 +231,18 @@ class AudioEngine(
             return@withContext null
         }
 
+        if (!capturing) return@withContext if (reopen()) ShortArray(0) else null
+
         val written = nativeRead(readBufShort, numSamplesPerRead)
 
         if (written < 0) {
-            lastError = nativeGetError().ifEmpty { "Error in nativeRead" }
-            AppDebug.log("[AudioEngine] capture stopped: $lastError")
-            return@withContext null
+            if (!started) return@withContext null
+            nativeGetError().takeIf { it.isNotEmpty() }?.let { lastError = it }
+            return@withContext if (reopen()) ShortArray(0) else null
+        }
+        if (brokenSinceNs != 0L) {
+            AppDebug.log("[AudioEngine] capture resumed")
+            brokenSinceNs = 0L
         }
 
         if (written == 0) {

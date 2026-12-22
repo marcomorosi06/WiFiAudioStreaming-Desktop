@@ -105,6 +105,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
@@ -546,6 +547,15 @@ fun AppContent(
                     item {
                         val leftPane: @Composable ColumnScope.() -> Unit = {
                             if (isServer) {
+                                ServerCaptureCard(
+                                    captureDevice = appSettings.captureDevice,
+                                    captureDeviceName = appSettings.captureDeviceName,
+                                    useNativeEngine = appSettings.useNativeEngine,
+                                    micOutput = selectedServerMicOutput.takeIf { micRoutingMode == MicRoutingMode.VIRTUAL_MIC },
+                                    onChange = { id, name ->
+                                        onAppSettingsChange(appSettings.copy(captureDevice = id, captureDeviceName = name))
+                                    }
+                                )
                                 ServerLinkCard(
                                     usbModeEnabled = appSettings.usbModeEnabled,
                                     onUsbModeChange = { onAppSettingsChange(appSettings.copy(usbModeEnabled = it)) },
@@ -3119,6 +3129,75 @@ fun ServerLinkCard(
             )
         }
     }
+}
+
+/**
+ * Which output the server captures (desktop issue #32): the counterpart of
+ * the output of [ClientConfigCard]. Not shown where there is nothing to
+ * choose, as on macOS. The change applies when the server starts.
+ */
+@Composable
+fun ServerCaptureCard(
+    captureDevice: String,
+    captureDeviceName: String,
+    useNativeEngine: Boolean,
+    // Where the microphone of the clients is played, when it is.
+    micOutput: Mixer.Info?,
+    onChange: (id: String, name: String) -> Unit
+) {
+    if (!CaptureDevices.platformSupported) return
+    var loaded by remember { mutableStateOf(false) }
+    var devices by remember { mutableStateOf<List<CaptureDevice>?>(null) }
+    // Outputs come and go (a headset, a monitor): the list follows them while the card is shown.
+    LaunchedEffect(Unit) {
+        while (true) {
+            devices = withContext(Dispatchers.IO) { runCatching { CaptureDevices.list() }.getOrNull() }
+            loaded = true
+            delay(5000)
+        }
+    }
+    val list = devices
+    val automatic = CaptureDevices.isAuto(captureDevice)
+    // The outputs cannot be listed here: the card stays only to undo a choice made before.
+    if (loaded && list == null && automatic) return
+
+    val chosen = if (automatic || list == null) null
+        else (CaptureDevices.resolve(captureDevice, captureDeviceName, list) as? CaptureDevices.Found.Ok)?.choice
+    val missing = !automatic && list != null && chosen == null
+    val savedName = captureDeviceName.ifBlank { captureDevice }
+    fun shown(d: CaptureDevice) = if (d.isDefault) Strings.get("capture_card_default", d.label) else d.label
+
+    KitCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CardTitle(Icons.Outlined.Speaker, stringResource("capture_card_title"), Strings.get("capture_card_desc"), Hue.Violet)
+            ExposedDropdown(
+                label = stringResource("capture_card_label"),
+                value = when {
+                    automatic -> stringResource("capture_card_auto")
+                    missing -> Strings.get("capture_card_missing", savedName)
+                    else -> list?.firstOrNull { it.id == chosen?.id }?.let { shown(it) } ?: savedName
+                },
+                options = listOf(stringResource("capture_card_auto") to ("" to "")) +
+                        list.orEmpty().map { shown(it) to (it.id to it.label) },
+                onOptionSelected = { (id, name) -> onChange(id, name) }
+            )
+            AnimatedVisibility(!useNativeEngine && !automatic) {
+                NotePanel(stringResource("capture_card_legacy_note"), Icons.Outlined.Info, Hue.Amber)
+            }
+            AnimatedVisibility(useNativeEngine && missing) {
+                NotePanel(stringResource("capture_card_missing_note"), Icons.Outlined.WarningAmber, Hue.Red)
+            }
+            AnimatedVisibility(useNativeEngine && chosen != null && micOutput != null && sameOutput(micOutput, chosen.label)) {
+                NotePanel(stringResource("capture_card_feedback_note"), Icons.Outlined.WarningAmber, Hue.Amber)
+            }
+        }
+    }
+}
+
+/** Java Sound cuts the names of the Windows outputs: compare what is left of them. */
+private fun sameOutput(mixer: Mixer.Info, label: String): Boolean {
+    val name = CaptureDevices.clean(mixer.name)
+    return name.equals(label, ignoreCase = true) || (name.length >= 20 && label.startsWith(name, ignoreCase = true))
 }
 
 @Composable
