@@ -235,18 +235,28 @@ object RtpSdp {
     }
 
     /**
+     * [address] as an SDP writes it: "IN IP4 ..." or "IN IP6 ...". The zone is
+     * left out, it means nothing on another device; [ttl] too for IPv6, whose
+     * groups carry their scope in the address (RFC 8866, 5.7).
+     */
+    fun netAddress(address: String, ttl: Int? = null): String {
+        val bare = address.trim().removeSurrounding("[", "]").substringBefore('%')
+        return if (bare.contains(':')) "IN IP6 $bare"
+        else "IN IP4 $bare" + (ttl?.let { "/$it" } ?: "")
+    }
+
+    /**
      * Ricostruisce un SDP minimo ma valido da una configurazione manuale.
      * Serve al percorso FFmpeg, che vuole un descrittore anche quando
      * l'utente ha compilato i campi a mano.
      */
     fun synthesize(source: RtpSource): String {
         val addr = source.address.ifBlank { "0.0.0.0" }
-        val ttl = if (source.isMulticast) "/4" else ""
         return buildString {
             appendLine("v=0")
             appendLine("o=- 0 0 IN IP4 127.0.0.1")
             appendLine("s=${source.displayName()}")
-            appendLine("c=IN IP4 $addr$ttl")
+            appendLine("c=" + netAddress(addr, if (source.isMulticast) 4 else null))
             appendLine("t=0 0")
             appendLine("m=audio ${source.port} RTP/AVP ${source.payloadType}")
             appendLine("a=rtpmap:${source.payloadType} ${source.encoding}/${source.sampleRate}/${source.channels}")

@@ -52,6 +52,8 @@ data class AppSettings(
     val snapcastBufferMs: Int = SnapcastDefaults.BUFFER_MS,
     val snapcastStreamName: String = SnapcastDefaults.STREAM_NAME,
     val networkInterface: String = "Auto",
+    /** One of [NetAddr.Family.KEYS]. */
+    val ipFamily: String = NetAddr.Family.AUTO.key,
     val rtpPort: String = "9094",
     val launchAtStartup: Boolean = false,
     val autoStartServer: Boolean = false,
@@ -330,6 +332,7 @@ object SettingsRepository {
             // file must not overwrite it with defaults either.
             UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
             WfasPolicy.configure(settings.app.wfasMode)
+            NetAddr.configureFamily(NetAddr.Family.fromKey(settings.app.ipFamily))
             Wfas3Desktop.configure(settings.app)
             return
         }
@@ -339,6 +342,7 @@ object SettingsRepository {
         runCatching { ConfigManager.save(settings) }
         UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
         WfasPolicy.configure(settings.app.wfasMode)
+        NetAddr.configureFamily(NetAddr.Family.fromKey(settings.app.ipFamily))
         Wfas3Desktop.configure(settings.app)
     }
 
@@ -347,6 +351,7 @@ object SettingsRepository {
             val d = ConfigManager.DEFAULTS
             UsbLink.configure(d.app.usbModeEnabled, d.app.usbLatencyMs, d.app.usbInterface)
             WfasPolicy.configure(d.app.wfasMode)
+            NetAddr.configureFamily(NetAddr.Family.fromKey(d.app.ipFamily))
             Wfas3Desktop.configure(d.app)
             return d
         }
@@ -360,6 +365,7 @@ object SettingsRepository {
         val settings = migrateEncryptionDefault(hydrateSecrets(stored))
         UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
         WfasPolicy.configure(settings.app.wfasMode)
+        NetAddr.configureFamily(NetAddr.Family.fromKey(settings.app.ipFamily))
         Wfas3Desktop.configure(settings.app)
         return settings
     }

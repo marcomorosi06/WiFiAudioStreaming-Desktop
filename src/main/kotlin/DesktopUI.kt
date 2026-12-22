@@ -2357,7 +2357,8 @@ fun ConnectPanel(
 ) {
     val dlnaTargets by NetworkHandler_v1.dlnaTargets.collectAsState()
     val wfasAddress = NetAddr.hostPort(localIp, streamingPort.toIntOrNull() ?: 9090)
-    val rtpTarget = if (isMulticastMode) "239.255.0.1" else localIp
+    val multicastGroup = remember(localIp, appSettings.ipFamily) { NetworkHandler_v1.multicastGroupHost() }
+    val rtpTarget = NetAddr.display(if (isMulticastMode) multicastGroup else localIp)
     val httpAddress = "http://${NetAddr.hostPort(localIp, appSettings.httpPort.toIntOrNull() ?: 8080)}/stream"
 
     KitCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
@@ -2416,7 +2417,7 @@ fun ConnectPanel(
                 val snapPort = snapSession.streamPort
                 ConnectEndpointRow(
                     label = stringResource("connect_snapcast_label"),
-                    value = "$snapIp:$snapPort",
+                    value = NetAddr.hostPort(snapIp, snapPort),
                     icon = Icons.Outlined.Speaker,
                     copyValue = "snapclient -h $snapIp -p $snapPort"
                 )
@@ -4393,13 +4394,7 @@ fun NetworkSettingsContent(
     if (!v3) V2PortFields(port, onPortChange, micPort, onMicPortChange)
 
     val interfaces = remember {
-        try {
-            java.net.NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback && it.inetAddresses.toList().any { addr -> addr is java.net.Inet4Address } }
-                .map { it.displayName to it.displayName }
-        } catch (e: Exception) {
-            emptyList()
-        }
+        NetAddr.selectableInterfaces().map { (it.displayName ?: it.name) to (it.displayName ?: it.name) }
     }
 
     val interfaceOptions = listOf("Auto" to "Auto") + interfaces
@@ -4413,6 +4408,21 @@ fun NetworkSettingsContent(
     )
     Text(
         text = stringResource("network_interface_desc"),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 12.dp)
+    )
+
+    val families = NetAddr.Family.entries.map { stringResource("ip_family_${it.key}") to it.key }
+    ExposedDropdown(
+        label = stringResource("ip_family"),
+        value = stringResource("ip_family_${NetAddr.Family.fromKey(appSettings.ipFamily).key}"),
+        options = families,
+        onOptionSelected = { onAppSettingsChange(appSettings.copy(ipFamily = it)) },
+        modifier = Modifier.fillMaxWidth()
+    )
+    Text(
+        text = stringResource("ip_family_desc"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 12.dp)
@@ -5190,13 +5200,12 @@ fun RtpSdpBanner(
     val clipboardManager = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
 
-    // Generazione dinamica del file SDP
-    val targetIp = if (isMulticast) "239.255.0.1" else localIp
+    val targetIp = if (isMulticast) remember(localIp) { NetworkHandler_v1.multicastGroupHost() } else localIp
     val sdpContent = """
         v=0
-        o=- 0 0 IN IP4 $localIp
+        o=- 0 0 ${RtpSdp.netAddress(localIp)}
         s=WiFiAudioStreaming RTP
-        c=IN IP4 $targetIp
+        c=${RtpSdp.netAddress(targetIp)}
         t=0 0
         m=audio $port RTP/AVP 96
         a=rtpmap:96 L16/$sampleRate/$channels

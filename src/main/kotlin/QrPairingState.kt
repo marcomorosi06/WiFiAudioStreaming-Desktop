@@ -163,7 +163,7 @@ object QrPairingState {
         forceNewKey: Boolean,
         applySettings: (AppSettings) -> Unit
     ) {
-        val ip = if (multicast) NetworkHandler_v1.MULTICAST_GROUP_IP else localIp
+        val ip = if (multicast) NetworkHandler_v1.multicastGroupHost() else localIp
         if (ip.isBlank() || ip == "0.0.0.0") return
 
         var next = settings

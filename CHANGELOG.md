@@ -41,6 +41,22 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
     latency after a loss.
   - Audio captured at a rate other than that of the stream (Opus always runs
     at 48 kHz) keeps its treble: a proper resampler replaces the linear one.
+- IPv6-only networks (desktop issue #19), the same in both apps:
+  - The address a device gives itself for 464XLAT (CLAT, 192.0.0.0/29) no
+    longer counts as an IPv4 network, also when WFAS v3
+    picks an interface by itself.
+  - RTP goes to the IPv6 group [ff02::5746] when there is no IPv4, as the
+    WFAS v2 audio already did, and the SDP describes IPv6 addresses.
+  - The QR code of a multicast server names the group really used.
+  - "IP version" in the network settings: automatic, IPv4 only or IPv6
+    only, for WFAS v2, discovery and RTP (net.ipFamily in `wfas config`; -4
+    and -6 win over it for one run).
+  - The list of network interfaces also shows those with IPv6 only.
+  - WFAS_PROTOCOL.md describes the IPv6 group, in use since 1.2. The
+    packets and the protocol version are unchanged.
+  - The microphone sent back to a WFAS v2 multicast server goes to the IPv6
+    group there, and the server now joins the groups on the microphone port:
+    before, it received them only by chance.
 
 ## 2.0.0 - 2026-12-07
 

@@ -485,7 +485,6 @@ object NetworkHandler_v1 {
     // ── Constants ──────────────────────────────────────────────────────────────
     private const val DISCOVERY_PORT       = 9091
     private const val CLIENT_HELLO_MESSAGE = "HELLO_FROM_CLIENT"
-    const val MULTICAST_GROUP_IP           = "239.255.0.1"
     private const val DISCOVERY_MESSAGE    = "WIFI_AUDIO_STREAMER_DISCOVERY"
     private const val DISCOVERY_VERSION    = 2
 
@@ -642,6 +641,12 @@ object NetworkHandler_v1 {
         UsbLink.state.localAddress?.let { if (UsbLink.isReady()) return it }
         return NetAddr.bestLocalAddress()
     }
+
+    /** Where a multicast server streams to now, as text: the IPv6 group on a network without IPv4. */
+    fun multicastGroupHost(): String = MulticastNet.audioGroupHost(
+        if (UsbLink.cableOnly()) UsbLink.activeInterface()
+        else MulticastNet.chooseSendInterface(getActiveNetworkInterface()) { WfasPolicy.enabledOn(it) }
+    )
 
     fun getLocalIpAddresses(): List<String> {
         val usb = if (UsbLink.isReady()) UsbLink.state.localAddress else null
@@ -1074,7 +1079,6 @@ object NetworkHandler_v1 {
                 .flatMap { it.inetAddresses.toList() }
                 .flatMap { a -> (a.hostAddress ?: "").let { listOf(it, it.substringBefore('%')) } }.toSet()
             var lastIpRefresh = System.currentTimeMillis()
-            val groupAddress = InetAddress.getByName(MULTICAST_GROUP_IP)
             var socket: MulticastSocket? = null
             try {
                 socket = MulticastSocket(DISCOVERY_PORT).apply {
@@ -1085,8 +1089,14 @@ object NetworkHandler_v1 {
                 }
                 val buffer = ByteArray(1024)
                 val packet = DatagramPacket(buffer, buffer.size)
+                var joinedFor = NetAddr.preferredFamily
                 while (isActive) {
                     try {
+                        if (NetAddr.preferredFamily != joinedFor) {
+                            // The IP version was changed in the settings.
+                            joinedFor = NetAddr.preferredFamily
+                            socket.let { MulticastNet.leaveEveryGroup(it); MulticastNet.joinAllGroups(it) }
+                        }
                         if (System.currentTimeMillis() - lastIpRefresh > 5000) {
                             lastIpRefresh = System.currentTimeMillis()
                             localIps = runCatching {
@@ -1210,7 +1220,6 @@ object NetworkHandler_v1 {
             val micCode      = "${if (capabilities.serverSendsMic) "tx" else ""}${if (capabilities.serverWantsMic) "rx" else ""}"
             val micStr       = if (micCode.isNotEmpty()) ";mic=$micCode" else ""
             val staticPrefix = "$DISCOVERY_MESSAGE;$hostname;$mode;$port;protocols=$protocolsStr$httpPortStr$audioStr"
-            val groupAddress = InetAddress.getByName(MULTICAST_GROUP_IP)
             MulticastSocket().use { socket ->
                 socket.timeToLive = 4
                 val preferred = getActiveNetworkInterface()
@@ -1222,7 +1231,6 @@ object NetworkHandler_v1 {
                     val message = "$staticPrefix$secStr$micStr"
                     runCatching {
                         val bytes = message.toByteArray()
-                        val packet = DatagramPacket(bytes, bytes.size, groupAddress, DISCOVERY_PORT)
                         MulticastNet.sendAll(socket, bytes, DISCOVERY_PORT, preferred) { WfasPolicy.enabledOn(it) }
                     }
                     delay(3000)
@@ -1242,7 +1250,6 @@ object NetworkHandler_v1 {
             // Invia un ultimo pacchetto di discovery con flag BYE
             val hostname = beaconSafeName(runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Desktop-PC"))
             val message = "$DISCOVERY_MESSAGE;$hostname;BYE;0"
-            val groupAddress = InetAddress.getByName(MULTICAST_GROUP_IP)
             MulticastSocket().use { socket ->
                 val bytes = message.toByteArray()
                 val preferred = getActiveNetworkInterface()
@@ -1425,7 +1432,13 @@ object NetworkHandler_v1 {
             try {
                 val buf    = ByteArray(65536)
                 val packet = DatagramPacket(buf, buf.size)
-                socket = DatagramSocket(micPort).apply {
+                // With a multicast server the microphones come to the group:
+                // a socket that joins neither got them only by chance.
+                socket = (if (isMulticast) MulticastSocket(null as java.net.SocketAddress?).apply {
+                    reuseAddress = false
+                    bind(java.net.InetSocketAddress(micPort))
+                    MulticastNet.joinAllGroups(this)
+                } else DatagramSocket(micPort)).apply {
                     soTimeout = 1000
                     receiveBufferSize = 1 shl 20
                 }
@@ -1792,9 +1805,16 @@ object NetworkHandler_v1 {
         var micCaptureId = 0L
         var socket: DatagramSocket? = null
         try {
-            socket = DatagramSocket()
-            val dest = if (serverInfo.isMulticast) InetAddress.getByName(MULTICAST_GROUP_IP)
-            else InetAddress.getByName(serverInfo.ip)
+            val dest: InetAddress
+            if (serverInfo.isMulticast) {
+                val iface = if (UsbLink.cableOnly()) UsbLink.activeInterface()
+                    else MulticastNet.chooseSendInterface(getActiveNetworkInterface())
+                dest = MulticastNet.groupTowards(serverInfo.ip, iface)
+                socket = MulticastSocket().apply { iface?.let { networkInterface = it } }
+            } else {
+                dest = InetAddress.getByName(serverInfo.ip)
+                socket = DatagramSocket()
+            }
             MicStats.begin(MicStats.Dir.SENDING, "${serverInfo.ip}:$micPort")
             micCaptureId = CaptureMonitor.begin(
                 CaptureMonitor.Kind.MICROPHONE,
@@ -2634,14 +2654,15 @@ object NetworkHandler_v1 {
         /** Da mettere sul primo pacchetto dopo un buco, come vuole RFC 3551. */
         var marker = false
 
+        val iface = cable ?: getActiveNetworkInterface()
         val socket: DatagramSocket = if (isMulticast) {
             MulticastSocket().apply {
                 timeToLive = 4
-                (cable ?: getActiveNetworkInterface())?.let { networkInterface = it }
+                iface?.let { networkInterface = it }
             }
         } else DatagramSocket()
 
-        val destAddress = if (isMulticast) InetAddress.getByName(MULTICAST_GROUP_IP)
+        val destAddress = if (isMulticast) MulticastNet.audioGroup(iface)
         else InetAddress.getByName(getLocalIpAddress())
 
         AppDebug.log("---RTP sidecar started on port $port (multicast=$isMulticast) ---")
@@ -2958,7 +2979,7 @@ object NetworkHandler_v1 {
         CaptureMonitor.begin(
             CaptureMonitor.Kind.SYSTEM_AUDIO,
             Strings.get("capture_source_loopback"),
-            if (isMulticast) "$MULTICAST_GROUP_IP:$port" else Strings.get("capture_peer_listeners", port)
+            if (isMulticast) NetAddr.hostPort(multicastGroupHost(), port) else Strings.get("capture_peer_listeners", port)
         )
         val annCaps = capabilities.copy(serverWantsMic = micRoutingMode != MicRoutingMode.OFF)
         if (!WfasPolicy.canStartServer(
@@ -3095,7 +3116,7 @@ object NetworkHandler_v1 {
                         }
                     }
 
-                    onStatusUpdate("Streaming Multicast on %s:%d...", arrayOf(MULTICAST_GROUP_IP, port))
+                    onStatusUpdate("Streaming Multicast on %s:%d...", arrayOf(NetAddr.display(multicastGroupHost()), port))
 
                     val nCh               = audioSettings.channels
                     val mcSession = McastSession()
@@ -4050,12 +4071,11 @@ object NetworkHandler_v1 {
                 } else { // Multicast
                     AppDebug.log("[CLIENT][MULTICAST] multicast mode, port=${serverInfo.port} ip=${serverInfo.ip}")
                     onStatusUpdate("status_joining_multicast", arrayOf(serverInfo.port))
-                    val groupAddress = InetAddress.getByName(MULTICAST_GROUP_IP)
                     MulticastSocket(null as java.net.SocketAddress?).use { socket ->
                         socket.reuseAddress = true
                         socket.bind(java.net.InetSocketAddress(serverInfo.port))
                         val joined = MulticastNet.joinAllGroups(socket)
-                        AppDebug.log("[CLIENT][MULTICAST] join group $groupAddress on $joined interface(s)")
+                        AppDebug.log("[CLIENT][MULTICAST] joined ${MulticastNet.groups().joinToString { it.hostAddress ?: "" }}: $joined join(s)")
                         val effectiveAudioSettings = playbackSettings
                         AppDebug.log("[CLIENT][MULTICAST] effectiveAudioSettings: sr=${effectiveAudioSettings.sampleRate} ch=${effectiveAudioSettings.channels} bd=${effectiveAudioSettings.bitDepth}")
                         sourceDataLine = prepareSourceDataLine(selectedMixerInfo, effectiveAudioSettings)
@@ -5210,7 +5230,7 @@ fun main(args: Array<String>) {
     if (cliArgs.rtpCmd != null || cliArgs.snapCmd != null) {
         AppDebug.enabled = cliArgs.debug
         val stored = SettingsRepository.loadSettings()
-        NetAddr.configureFamily(cliArgs.ipFamily)
+        if (cliArgs.given("--ipv4", "--ipv6")) NetAddr.configureFamily(cliArgs.ipFamily, override = true)
         UsbLink.configure(
             cliArgs.usb ?: stored.app.usbModeEnabled,
             cliArgs.usbLatency ?: stored.app.usbLatencyMs,

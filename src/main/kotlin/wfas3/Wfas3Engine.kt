@@ -1415,7 +1415,7 @@ class Wfas3Engine(
             val all = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { n ->
                 n.isUp && !n.isLoopback && n.supportsMulticast() && !n.isVirtual
             }
-            all.firstOrNull { n -> n.inetAddresses.toList().any { it is Inet4Address } }
+            all.firstOrNull { n -> n.inetAddresses.toList().any { realIpv4(it) } }
                 ?: all.firstOrNull { n -> n.inetAddresses.toList().any { it is Inet6Address && !it.isLoopbackAddress } }
         } catch (_: Exception) { null }
 

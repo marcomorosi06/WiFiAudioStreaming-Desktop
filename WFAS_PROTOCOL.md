@@ -1,7 +1,7 @@
 # WFAS — WiFi Audio Streaming Protocol
 
 **Protocol version: 2**
-Status: stable · Transport: UDP (IPv4) · Byte order: see each field
+Status: stable · Transport: UDP (IPv4 or IPv6) · Byte order: see each field
 
 This document specifies the wire protocol shared by the WiFi Audio Streaming
 desktop and Android applications. Both apps implement the same protocol and can
@@ -15,7 +15,7 @@ WFAS streams raw 16‑bit PCM audio over UDP on the local network. Three phases:
 
 1. **Discovery** — the server periodically announces itself via UDP multicast.
 2. **Connection** — in unicast mode the client performs a HELLO/ACK handshake;
-   in multicast mode the client simply joins the group.
+   in multicast mode the client simply joins the groups (Section 3.1).
 3. **Streaming** — the server sends a continuous flow of audio packets; control
    messages (PING/BYE) are interleaved on the same socket.
 
@@ -80,7 +80,7 @@ two magic bytes.
 
 ## 3. Discovery beacon
 
-UDP multicast, group `239.255.0.1`, port `9091`. The server sends every ~3 s a
+UDP multicast, port `9091`, to the groups of Section 3.1. The server sends every ~3 s a
 `;`‑separated ASCII string:
 
 ```
@@ -102,6 +102,35 @@ security weight — see Section 7.4.
 Discovery is intentionally **not** used for version gating: it advertises
 capabilities, while version compatibility is decided at connection time
 (Section 5). This keeps discovery backward‑tolerant.
+
+### 3.1 Multicast groups
+
+| Family | Group         | Scope                                          |
+|--------|---------------|------------------------------------------------|
+| IPv4   | `239.255.0.1` | administratively scoped, sent with TTL 4       |
+| IPv6   | `ff02::5746`  | link-local: it never leaves the link           |
+
+The same two groups carry the discovery beacon, the multicast audio stream with
+its control messages, and the microphone sent back to a multicast server; only
+the port differs.
+
+* **Beacon**: sent to each group on every interface that has an address of that
+  family.
+* **Audio**: sent to one group, `239.255.0.1`, or `ff02::5746` when the
+  interface it leaves from has no IPv4. The addresses `192.0.0.0/29` (RFC 7335)
+  do not count as IPv4: they are the client side of 464XLAT, and a multicast
+  sent from one is translated to a unicast that reaches nobody.
+* **Receivers** SHOULD join both groups on every interface, so that they need
+  not know which one the sender uses. The group named by a pairing URI
+  (Section 9.2) is informative.
+* **Microphone**: sent to the server's address, or to the group of the family the
+  server was found on. The server joins both groups on the microphone port.
+* A link-local group has no meaning without an interface: the sender MUST set
+  the outgoing one, and MUST NOT put a zone (`%wlan0`) in anything it sends.
+
+The packets are the same for both families. The IPv6 group is an additive,
+backward-compatible change (Section 6) and needs no version bump: a peer that
+knows only `239.255.0.1` keeps working wherever there is IPv4.
 
 ---
 
@@ -528,7 +557,7 @@ wifiaudio://pair?ip=<group_ip>&port=<port>&mode=multicast&key=<base64url>&epoch=
 
 | Field | Presence | Meaning |
 |---|---|---|
-| `ip` | always | Peer address (unicast) or multicast group (multicast). |
+| `ip` | always | Peer address (unicast) or multicast group (multicast, Section 3.1), IPv4 or IPv6. |
 | `port` | always | WFAS streaming port, 1–65535. |
 | `mode` | always | `unicast` or `multicast`. |
 | `key` | always | `K`, 256 bits, Base64 URL-safe, unpadded (43 chars). |

@@ -86,6 +86,11 @@ object MulticastNet {
         groups().forEach { leaveAll(socket, it) }
     }
 
+    /** Both families, also the one the settings no longer allow. */
+    fun leaveEveryGroup(socket: MulticastSocket) {
+        listOfNotNull(groupV4, groupV6).forEach { leaveAll(socket, it) }
+    }
+
     fun sendAll(
         socket: MulticastSocket,
         payload: ByteArray,
@@ -148,6 +153,18 @@ object MulticastNet {
         }
         if (iface == null && v6 != null && !NetAddr.hasIpv4() && NetAddr.hasIpv6()) return v6
         return groupV4
+    }
+
+    /** [audioGroup] as text, for links, QR codes and descriptions. */
+    fun audioGroupHost(iface: NetworkInterface?): String =
+        if (audioGroup(iface) is Inet6Address) GROUP_V6 else GROUP_V4
+
+    /** The group to answer a multicast server on: IPv6 when the server was found over IPv6. */
+    fun groupTowards(serverHost: String?, iface: NetworkInterface?): InetAddress {
+        val v6 = groupV6
+        val reachable = iface == null || NetAddr.interfaceHasV6(iface)
+        return if (v6 != null && NetAddr.isV6Literal(serverHost) && reachable && NetAddr.allows(v6)) v6
+        else audioGroup(iface)
     }
 
     fun chooseSendInterface(

@@ -200,23 +200,18 @@ private fun reportLink(args: CliArgs) {
 
 private fun buildSdp(args: CliArgs, serverIp: String, audio: AudioSettings_V1): String {
     val sessionId = System.currentTimeMillis() / 1000
-    val multicastIp = "239.255.0.1"
     // With WFAS v3, RTP always goes to its multicast group (Main.kt, launchRtpSidecar).
     val group = ServerDelivery.rtpToGroup(args.multicast, Wfas3Desktop.v3Enabled)
-    val destIp = if (group) multicastIp else serverIp
+    val destIp = if (group) NetworkHandler_v1.multicastGroupHost() else serverIp
     val sampleRate = audio.sampleRate.toInt()
     val channels = audio.channels
     val payloadType = 96
-    val ttl = if (group) "/4" else ""
     return buildString {
         appendLine("v=0")
-        appendLine("o=- $sessionId $sessionId IN IP4 $serverIp")
+        appendLine("o=- $sessionId $sessionId ${RtpSdp.netAddress(serverIp)}")
         appendLine("s=WiFi Audio Streaming")
         appendLine("i=WFAS RTP stream -wfas.app")
-        if (group)
-            appendLine("c=IN IP4 $destIp$ttl")
-        else
-            appendLine("c=IN IP4 $destIp")
+        appendLine("c=" + RtpSdp.netAddress(destIp, if (group) 4 else null))
         appendLine("t=0 0")
         appendLine("a=tool:wfas")
         appendLine("m=audio ${args.rtpPort} RTP/AVP $payloadType")
@@ -408,7 +403,8 @@ fun runCli(rawArgs: CliArgs) {
         ?: stored
     PairCli.applyInviteToNetwork(args)
 
-    NetAddr.configureFamily(args.ipFamily)
+    // Without -4 or -6 the saved net.ipFamily holds (SettingsRepository applies it).
+    if (args.given("--ipv4", "--ipv6")) NetAddr.configureFamily(args.ipFamily, override = true)
     UsbLink.configure(
         args.usb ?: settings.app.usbModeEnabled,
         args.usbLatency ?: settings.app.usbLatencyMs,

@@ -150,14 +150,49 @@ object NetAddr {
         return s.ifBlank { null }
     }
 
-    enum class Family { AUTO, V4, V6 }
+    enum class Family(val key: String) {
+        AUTO("auto"), V4("ipv4"), V6("ipv6");
+
+        companion object {
+            /** The values as they are saved in the settings. */
+            val KEYS: List<String> = entries.map { it.key }
+
+            fun fromKey(value: String?): Family =
+                entries.firstOrNull { it.key.equals(value, ignoreCase = true) } ?: AUTO
+        }
+    }
 
     @Volatile
     var preferredFamily: Family = Family.AUTO
 
-    fun configureFamily(value: Family) {
+    @Volatile private var familyOverridden = false
+
+    /** An [override], from the command line, wins over the settings for the whole run. */
+    fun configureFamily(value: Family, override: Boolean = false) {
+        if (familyOverridden && !override) return
+        if (override) familyOverridden = true
         preferredFamily = value
     }
+
+    /** 192.0.0.0/29, set aside by RFC 7335 for the client side of 464XLAT (CLAT). */
+    private val CLAT_PREFIX = byteArrayOf(192.toByte(), 0, 0)
+    private const val CLAT_HOST_MASK = 0xF8
+
+    /**
+     * True for the address a device gives itself on an IPv6-only network, so
+     * that IPv4 programs still reach the Internet through NAT64. Nobody on the
+     * local network can reach it, and a multicast sent from it is translated
+     * to a unicast that nobody receives: it is not an IPv4 network.
+     */
+    fun isClat(address: InetAddress): Boolean {
+        if (address !is Inet4Address) return false
+        val b = address.address
+        return CLAT_PREFIX.indices.all { b[it] == CLAT_PREFIX[it] } && (b[3].toInt() and CLAT_HOST_MASK) == 0
+    }
+
+    /** An IPv4 address other devices can be reached from: not loopback, not CLAT. */
+    fun isRealV4(address: InetAddress): Boolean =
+        address is Inet4Address && !address.isLoopbackAddress && !isClat(address)
 
     fun allows(address: InetAddress): Boolean = when (preferredFamily) {
         Family.AUTO -> true
@@ -203,11 +238,6 @@ object NetAddr {
         cachedLocals = null
     }
 
-    private fun isClatSynthetic(addr: Inet4Address): Boolean {
-        val b = addr.address
-        return b[0] == 192.toByte() && b[1] == 0.toByte() && b[2] == 0.toByte() && (b[3].toInt() and 0xF8) == 0
-    }
-
     fun localAddresses(): List<Local> {
         val now = System.currentTimeMillis()
         cachedLocals?.let { if (now - cachedLocalsAt < SCAN_CACHE_MS) return it }
@@ -221,8 +251,7 @@ object NetAddr {
                     name.contains("WSL", true) || name.contains("Virtual", true)
                 ) return@forEach
                 iface.inetAddresses.toList().forEach { addr ->
-                    if (addr.isLoopbackAddress || addr.isMulticastAddress) return@forEach
-                    if (addr is Inet4Address && isClatSynthetic(addr)) return@forEach
+                    if (addr.isLoopbackAddress || addr.isMulticastAddress || isClat(addr)) return@forEach
                     out.add(Local(addr, iface.name ?: name, score(addr)))
                 }
             }
@@ -291,10 +320,27 @@ object NetAddr {
     }
 
     fun interfaceHasV4(iface: NetworkInterface): Boolean = runCatching {
-        iface.inetAddresses.toList().any { it is Inet4Address && !it.isLoopbackAddress && !isClatSynthetic(it)}
+        iface.inetAddresses.toList().any(::isRealV4)
     }.getOrDefault(false)
 
     fun interfaceHasV6(iface: NetworkInterface): Boolean = runCatching {
         iface.inetAddresses.toList().any { it is Inet6Address && !it.isLoopbackAddress }
     }.getOrDefault(false)
+
+    /**
+     * The interfaces to offer in the settings: those with an IPv4 address or a
+     * routable IPv6 one. Nearly every virtual adapter has a link-local IPv6
+     * address, so those come in only when there is nothing else.
+     */
+    fun selectableInterfaces(): List<NetworkInterface> {
+        val up = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+        }.getOrDefault(emptyList())
+        return up.filter { isSelectable(it.inetAddresses.toList()) }.ifEmpty { up.filter(::interfaceHasV6) }
+    }
+
+    internal fun isSelectable(addresses: List<InetAddress>): Boolean = addresses.any {
+        isRealV4(it) || (it is Inet6Address && !it.isLoopbackAddress && !it.isLinkLocalAddress)
+    }
 }

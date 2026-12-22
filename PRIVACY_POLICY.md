@@ -57,7 +57,8 @@ tethering link), and only while you use the related feature.
   app marks the pairing "to be renewed", closes its session and opens no
   new one until you pair again. Nothing about this is sent anywhere else.
 - **Discovery beacon** (WFAS v2, legacy, server mode): every few seconds the
-  app sends a UDP multicast message to `239.255.0.1:9091` with this computer's **host name**,
+  app sends a UDP multicast message to `239.255.0.1:9091`, and where there is
+  IPv6 to `[ff02::5746]:9091`, with this computer's **host name**,
   the streaming port and mode, the protocols offered, the audio format and the
   security hints (`auth=`, `enc=`, `mic=`). Anyone on the network can read it.
 - **Audio stream**: the audio you choose to stream goes to the connected

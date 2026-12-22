@@ -79,6 +79,8 @@ object ConfigManager {
             { it.app.httpPort.toIntOrNull() ?: 8080 }, { s, v -> appCopy(s) { copy(httpPort = coercePort("net.httpPort", v).toString()) } }),
         CfgField("net.interface", CfgKind.STRING, emptyList(), "Network interface name or 'Auto'",
             { it.app.networkInterface }, { s, v -> appCopy(s) { copy(networkInterface = coerceString("net.interface", v)) } }),
+        CfgField("net.ipFamily", CfgKind.ENUM, NetAddr.Family.KEYS, "IP version of WFAS v2, discovery and RTP (WFAS v3 follows the network)",
+            { it.app.ipFamily }, { s, v -> appCopy(s) { copy(ipFamily = coerceEnum("net.ipFamily", v, NetAddr.Family.KEYS)) } }),
         CfgField("server.wfasMode", CfgKind.ENUM, WfasPolicy.MODES, "When this device serves the native WFAS protocol",
             { it.app.wfasMode }, { s, v -> appCopy(s) { copy(wfasMode = coerceEnum("server.wfasMode", v, WfasPolicy.MODES)) } }),
         CfgField("net.usbMode", CfgKind.BOOL, emptyList(), "Stream over the USB link (Android USB tethering) instead of Wi-Fi",
