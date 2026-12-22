@@ -57,6 +57,23 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
   - The microphone sent back to a WFAS v2 multicast server goes to the IPv6
     group there, and the server now joins the groups on the microphone port:
     before, it received them only by chance.
+- The stream resumes by itself after the network drops, for instance when a
+  phone hotspot loses the computer (desktop issue #21), the same in both apps:
+  - WFAS v2: the receiving side waits up to 10 minutes instead of
+    disconnecting after 3 seconds, and goes on with the same session, without
+    asking anything. Before, the server also stayed busy with the lost
+    device and refused it when it came back. A sending device that loses
+    its own network waits in the same way. After a loss, a session without
+    a key resumes only on the same network, and the microphone is held until
+    then. With several auto-connect addresses the wait is 30 seconds.
+  - WFAS v2 multicast: the groups are joined again after a drop.
+  - Discovery hears a network that comes up after it started. Before, a list
+    opened while the Wi-Fi was down stayed empty.
+  - WFAS v3 already did this. Now it also finds a server that comes back with
+    another address when it was reached by its address.
+  - After a gap the playback buffer fills again. It could stay empty, with
+    half of the sound missing until the next connection.
+  - The messages and the versions of the protocols are unchanged.
 
 ## 2.0.0 - 2026-12-07
 

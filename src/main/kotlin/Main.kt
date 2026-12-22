@@ -629,6 +629,7 @@ object NetworkHandler_v1 {
     }
 
     private const val SILENT_PEER_TIMEOUT_MS = 6000L
+    private const val OWED_BYE_TRIES = 10
 
     fun clearProtocolMismatch() { protocolMismatch.value = null }
 
@@ -1075,10 +1076,24 @@ object NetworkHandler_v1 {
         if (listeningJob?.isActive == true) return
         discoveryBestAddress.clear()
         listeningJob = scope.launch {
+            // The groups are joined on the interfaces that are up when the socket
+            // opens: without opening it again, a network that comes up later (or
+            // comes back) would never be heard.
+            while (isActive) {
+                if (!listenForBeacons(onDeviceFound)) delay(5000)
+            }
+        }
+    }
+
+    /** Listens until the network changes or goes silent; false after an error. */
+    private suspend fun CoroutineScope.listenForBeacons(
+        onDeviceFound: (hostname: String, serverInfo: ServerInfo) -> Unit
+    ): Boolean {
             var localIps = NetworkInterface.getNetworkInterfaces().toList()
                 .flatMap { it.inetAddresses.toList() }
                 .flatMap { a -> (a.hostAddress ?: "").let { listOf(it, it.substringBefore('%')) } }.toSet()
             var lastIpRefresh = System.currentTimeMillis()
+            var heardAt = lastIpRefresh
             var socket: MulticastSocket? = null
             try {
                 socket = MulticastSocket(DISCOVERY_PORT).apply {
@@ -1099,14 +1114,19 @@ object NetworkHandler_v1 {
                         }
                         if (System.currentTimeMillis() - lastIpRefresh > 5000) {
                             lastIpRefresh = System.currentTimeMillis()
-                            localIps = runCatching {
+                            val nowIps = runCatching {
                                 NetworkInterface.getNetworkInterfaces().toList()
                                     .flatMap { it.inetAddresses.toList() }
                                     .flatMap { a -> (a.hostAddress ?: "").let { listOf(it, it.substringBefore('%')) } }.toSet()
                             }.getOrDefault(localIps)
+                            if (nowIps != localIps || lastIpRefresh - heardAt > LinkRecovery.DISCOVERY_SILENCE_MS) {
+                                AppDebug.log("[DISCOVERY] network changed or silent: joining the groups again")
+                                return true
+                            }
                         }
                         packet.length = buffer.size
                         socket.receive(packet)
+                        heardAt = System.currentTimeMillis()
                         val remoteIp = packet.address.hostAddress
                         val message  = String(packet.data, 0, packet.length).trim()
 
@@ -1175,12 +1195,14 @@ object NetworkHandler_v1 {
                     } catch (_: java.net.SocketTimeoutException) { continue }
                 }
             } catch (e: Exception) {
-                if (e !is CancellationException) AppDebug.log("Discovery listening error: ${e.message}")
+                if (e is CancellationException) throw e
+                AppDebug.log("Discovery listening error: ${e.message}")
+                return false
             } finally {
                 runCatching { socket?.let { MulticastNet.leaveAllGroups(it) } }
                 socket?.close()
             }
-        }
+            return true
     }
 
     fun endDeviceDiscovery() { listeningJob?.cancel(); discoveryBestAddress.clear() }
@@ -1827,6 +1849,7 @@ object NetworkHandler_v1 {
             var seq = 0
             var lastMutedSent = false
             fun sendMicPacket(silence: Boolean, src: ByteArray?, off: Int, len: Int) {
+                if (micPaused) return
                 val md = micSendDir
                 if (md != null) {
                     val payload = if (!silence && src != null && len > 0) src.copyOfRange(off, off + len) else ByteArray(0)
@@ -3499,17 +3522,41 @@ object NetworkHandler_v1 {
 
                             val clientAlive = java.util.concurrent.atomic.AtomicBoolean(true)
 
+                            // Nothing can be sent: this computer lost the network. The
+                            // session is kept, the client waits for it (LinkRecovery).
+                            val linkDown = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val homeAddress = LinkRecovery.localAddressTowards(peerHost)
+
                             val pingJob = launch {
-                                var failures = 0
+                                var downSince = 0L
                                 while (isActive && clientAlive.get()) {
                                     delay(1000)
+                                    // Back with another address: maybe another network, where
+                                    // the address of the client is somebody else's.
+                                    if (downSince != 0L) {
+                                        val now = LinkRecovery.localAddressTowards(peerHost)
+                                        if (now != null && now != homeAddress) {
+                                            AppDebug.log("[SERVER][UNICAST] back on another address, session closed")
+                                            clientAlive.set(false)
+                                            break
+                                        }
+                                    }
                                     try {
                                         socket.send(Datagram(buildPacket { writeText("PING") }, clientAddress))
                                         WfasStats.add(WfasStats.Cat.PING, 4)
-                                        failures = 0
-                                    } catch (_: Exception) {
-                                        if (++failures >= 3) {
-                                            AppDebug.log("---PING failed 3 times, client considered gone ---")
+                                        if (downSince != 0L) {
+                                            downSince = 0L
+                                            onStatusUpdate("Client Connected: %s", arrayOf(clientAddress.toString()))
+                                        }
+                                        linkDown.set(false)
+                                    } catch (e: Exception) {
+                                        if (e is CancellationException) throw e
+                                        linkDown.set(true)
+                                        if (downSince == 0L) {
+                                            downSince = System.currentTimeMillis()
+                                            onStatusUpdate("status_link_lost", emptyArray())
+                                        } else if (System.currentTimeMillis() - downSince >= LinkRecovery.WINDOW_MS) {
+                                            AppDebug.log("---no network for too long, client considered gone ---")
                                             clientAlive.set(false)
                                         }
                                     }
@@ -3577,13 +3624,14 @@ object NetworkHandler_v1 {
                                         onAudioFrame?.invoke(samples)
                                         processEngineFrame(samples, chunkArray, byteBuffer, maxShortsPerPacket, audioSettings.channels) { bytesToSend ->
                                             byteBuffer.array().copyInto(packetArray, 0, 0, bytesToSend)
-                                            val outBytes = frameForSend(packetArray, bytesToSend)
-                                            val packet = buildPacket { writeFully(outBytes, 0, outBytes.size) }
-                                            try {
+                                            if (!linkDown.get()) try {
+                                                val outBytes = frameForSend(packetArray, bytesToSend)
+                                                val packet = buildPacket { writeFully(outBytes, 0, outBytes.size) }
                                                 socket.send(Datagram(packet, clientAddress))
                                                 WfasStats.add(if ((packetArray[3].toInt() and 0x01) != 0) WfasStats.Cat.SILENCE else WfasStats.Cat.AUDIO, bytesToSend)
-                                            } catch (_: Exception) {
-                                                clientAlive.set(false)
+                                            } catch (e: Exception) {
+                                                if (e is CancellationException) throw e
+                                                linkDown.set(true)
                                             }
                                             if (clientAlive.get() &&
                                                 (aacPcmQueue != null || opusPcmQueue != null || rtpPcmQueue != null || dlnaManager != null || snapcastManager != null))
@@ -3626,13 +3674,14 @@ object NetworkHandler_v1 {
                                                 byteBuffer.array().copyInto(packetArray, AUDIO_HEADER_SIZE, 0, bytesToSend)
                                                 legacySeq = (legacySeq + 1) and 0xFFFF
                                                 val totalBytes = AUDIO_HEADER_SIZE + bytesToSend
-                                                val outBytes = frameForSend(packetArray, totalBytes)
-                                                val packet = buildPacket { writeFully(outBytes, 0, outBytes.size) }
-                                                try {
+                                                if (!linkDown.get()) try {
+                                                    val outBytes = frameForSend(packetArray, totalBytes)
+                                                    val packet = buildPacket { writeFully(outBytes, 0, outBytes.size) }
                                                     socket.send(Datagram(packet, clientAddress))
                                                     WfasStats.add(WfasStats.Cat.AUDIO, totalBytes)
-                                                } catch (_: Exception) {
-                                                    clientAlive.set(false)
+                                                } catch (e: Exception) {
+                                                    if (e is CancellationException) throw e
+                                                    linkDown.set(true)
                                                 }
                                                 if (clientAlive.get() &&
                                                     (aacPcmQueue != null || opusPcmQueue != null || rtpPcmQueue != null || dlnaManager != null || snapcastManager != null))
@@ -3723,6 +3772,23 @@ object NetworkHandler_v1 {
         disconnectionSoundEnabled: Boolean = true,
         onAudioFrame: ((ShortArray) -> Unit)? = null,
         onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
+    ) = launchClientInstance(
+        audioSettings, serverInfo, selectedMixerInfo, sendMicrophone, micInputMixerInfo, micPort,
+        connectionSoundEnabled, disconnectionSoundEnabled, onAudioFrame, null, onStatusUpdate
+    )
+
+    private fun launchClientInstance(
+        audioSettings: AudioSettings_V1,
+        serverInfo: ServerInfo,
+        selectedMixerInfo: Mixer.Info,
+        sendMicrophone: Boolean,
+        micInputMixerInfo: Mixer.Info?,
+        micPort: Int,
+        connectionSoundEnabled: Boolean,
+        disconnectionSoundEnabled: Boolean,
+        onAudioFrame: ((ShortArray) -> Unit)?,
+        renewal: Renewal?,
+        onStatusUpdate: (key: String, args: Array<out Any>) -> Unit
     ) {
         startDonationTimer()
         // Protocol selection: WFAS > RTP > HTTP
@@ -3743,6 +3809,10 @@ object NetworkHandler_v1 {
         }
 
         micSendDir = null
+        micPaused = false
+        val recoveryWindowMs = clientRecoveryWindowMs
+        clientRecoveryWindowMs = LinkRecovery.WINDOW_MS
+        val startedGeneration = lifecycleGeneration.get()
         val peerAcceptsMic = serverInfo.capabilities?.acceptsClientMic ?: true
         if (sendMicrophone && micInputMixerInfo != null && !peerAcceptsMic) {
             AppDebug.log("[CLIENT] mic requested but ${serverInfo.ip} advertises mic without rx, not sending")
@@ -3770,6 +3840,8 @@ object NetworkHandler_v1 {
             var sourceDataLine: SourceDataLine? = null
             var player: JitterAudioPlayer? = null
             val playbackState = ClientPlaybackState()
+            // Set when the server ended the session during a loss: how to open it again.
+            var renew: Renewal? = null
             val awake = StreamKeepAwake.newHold("WFAS v2")
             AppDebug.log("[CLIENT] launchClientInstance started: server=${serverInfo.ip}:${serverInfo.port} isMulticast=${serverInfo.isMulticast} sendMic=$sendMicrophone mixer='${selectedMixerInfo.name}'")
 
@@ -3798,7 +3870,22 @@ object NetworkHandler_v1 {
                     val remoteAddress = InetSocketAddress(serverInfo.ip, serverInfo.port)
                     AppDebug.log("[CLIENT][UNICAST] unicast connection to $remoteAddress")
                     val localBind = InetSocketAddress(NetAddr.wildcardFor(serverInfo.ip), 0)
-                    aSocket(selectorManager).udp().bind(localBind).use { socket ->
+                    // A session still open on that server from before is closed from its own port.
+                    val owed = owedBye?.takeIf { it.ip == serverInfo.ip && it.port == serverInfo.port }
+                    if (owed != null) {
+                        owedBye = null
+                        owedByeJob?.cancelAndJoin()
+                    }
+                    val bound = owed?.let {
+                        runCatching {
+                            aSocket(selectorManager).udp().bind(InetSocketAddress(NetAddr.wildcardFor(serverInfo.ip), it.localPort))
+                        }.getOrNull()
+                    } ?: aSocket(selectorManager).udp().bind(localBind)
+                    bound.use { socket ->
+                        if (owed != null) runCatching {
+                            socket.send(Datagram(buildPacket { writeText("CLIENT_BYE") }, remoteAddress))
+                        }
+                        val localPort = (socket.localAddress as InetSocketAddress).port
                         sourceDataLine = prepareSourceDataLine(selectedMixerInfo, playbackSettings)
                         if (sourceDataLine == null) {
                             AppDebug.log("[CLIENT][UNICAST] Output device rejected ${describeFormat(playbackSettings)}")
@@ -3822,16 +3909,23 @@ object NetworkHandler_v1 {
                         var helloMsg = "${clientHelloMessage()};cnonce=$cnonce"
                         var proved = false
                         var clientSnonce = ""
-                        var clientKey = clientPresharedKey
+                        var clientKey = renewal?.key ?: clientPresharedKey
                         var sessionEncrypted = false
-                        socket.send(Datagram(buildPacket { writeText(helloMsg) }, remoteAddress))
+                        runCatching { socket.send(Datagram(buildPacket { writeText(helloMsg) }, remoteAddress)) }
+                            .onFailure {
+                                // Still no network: the old session is still to be closed.
+                                if (owed != null) oweBye(owed.ip, owed.port, owed.localPort)
+                                if (renewal == null) throw it
+                            }
                         AppDebug.log("[CLIENT][UNICAST] HELLO sent, waiting for reply...")
                         onStatusUpdate("status_waiting_ack", emptyArray())
 
-                        var handshakeDeadline = System.currentTimeMillis() + 30000
+                        var handshakeDeadline = renewal?.until ?: (System.currentTimeMillis() + 30000)
                         var handshakeOk = false
 
                         suspend fun promptKeyAndRestart(wrong: Boolean): Boolean {
+                            // Nobody may be there while a lost session is taken up again.
+                            if (renewal != null) return false
                             val k = onKeyRequest?.invoke(wrong) ?: return false
                             if (k.isBlank()) return false
                             clientKey = k
@@ -3847,7 +3941,7 @@ object NetworkHandler_v1 {
                         var anyReplyReceived = false
                         val handshakeStartedAt = System.currentTimeMillis()
                         while (System.currentTimeMillis() < handshakeDeadline) {
-                            if (!anyReplyReceived &&
+                            if (!anyReplyReceived && renewal == null &&
                                 System.currentTimeMillis() - handshakeStartedAt >= SILENT_PEER_TIMEOUT_MS
                             ) {
                                 AppDebug.log("[CLIENT][UNICAST] no reply at all after ${SILENT_PEER_TIMEOUT_MS}ms, giving up")
@@ -3860,7 +3954,8 @@ object NetworkHandler_v1 {
                             } catch (_: TimeoutCancellationException) {
                                 helloAttempts++
                                 helloWaitMs = (helloWaitMs * 2).coerceAtMost(2000L)
-                                socket.send(Datagram(buildPacket { writeText(helloMsg) }, remoteAddress))
+                                // The network may go away right now: the time limit decides.
+                                runCatching { socket.send(Datagram(buildPacket { writeText(helloMsg) }, remoteAddress)) }
                                 AppDebug.log("[CLIENT][UNICAST] no reply, resend #$helloAttempts, next wait ${helloWaitMs}ms")
                                 continue
                             }
@@ -3888,6 +3983,10 @@ object NetworkHandler_v1 {
                                     onStatusUpdate("status_awaiting_approval", emptyArray())
                                 }
                                 ackText.startsWith(AUTH_REQUIRED_PREFIX) -> {
+                                    if (clientKey.isEmpty() && renewal != null) {
+                                        onStatusUpdate("status_unauthorized", emptyArray())
+                                        return@use
+                                    }
                                     if (clientKey.isEmpty()) {
                                         AppDebug.log("[CLIENT][UNICAST] server requires a key")
                                         val k = onKeyRequest?.invoke(false)
@@ -3939,7 +4038,7 @@ object NetworkHandler_v1 {
                             if (handshakeOk) break
                         }
                         if (!handshakeOk) {
-                            onStatusUpdate("status_handshake_failed", emptyArray())
+                            onStatusUpdate(if (renewal != null) "status_server_disconnected" else "status_handshake_failed", emptyArray())
                             return@use
                         }
                         AppDebug.log("[CLIENT][UNICAST] handshake OK in ${System.currentTimeMillis() - handshakeStartedAt}ms " +
@@ -3957,8 +4056,8 @@ object NetworkHandler_v1 {
                         val recvWin = WfasCrypto.ReplayWindow()
                         var serverEncrypts = sessionEncrypted
 
-                        var lastPingReceived = System.currentTimeMillis()
-                        val pingTimeoutMs    = 3000L
+                        val recovery         = LinkRecovery(System.currentTimeMillis(), recoveryWindowMs)
+                        val homeAddress      = LinkRecovery.localAddressTowards(serverInfo.ip)
                         val serverAlive      = java.util.concurrent.atomic.AtomicBoolean(true)
                         var receivedPackets  = 0L
                         var audioPackets     = 0L
@@ -3969,14 +4068,23 @@ object NetworkHandler_v1 {
                         val watchdogJob = launch {
                             while (isActive && serverAlive.get()) {
                                 delay(1000)
-                                val elapsed = System.currentTimeMillis() - lastPingReceived
-                                AppDebug.log("[CLIENT][UNICAST] watchdog: ${elapsed}ms since last PING (timeout=${pingTimeoutMs}ms) audioPkts=$audioPackets totalAudioBytes=$totalAudioBytes")
-                                if (elapsed > pingTimeoutMs) {
-                                    AppDebug.log("---Server timeout: no PING for ${pingTimeoutMs}ms ---")
-                                    AppDebug.log("[CLIENT][UNICAST] TIMEOUT: no PING in ${pingTimeoutMs}ms, disconnecting")
-                                    onStatusUpdate("status_server_disconnected", emptyArray())
-                                    if (disconnectionSoundEnabled) playDisconnectionSound()
-                                    serverAlive.set(false)
+                                when (recovery.tick(System.currentTimeMillis())) {
+                                    LinkRecovery.Step.NONE -> {}
+                                    LinkRecovery.Step.LOST -> {
+                                        AppDebug.log("[CLIENT][UNICAST] no PING, audioPkts=$audioPackets: waiting for the network")
+                                        micPaused = true
+                                        awake.set(false)
+                                        onStatusUpdate("status_link_lost", emptyArray())
+                                        if (disconnectionSoundEnabled) playDisconnectionSound()
+                                    }
+                                    LinkRecovery.Step.PROBE -> runCatching {
+                                        socket.send(Datagram(buildPacket { writeText("MODE_PROBE") }, remoteAddress))
+                                    }
+                                    LinkRecovery.Step.GIVE_UP -> {
+                                        AppDebug.log("[CLIENT][UNICAST] the server did not come back, disconnecting")
+                                        serverAlive.set(false)
+                                        onStatusUpdate("status_server_disconnected", emptyArray())
+                                    }
                                 }
                             }
                         }
@@ -4040,7 +4148,16 @@ object NetworkHandler_v1 {
                                     )
                                     when (text) {
                                         "PING" -> {
-                                            lastPingReceived = System.currentTimeMillis()
+                                            if (recovery.heard(System.currentTimeMillis())) {
+                                                AppDebug.log("[CLIENT][UNICAST] the network is back, the session goes on")
+                                                playbackState.restart()
+                                                // Without a key, only towards the same network as before.
+                                                micPaused = micSendDir == null &&
+                                                        LinkRecovery.localAddressTowards(serverInfo.ip) != homeAddress
+                                                awake.set(true)
+                                                onStatusUpdate("status_connected_streaming_from", arrayOf(remoteAddress))
+                                                if (connectionSoundEnabled) playConnectionSound()
+                                            }
                                             pingCount++
                                             if (pingCount == 1L || pingCount % 10L == 0L) {
                                                 AppDebug.log("[CLIENT][UNICAST] PING #$pingCount received from ${datagram.address}")
@@ -4053,6 +4170,15 @@ object NetworkHandler_v1 {
                                             if (disconnectionSoundEnabled) playDisconnectionSound()
                                             serverAlive.set(false)
                                         }
+                                        // The server is there but ended the session: say hello again.
+                                        // Without a key, only on the same network as before: elsewhere
+                                        // it may be a stranger, and the user decides.
+                                        "UNICAST" -> if (recovery.lost) {
+                                            if (clientKey.isNotEmpty() || LinkRecovery.localAddressTowards(serverInfo.ip) == homeAddress)
+                                                renew = Renewal(clientKey, recovery.deadline)
+                                            else onStatusUpdate("status_server_disconnected", emptyArray())
+                                            serverAlive.set(false)
+                                        }
                                         else -> AppDebug.log("[CLIENT][UNICAST] unknown msg (#$receivedPackets): '$text'")
                                     }
                                 }
@@ -4060,22 +4186,27 @@ object NetworkHandler_v1 {
                         } finally {
                             AppDebug.log("[CLIENT][UNICAST] loop ended: receivedPackets=$receivedPackets audioPackets=$audioPackets pingCount=$pingCount totalAudioBytes=$totalAudioBytes")
                             watchdogJob.cancel()
-                            withContext(NonCancellable) {
+                            if (renew == null) withContext(NonCancellable) {
                                 runCatching {
                                     AppDebug.log("[CLIENT][UNICAST] sending CLIENT_BYE to $remoteAddress")
                                     socket.send(Datagram(buildPacket { writeText("CLIENT_BYE") }, remoteAddress))
                                 }
+                                if (recovery.lost) oweBye(serverInfo.ip, serverInfo.port, localPort)
                             }
                         }
                     }
                 } else { // Multicast
                     AppDebug.log("[CLIENT][MULTICAST] multicast mode, port=${serverInfo.port} ip=${serverInfo.ip}")
                     onStatusUpdate("status_joining_multicast", arrayOf(serverInfo.port))
-                    MulticastSocket(null as java.net.SocketAddress?).use { socket ->
-                        socket.reuseAddress = true
-                        socket.bind(java.net.InetSocketAddress(serverInfo.port))
-                        val joined = MulticastNet.joinAllGroups(socket)
+                    fun openGroup() = MulticastSocket(null as java.net.SocketAddress?).apply {
+                        reuseAddress = true
+                        bind(java.net.InetSocketAddress(serverInfo.port))
+                        val joined = MulticastNet.joinAllGroups(this)
+                        soTimeout = 2000
                         AppDebug.log("[CLIENT][MULTICAST] joined ${MulticastNet.groups().joinToString { it.hostAddress ?: "" }}: $joined join(s)")
+                    }
+                    var socket = openGroup()
+                    try {
                         val effectiveAudioSettings = playbackSettings
                         AppDebug.log("[CLIENT][MULTICAST] effectiveAudioSettings: sr=${effectiveAudioSettings.sampleRate} ch=${effectiveAudioSettings.channels} bd=${effectiveAudioSettings.bitDepth}")
                         sourceDataLine = prepareSourceDataLine(selectedMixerInfo, effectiveAudioSettings)
@@ -4096,7 +4227,6 @@ object NetworkHandler_v1 {
                         )
                         onStatusUpdate("status_multicast_streaming", arrayOf(serverInfo.port))
                         if (connectionSoundEnabled) playConnectionSound()
-                        socket.soTimeout = 2000
                         val buf    = ByteArray(8192)
                         val packet = DatagramPacket(buf, buf.size)
                         val frameSize = effectiveAudioSettings.channels * (effectiveAudioSettings.bitDepth / 8)
@@ -4130,22 +4260,50 @@ object NetworkHandler_v1 {
                         val beaconPrefixLen = WfasCrypto.MSG_MCAST_ENC.length
                         var mcLastRxAt = System.currentTimeMillis()
                         var mcAnyRx = false
+                        var mcLostAt = 0L
+                        var mcJoinedAt = mcLastRxAt
                         while (isActive) {
                             try {
                                 packet.length = buf.size
                                 socket.receive(packet)
                                 mcLastRxAt = System.currentTimeMillis()
                                 mcAnyRx = true
+                                if (mcLostAt != 0L) {
+                                    mcLostAt = 0L
+                                    micPaused = false
+                                    playbackState.restart()
+                                    onStatusUpdate("status_multicast_streaming", arrayOf(serverInfo.port))
+                                    if (connectionSoundEnabled) playConnectionSound()
+                                }
                                 awake.set(true)
                             } catch (_: java.net.SocketTimeoutException) {
                                 if (System.currentTimeMillis() - mcLastRxAt >= MULTICAST_IDLE_AWAKE_MS) awake.set(false)
                                 val beaconExpected = mcDir != null || (mcKey.isNotEmpty() && !mcAnyRx)
-                                if (beaconExpected &&
-                                    System.currentTimeMillis() - mcLastRxAt >= MULTICAST_SILENCE_TIMEOUT_MS) {
-                                    AppDebug.log("[CLIENT][MULTICAST] nessun pacchetto per ${MULTICAST_SILENCE_TIMEOUT_MS}ms: server considerato spento")
-                                    onStatusUpdate("status_server_disconnected", emptyArray())
-                                    if (disconnectionSoundEnabled) playDisconnectionSound()
-                                    break
+                                val now = System.currentTimeMillis()
+                                if (beaconExpected && now - mcLastRxAt >= MULTICAST_SILENCE_TIMEOUT_MS) {
+                                    if (mcLostAt == 0L) {
+                                        // Never heard at all, or no wait wanted: as before, it is over.
+                                        val wait = mcAnyRx && recoveryWindowMs > 0
+                                        AppDebug.log("[CLIENT][MULTICAST] no packets for ${MULTICAST_SILENCE_TIMEOUT_MS}ms, wait=$wait")
+                                        onStatusUpdate(if (wait) "status_link_lost" else "status_server_disconnected", emptyArray())
+                                        if (disconnectionSoundEnabled) playDisconnectionSound()
+                                        if (!wait) break
+                                        mcLostAt = now
+                                        micPaused = true
+                                        awake.set(false)
+                                    } else if (now - mcLostAt >= recoveryWindowMs) {
+                                        onStatusUpdate("status_server_disconnected", emptyArray())
+                                        break
+                                    }
+                                }
+                                // A network that went away takes the groups with it: join them again.
+                                if (now - maxOf(mcLastRxAt, mcJoinedAt) >= LinkRecovery.GROUP_SILENCE_MS) {
+                                    mcJoinedAt = now
+                                    runCatching { openGroup() }.onSuccess { fresh ->
+                                        val old = socket
+                                        socket = fresh
+                                        runCatching { old.close() }
+                                    }
                                 }
                                 continue
                             }
@@ -4258,6 +4416,8 @@ object NetworkHandler_v1 {
                                 break
                             }
                         }
+                    } finally {
+                        socket.close()
                     }
                 }
             } catch (_: TimeoutCancellationException) {
@@ -4282,6 +4442,21 @@ object NetworkHandler_v1 {
                     runCatching { sourceDataLine?.close() }
                 }
                 AppDebug.log("[CLIENT] launchClientInstance ended")
+                val again = renew
+                val ended = coroutineContext[Job]
+                if (again != null) scope.launch {
+                    ended?.join()
+                    lifecycleMutex.withLock {
+                        // The user may have stopped it meanwhile.
+                        if (lifecycleGeneration.get() != startedGeneration) return@withLock
+                        micReceiverJob?.cancelAndJoin()
+                        clientRecoveryWindowMs = recoveryWindowMs
+                        launchClientInstance(
+                            audioSettings, serverInfo, selectedMixerInfo, sendMicrophone, micInputMixerInfo, micPort,
+                            connectionSoundEnabled, disconnectionSoundEnabled, onAudioFrame, again, onStatusUpdate
+                        )
+                    }
+                }
             }
         }
     }
@@ -4294,6 +4469,15 @@ object NetworkHandler_v1 {
         var lastGoodPcm: ByteArray? = null
         var inSilence = false
         var concealTail: ByteArray? = null
+
+        /** After a long gap the next packet is a new beginning, not a loss to conceal. */
+        fun restart() {
+            expectedSeq = -1
+            expectedSamplePos = -1L
+            lastGoodPcm = null
+            inSilence = false
+            concealTail = null
+        }
     }
 
     private class JitterAudioPlayer(
@@ -4432,6 +4616,13 @@ object NetworkHandler_v1 {
         // buco di rete sposta in avanti la riproduzione in modo permanente.
         private val paddingDebt = java.util.concurrent.atomic.AtomicInteger(0)
 
+        // Pieces of silence before the queue is filled again as at the start,
+        // counted until it is half full. An empty queue does not fill by
+        // itself: every packet was followed by silence, for good, with half of
+        // the sound missing.
+        private val refillAfterChunks = 20
+        private var emptyChunks = 0
+
         @Volatile private var running = false
         @Volatile private var primed = false
         private var thread: Thread? = null
@@ -4467,7 +4658,7 @@ object NetworkHandler_v1 {
                         queue.poll(15, java.util.concurrent.TimeUnit.MILLISECONDS)
                     } catch (_: InterruptedException) { break }
                     if (chunk != null) {
-                        queuedBytes.addAndGet(-chunk.size)
+                        if (queuedBytes.addAndGet(-chunk.size) >= targetBytes / 2) emptyChunks = 0
                         val debt = paddingDebt.get()
                         if (debt <= 0) {
                             writeCompensated(chunk, 0, chunk.size)
@@ -4482,6 +4673,13 @@ object NetworkHandler_v1 {
                         runCatching { line.write(silenceChunk, 0, silenceChunk.size) }
                         if (paddingDebt.get() < targetBytes) {
                             paddingDebt.addAndGet(silenceChunk.size)
+                        }
+                        if (++emptyChunks >= refillAfterChunks) {
+                            emptyChunks = 0
+                            paddingDebt.set(0)
+                            avgBufferedBytes = targetBytes.toDouble()
+                            driftRatio = 1.0
+                            primed = false
                         }
                     }
                 }
@@ -4861,6 +5059,54 @@ object NetworkHandler_v1 {
     }
 
     // ── Stop / terminate ───────────────────────────────────────────────────────
+    /** The talk-back waits while the server is not heard (LinkRecovery). */
+    @Volatile private var micPaused = false
+
+    /** How long the next WFAS v2 session is waited for if it is lost. */
+    @Volatile var clientRecoveryWindowMs: Long = LinkRecovery.WINDOW_MS
+
+    /** A session taken up again with a server that had ended it: no question is asked. */
+    private class Renewal(val key: String, val until: Long)
+
+    // A session closed while the network was away: its CLIENT_BYE got lost, and
+    // the server keeps it, refusing everyone else. The BYE counts only from the
+    // same address and port, so it is sent again from there.
+    private class OwedBye(val ip: String, val port: Int, val localPort: Int)
+    @Volatile private var owedBye: OwedBye? = null
+    private var owedByeJob: Job? = null
+
+    private fun oweBye(ip: String, port: Int, localPort: Int) {
+        val owed = OwedBye(ip, port, localPort)
+        owedBye = owed
+        owedByeJob?.cancel()
+        owedByeJob = scope.launch {
+            val until = System.currentTimeMillis() + LinkRecovery.WINDOW_MS
+            var tries = 0
+            while (isActive && owedBye === owed && tries < OWED_BYE_TRIES && System.currentTimeMillis() < until) {
+                delay(LinkRecovery.PROBE_INTERVAL_MS)
+                val answered = runCatching {
+                    aSocket(selectorManager).udp().bind(InetSocketAddress(NetAddr.wildcardFor(ip), localPort)).use { s ->
+                        val to = InetSocketAddress(ip, port)
+                        s.send(Datagram(buildPacket { writeText("CLIENT_BYE") }, to))
+                        tries++
+                        s.send(Datagram(buildPacket { writeText("MODE_PROBE") }, to))
+                        withTimeoutOrNull(1500) {
+                            // The audio still on its way is skipped.
+                            while (true) {
+                                val t = s.receive().packet.readText().trim()
+                                if (t == "UNICAST" || t == BUSY_MESSAGE) break
+                            }
+                            true
+                        } == true
+                    }
+                }.getOrDefault(false)
+                if (answered) break
+            }
+            if (owedBye === owed) owedBye = null
+            AppDebug.log("[CLIENT] closing of the lost session with $ip done, tries=$tries")
+        }
+    }
+
     fun requestStopCurrentStream(): Job {
         val myGen = lifecycleGeneration.incrementAndGet()
         return scope.launch {
@@ -5845,11 +6091,13 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
 
     val clientStatusHandler: (key: String, args: Array<out Any>) -> Unit = { key, args ->
         connectionStatus = if (args.isEmpty()) Strings.get(key) else Strings.get(key, *args)
-        if (key in clientDisconnectKeys) {
+        // An error ends the client too; its text stays on the screen.
+        val failed = key == "Error: %s"
+        if (failed || key in clientDisconnectKeys) {
             scope.launch {
                 NetworkHandler_v1.stopCurrentStream()
                 isStreaming = false
-                connectionStatus = Strings.get("status_inactive")
+                if (!failed) connectionStatus = Strings.get("status_inactive")
                 if (!isServer) {
                     NetworkHandler_v1.beginDeviceDiscovery { hostname, serverInfo ->
                         if (serverInfo.lastSeen == 0L) {
@@ -5969,6 +6217,9 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                     connectionStatus = Strings.get("auto_connect_connecting", target.displayName())
 
                     NetworkHandler_v1.endDeviceDiscovery()
+                    // With other servers in the list, a lost one is not waited for long.
+                    NetworkHandler_v1.clientRecoveryWindowMs =
+                        if (targets.size > 1) LinkRecovery.SHORT_WINDOW_MS else LinkRecovery.WINDOW_MS
                     NetworkHandler_v1.launchClientInstance(
                         audioSettings, targetServer, selectedOutputDevice!!,
                         sendMicrophone, selectedClientMic, mic,

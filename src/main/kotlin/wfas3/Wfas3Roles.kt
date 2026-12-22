@@ -401,7 +401,11 @@ class Wfas3Client(
     private var target = -1
     private var wanted = false
     private var addr: Wfas3Addr? = null
-    private var manualAddr = false
+    // The address the user typed, or the one auto-connect found, and whether
+    // the search has its turn: a server that comes back after a loss may have
+    // another address.
+    private var givenAddr: Wfas3Addr? = null
+    private var searchNext = false
     @Volatile private var session = -1
     private var upAtUs = 0L
     private var lastProposal: Wfas3Config? = null
@@ -457,7 +461,8 @@ class Wfas3Client(
             asks = 0
             flipTries = 0
             micBlocked = false
-            manualAddr = at != null
+            givenAddr = at
+            searchNext = at != null
             addr = at
             // A suspect pair opens no session until it is paired again (9.6):
             // say so at once instead of searching for nothing.
@@ -486,8 +491,7 @@ class Wfas3Client(
             if (!wanted || target < 0 || session >= 0) return
             if (state is Wfas3ClientState.Connecting) return
             retry?.cancel(false); retry = null
-            val a = addr
-            if (manualAddr && a != null) open(a) else search()
+            again()
         }
     }
 
@@ -556,13 +560,33 @@ class Wfas3Client(
     private fun open(a: Wfas3Addr) {
         val t = target
         if (t < 0) return
+        retry?.cancel(false)
         addr = a
         val p = proposal()
         lastProposal = p
         setState(Wfas3ClientState.Connecting(t))
         val st = engine.connect(t, a, p)
         if (st == W3.E_STATE && engine.pair(t)?.suspect == true) { stopSuspect(t); return }
-        if (st != W3.OK) later(2_000) { if (manualAddr) open(a) else search() }
+        if (st != W3.OK) later(2_000) { again() }
+    }
+
+    /** One more attempt: the address given, if any, and the search take turns. */
+    private fun again() {
+        val a = givenAddr
+        if (a == null || searchNext) {
+            searchNext = false
+            search()
+            // Not for long: broadcasts may not reach a server typed by its address.
+            if (a != null) later(SEARCH_TURN_MS) {
+                if (session < 0 && state is Wfas3ClientState.Searching) {
+                    engine.find(target, false)
+                    again()
+                }
+            }
+        } else {
+            searchNext = true
+            open(a)
+        }
     }
 
     private fun reopen() {
@@ -586,7 +610,7 @@ class Wfas3Client(
         synchronized(lock) {
             if (pair != target || !wanted) return
             setState(Wfas3ClientState.Waiting(pair, Wfas3ClientState.Reason.NOT_FOUND))
-            later(5_000) { search() }
+            later(if (givenAddr != null) 1_000 else 5_000) { again() }
         }
     }
 
@@ -607,7 +631,7 @@ class Wfas3Client(
                 }
                 W3.ST_BUSY -> {
                     setState(Wfas3ClientState.Waiting(pair, Wfas3ClientState.Reason.BUSY))
-                    later(10_000) { if (manualAddr) open(a) else search() }
+                    later(10_000) { if (givenAddr != null) open(a) else search() }
                 }
                 W3.ST_NOT_PERMITTED -> {
                     if (lastProposal?.microphone == true) {
@@ -630,7 +654,7 @@ class Wfas3Client(
             if (retry?.isDone == false) return
             if (state is Wfas3ClientState.Connecting) {
                 setState(Wfas3ClientState.Waiting(pair, Wfas3ClientState.Reason.LOST))
-                later(3_000) { if (manualAddr) addr?.let { open(it) } else search() }
+                later(3_000) { again() }
             }
         }
     }
@@ -640,6 +664,8 @@ class Wfas3Client(
             if (pair != target || !wanted) { engine.closeSession(session, W3.BYE_NORMAL); return }
             this.session = session
             upAtUs = Wfas3Engine.clockUs()
+            if (givenAddr != null) givenAddr = addr
+            searchNext = false
             engine.saveHint(pair, config.withFlags(config.flags and W3.CF_SOURCE.inv()))
             asks = 0
             if (!startAudio(config)) {
@@ -696,7 +722,10 @@ class Wfas3Client(
                 W3.DOWN_LOCAL -> { }
                 else -> {
                     setState(Wfas3ClientState.Waiting(pair, Wfas3ClientState.Reason.LOST))
-                    later(1_000) { if (manualAddr) addr?.let { open(it) } else search() }
+                    // It may be back with another address, and an attempt on the
+                    // old one takes a minute to fail: the search goes first.
+                    searchNext = true
+                    later(1_000) { again() }
                 }
             }
         }
@@ -856,6 +885,9 @@ class Wfas3Client(
     companion object {
         /** Between two handshakes with the same server (its per-pair quota is one every 2 s). */
         const val HANDSHAKE_GAP_MS = 2_100L
+
+        /** How long the search has its turn when an address was given too. */
+        const val SEARCH_TURN_MS = 8_000L
 
         /** The latency a session is played with stays in this range, whatever the server sends. */
         const val MIN_PLAY_LATENCY_MS = 20

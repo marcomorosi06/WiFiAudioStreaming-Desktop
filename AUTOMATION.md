@@ -170,7 +170,7 @@ while true; do
 done
 ```
 
-The client already looks for its server again by itself while the session is only interrupted; this loop is for when it gives up.
+The client already looks for its server again by itself while the session is only interrupted; this loop is for when it gives up. With `--v2` it waits up to 10 minutes for the network (event `status_link_lost`), then exits with 3.
 
 ### 4.4 Pair from a script
 

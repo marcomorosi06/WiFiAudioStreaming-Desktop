@@ -964,7 +964,7 @@ private suspend fun runCliClient(args: CliArgs, settings: AllSettings) {
             out("  $icon  $msg", args)
         }
         if (key.contains("connected") && !connected.isCompleted) connected.complete(Unit)
-        if (key.contains("error") || key.contains("timeout") || key.contains("disconnect") || key.contains("incompatible")) {
+        if (key == "Error: %s" || key.contains("error") || key.contains("timeout") || key.contains("disconnect") || key.contains("incompatible")) {
             if (!userStopped) cliExitCode = ExitCode.DISCONNECTED
             done.complete(Unit)
         }
