@@ -91,6 +91,7 @@ class RtpReceiver(
 ) {
     private var job: Job? = null
     @Volatile private var stopping = false
+    private val awake = StreamKeepAwake.newHold("RTP")
 
     @Volatile private var bufferMsNow = 0
 
@@ -108,7 +109,11 @@ class RtpReceiver(
         if (job != null) return
         stopping = false
         job = scope.launch(Dispatchers.IO) {
-            if (source.isNativePcm) runNative(this) else runFfmpeg(this)
+            try {
+                if (source.isNativePcm) runNative(this) else runFfmpeg(this)
+            } finally {
+                awake.set(false)
+            }
         }
     }
 
@@ -123,8 +128,10 @@ class RtpReceiver(
         state: RtpState,
         errorKey: String? = null,
         detail: String? = null
-    ) = onStatus(
-        RtpStatus(
+    ) {
+        // Only while audio arrives: waiting for a source must not keep a laptop awake.
+        awake.set(state == RtpState.PLAYING && !stopping)
+        onStatus(RtpStatus(
             state       = state,
             source      = source,
             nativePath  = source.isNativePcm,
@@ -136,8 +143,8 @@ class RtpReceiver(
             errorDetail = detail,
             detectedSampleRate = detected?.sampleRate,
             detectedChannels   = detected?.channels
-        )
-    )
+        ))
+    }
 
     // ── Percorso nativo: L16 ─────────────────────────────────────────────────
 

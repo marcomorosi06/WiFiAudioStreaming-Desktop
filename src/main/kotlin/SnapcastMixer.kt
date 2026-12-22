@@ -399,7 +399,7 @@ object SnapcastMixer {
                 val cursor = if (here) cyan("▸") else " "
                 when (r) {
                     is Row.Grp -> {
-                        val label = fit("#${r.n} ${r.group.displayName()}", nameW + 5)
+                        val label = fit("${r.n}. ${r.group.displayName()}", nameW + 5)
                         out.add("  $cursor  " + (if (here) bold(label) else label) +
                                 dim("stream ") + fit(r.group.streamId, 16) +
                                 fit(r.group.clients.size.toString() + " client" +
@@ -409,7 +409,7 @@ object SnapcastMixer {
                     is Row.Cli -> {
                         val c = r.client
                         val dot = if (c.connected) green("●") else dim("○")
-                        val nm = fit("#${r.n} ${c.displayName()}", nameW)
+                        val nm = fit("${r.n}. ${c.displayName()}", nameW)
                         out.add("  $cursor $dot " + (if (here) bold(nm) else nm) + " " +
                                 fit(c.ip, 16) +
                                 bar(c.volumePercent, barW, c.muted) + " " +

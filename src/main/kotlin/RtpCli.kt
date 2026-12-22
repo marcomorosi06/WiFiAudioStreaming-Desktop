@@ -69,12 +69,11 @@ object RtpCli {
         val r = ref.trim()
         if (r.isEmpty() || list.isEmpty()) return null
 
-        r.removePrefix("#").toIntOrNull()?.let { n ->
-            if (r.startsWith("#") && n in 1..list.size) return list[n - 1]
-        }
         list.firstOrNull { it.name.equals(r, ignoreCase = true) }?.let { return it }
         list.firstOrNull { it.displayName().equals(r, ignoreCase = true) }?.let { return it }
         list.firstOrNull { "${it.address}:${it.port}" == r }?.let { return it }
+        // Its number in the list: 2, or #2 quoted (CliSelector).
+        CliSelector.number(r)?.let { n -> if (n in 1..list.size) return list[n - 1] }
 
         val partial = list.filter { it.name.contains(r, ignoreCase = true) }
         return partial.singleOrNull()
@@ -188,7 +187,7 @@ object RtpCli {
                 )
                 else -> return Resolution.Fail(
                     "${list.size} sources are saved, so the one to listen to has to be named.",
-                    "Saved: " + list.mapIndexed { i, s -> "#${i + 1} ${s.displayName()}" }.joinToString(", ")
+                    "Saved: " + list.mapIndexed { i, s -> "${i + 1}. ${s.displayName()}" }.joinToString(", ")
                 )
             }
         }
@@ -373,7 +372,7 @@ object RtpCli {
             else {
                 System.err.println(red("!") + " No saved source matches '$target'.")
                 if (list.isNotEmpty()) System.err.println(
-                    dim("    Saved: " + list.mapIndexed { i, s -> "#${i + 1} ${s.displayName()}" }.joinToString(", "))
+                    dim("    Saved: " + list.mapIndexed { i, s -> "${i + 1}. ${s.displayName()}" }.joinToString(", "))
                 )
             }
             return ExitCode.NOT_FOUND

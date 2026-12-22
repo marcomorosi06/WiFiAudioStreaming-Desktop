@@ -430,9 +430,11 @@ object CliHelpModel {
                         default = "the server played last, or the only one",
                         tokens = listOf("client"),
                         detail = "WFAS v3: the name of a pairing (exact, or a beginning that matches " +
-                                "only one), #n as 'wfas pairings' numbers them, 'last', or an " +
-                                "address, where wfas asks the paired servers which one it is. A bare " +
-                                "number is a name: #2 is the second pairing. With --v2: the " +
+                                "only one), its number in 'wfas pairings', 'last', or an " +
+                                "address, where wfas asks the paired servers which one it is. 2 is " +
+                                "the second pairing, unless a pairing is called \"2\": an exact name " +
+                                "wins. #2 works too, but only quoted ('#2'): an unquoted # starts a " +
+                                "comment in bash, zsh, fish and PowerShell. With --v2: the " +
                                 "address of the server."
                     ),
                     HelpEntry(
@@ -528,7 +530,7 @@ object CliHelpModel {
         examples = listOf(
             "wfas client"                          to "play the paired server used last",
             "wfas client Office"                   to "play the pairing named Office",
-            "wfas client #2"                       to "play the second pairing",
+            "wfas client 2"                        to "play the second pairing",
             "wfas client --output Loopback"        to "play into a loopback device",
             "wfas client --buffer 60"              to "a shorter delay, for a steady network",
             "wfas client --mic"                    to "talk back to the server",
@@ -586,7 +588,7 @@ object CliHelpModel {
                                 "the network learns anything. Exit 0 when one answered, 2 when none did."
                     ),
                     HelpEntry(
-                        syntax = "unpair <#n | name>",
+                        syntax = "unpair <n | name>",
                         brief = "Remove one pairing; the other device is told when it next connects.",
                         tokens = listOf("unpair")
                     ),
@@ -667,7 +669,7 @@ object CliHelpModel {
             "wfas pair"                        to "on the client: type that code",
             "wfas invite --pin"                to "pair with a PIN and a code comparison",
             "wfas pairings"                    to "the pairings, numbered",
-            "wfas unpair #2"                   to "remove the second pairing",
+            "wfas unpair 2"                    to "remove the second pairing",
             "echo \"\$CODE\" | wfas pair -"      to "pair from a script, the code on stdin",
             "wfas find --json"                 to "which paired servers answer, for a script"
         ),
@@ -721,11 +723,11 @@ object CliHelpModel {
                     ),
                     HelpEntry(syntax = "dlna list", brief = "The saved renderers, numbered."),
                     HelpEntry(
-                        syntax = "dlna add <#n | name | udn>",
+                        syntax = "dlna add <n | name | udn>",
                         brief = "Save a renderer found by 'dlna discover'.",
                         detail = "The list is the same as the app's (server.dlnaDevices)."
                     ),
-                    HelpEntry(syntax = "dlna remove <#n | name | udn | all>", brief = "Remove saved renderers.")
+                    HelpEntry(syntax = "dlna remove <n | name | udn | all>", brief = "Remove saved renderers.")
                 )
             ),
             HelpBlock(
@@ -753,7 +755,7 @@ object CliHelpModel {
             "wfas server --rtp --sdp"                       to "RTP, and its descriptor on stdout",
             "wfas server --http"                            to "listen from a browser on port 8080",
             "wfas dlna discover"                            to "the DLNA renderers around",
-            "wfas dlna add #1"                              to "save the first one",
+            "wfas dlna add 1"                               to "save the first one",
             "wfas server --dlna"                            to "push to the saved renderers",
             "wfas server --snapcast --snapcast-codec flac"  to "multiroom, half the bandwidth"
         ),
@@ -773,7 +775,7 @@ object CliHelpModel {
             HelpBlock(
                 heading = "RTP  (wfas rtp <command>)",
                 intro = "A source is an .sdp file, - for the descriptor on standard input, an " +
-                        "address, or the name, #n or address of a source saved earlier. The " +
+                        "address, or the name, number or address of a source saved earlier. The " +
                         "options below have the last word, so a saved source plays on another " +
                         "port without editing it.",
                 entries = listOf(
@@ -802,7 +804,7 @@ object CliHelpModel {
                         detail = "One with the same address and port is replaced. The list is the " +
                                 "app's (app.rtpSources)."
                     ),
-                    HelpEntry(syntax = "rtp forget <name | #n | all>", brief = "Remove saved sources.")
+                    HelpEntry(syntax = "rtp forget <name | n | all>", brief = "Remove saved sources.")
                 )
             ),
             HelpBlock(
@@ -860,9 +862,9 @@ object CliHelpModel {
             ),
             HelpBlock(
                 heading = "Snapcast  (wfas snapcast <command>)",
-                intro = "The server is an address, the name or #n of a saved one, or nothing: then " +
+                intro = "The server is an address, the name or number of a saved one, or nothing: then " +
                         "it is looked for over mDNS, and used if it is the only one. Clients and " +
-                        "groups are named by their name, id, address or #n; a fragment of the name " +
+                        "groups are named by their name, id, address or number; a fragment of the name " +
                         "is enough when it matches only one.",
                 entries = listOf(
                     HelpEntry(syntax = "snapcast listen [server]", brief = "Join and play in sync.", tokens = listOf("snapcast")),
@@ -905,7 +907,7 @@ object CliHelpModel {
                     HelpEntry(syntax = "snapcast group-stream <group> <stream>", brief = "Point a group at a stream of 'snapcast streams'."),
                     HelpEntry(syntax = "snapcast servers", brief = "The saved servers, numbered."),
                     HelpEntry(syntax = "snapcast save [name]", brief = "Save the server --host describes (the app's app.snapcastServers)."),
-                    HelpEntry(syntax = "snapcast forget <name | #n | all>", brief = "Remove saved servers.")
+                    HelpEntry(syntax = "snapcast forget <name | n | all>", brief = "Remove saved servers.")
                 )
             ),
             HelpBlock(

@@ -79,12 +79,11 @@ object SnapcastCli {
     fun savedByRef(ref: String, list: List<SnapcastServerRef> = saved()): SnapcastServerRef? {
         val r = ref.trim()
         if (r.isEmpty() || list.isEmpty()) return null
-        r.removePrefix("#").toIntOrNull()?.let { n ->
-            if (r.startsWith("#") && n in 1..list.size) return list[n - 1]
-        }
         list.firstOrNull { it.name.equals(r, ignoreCase = true) }?.let { return it }
         list.firstOrNull { it.host.equals(r, ignoreCase = true) }?.let { return it }
         list.firstOrNull { it.key == r }?.let { return it }
+        // Its number in the list: 2, or #2 quoted (CliSelector).
+        CliSelector.number(r)?.let { n -> if (n in 1..list.size) return list[n - 1] }
         return list.filter { it.name.contains(r, ignoreCase = true) }.singleOrNull()
     }
 
@@ -292,13 +291,12 @@ object SnapcastCli {
         val all = status.allClients
         val r = ref.trim()
         if (r.isEmpty() || all.isEmpty()) return null
-        r.removePrefix("#").toIntOrNull()?.let { n ->
-            if (r.startsWith("#") && n in 1..all.size) return all[n - 1]
-        }
         all.firstOrNull { it.id.equals(r, ignoreCase = true) }?.let { return it }
         all.firstOrNull { it.displayName().equals(r, ignoreCase = true) }?.let { return it }
         all.firstOrNull { it.hostName.equals(r, ignoreCase = true) }?.let { return it }
         all.firstOrNull { it.ip == r }?.let { return it }
+        // Its number in the list: 2, or #2 quoted (CliSelector).
+        CliSelector.number(r)?.let { n -> if (n in 1..all.size) return all[n - 1] }
         return all.filter { it.displayName().contains(r, ignoreCase = true) }.singleOrNull()
     }
 
@@ -316,14 +314,14 @@ object SnapcastCli {
 
     private fun noClient(args: CliArgs, ref: String, status: SnapServerStatus): Int {
         fail(args, "no Snapcast client matches '$ref'.",
-            "Known: " + status.allClients.mapIndexed { i, c -> "#${i + 1} ${c.displayName()}" }
+            "Known: " + status.allClients.mapIndexed { i, c -> "${i + 1}. ${c.displayName()}" }
                 .joinToString(", ").ifBlank { "(none)" })
         return ExitCode.NOT_FOUND
     }
 
     private fun noGroup(args: CliArgs, ref: String, status: SnapServerStatus): Int {
         fail(args, "no Snapcast group matches '$ref'.",
-            "Known: " + status.groups.mapIndexed { i, g -> "#${i + 1} ${g.displayName()}" }
+            "Known: " + status.groups.mapIndexed { i, g -> "${i + 1}. ${g.displayName()}" }
                 .joinToString(", ").ifBlank { "(none)" })
         return ExitCode.NOT_FOUND
     }
@@ -335,7 +333,7 @@ object SnapcastCli {
     private fun clientLine(index: Int, c: SnapClientInfo, groupName: String?): String {
         val mark = if (c.connected) green("+") else dim("-")
         val vol = (if (c.muted) yellow("muted".padEnd(6)) else "${c.volumePercent}%".padEnd(6))
-        return "  $mark ${"#$index".padEnd(4)}${cyan(c.displayName().take(22).padEnd(24))}" +
+        return "  $mark ${"$index".padEnd(4)}${cyan(c.displayName().take(22).padEnd(24))}" +
                 "${c.ip.padEnd(17)}$vol${dim("lat")} ${"${c.latencyMs}ms".padEnd(8)}" +
                 (groupName?.let { dim("in ") + it } ?: "")
     }
@@ -367,7 +365,7 @@ object SnapcastCli {
         var n = 0
         st.groups.forEachIndexed { gi, g ->
             val mute = if (g.muted) yellow(" muted") else ""
-            println("  " + bold("#${gi + 1} ${g.displayName()}") + dim("  stream ") + g.streamId + mute)
+            println("  " + bold("${gi + 1}. ${g.displayName()}") + dim("  stream ") + g.streamId + mute)
             if (g.clients.isEmpty()) println("      " + dim("(empty)"))
             g.clients.forEach { c -> n++; println(clientLine(n, c, null)) }
             println()
@@ -632,7 +630,7 @@ object SnapcastCli {
         println("  " + bold("#".padEnd(4)) + bold("NAME".padEnd(24)) + bold("STREAM".padEnd(18)) +
                 bold("STATE".padEnd(10)) + bold("CLIENTS"))
         st.groups.forEachIndexed { i, g ->
-            println("  " + "#${i + 1}".padEnd(4) + cyan(g.displayName().take(22).padEnd(24)) +
+            println("  " + "${i + 1}".padEnd(4) + cyan(g.displayName().take(22).padEnd(24)) +
                     g.streamId.padEnd(18) + (if (g.muted) yellow("muted") else green("on")).padEnd(10) +
                     g.clients.joinToString(", ") { it.displayName() })
         }
@@ -647,7 +645,7 @@ object SnapcastCli {
         println("  " + bold("#".padEnd(4)) + bold("ID".padEnd(22)) + bold("STATE".padEnd(12)) + bold("URI"))
         st.streams.forEachIndexed { i, s ->
             val col = if (s.status.equals("playing", true)) green(s.status) else dim(s.status)
-            println("  " + "#${i + 1}".padEnd(4) + cyan(s.id.padEnd(22)) + col.padEnd(12) + dim(s.uri))
+            println("  " + "${i + 1}".padEnd(4) + cyan(s.id.padEnd(22)) + col.padEnd(12) + dim(s.uri))
         }
         println()
     }
@@ -754,7 +752,7 @@ object SnapcastCli {
         if (hit == null) {
             fail(args, "no saved Snapcast server matches '$target'.",
                 if (list.isEmpty()) "Nothing is saved yet."
-                else "Saved: " + list.mapIndexed { i, s -> "#${i + 1} ${s.displayName()}" }.joinToString(", "))
+                else "Saved: " + list.mapIndexed { i, s -> "${i + 1}. ${s.displayName()}" }.joinToString(", "))
             return ExitCode.NOT_FOUND
         }
         store(list.filterNot { it.host == hit.host && it.streamPort == hit.streamPort })

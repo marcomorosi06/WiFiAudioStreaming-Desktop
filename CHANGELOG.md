@@ -5,6 +5,19 @@ plain numbers (MAJOR.MINOR.PATCH); the tag is v<version>. Release notes of
 the versions before 2.0.0 are on the GitHub releases page and in the app
 (What's new).
 
+## Unreleased
+
+- The computer no longer goes to sleep by itself while it plays a stream
+  (WFAS v3, WFAS v2, RTP or Snapcast), in the window and from `wfas`. The
+  screen can still turn off, and suspending by hand works as before. On
+  Windows the Wi-Fi is also put in its media streaming mode meanwhile, which
+  holds back the background scans that cause short cuts; macOS and Linux
+  allow that only to an administrator, so there it is left alone. It ends
+  with the audio: a client only waiting for a source does not keep the
+  computer awake. It uses what the system has (caffeinate on macOS; the
+  inhibitor of KDE, GNOME or systemd on Linux), with no new library. The
+  protocols are unchanged.
+
 ## 2.0.0 - 2026-12-07
 
 2.0.0 because two things stop working as before: a device with WFAS v3 (the
@@ -34,7 +47,7 @@ line is not run with a guess: wfas says what it is now and points here.
 | `wfas` with no arguments and no display (it started a server) | `wfas server` (no arguments only prints a hint) |
 | `wfas v3 status` | `wfas pairings` |
 | `wfas v3 pair`, `v3 invite`, `v3 find`, `v3 doctor`, `v3 name` | `wfas pair`, `invite`, `find`, `doctor`, `name` |
-| `wfas v3 remove <n>` | `wfas unpair #n` |
+| `wfas v3 remove <n>` | `wfas unpair <n>` |
 | `wfas v3 reset` | `wfas reset-keys` |
 | `wfas v3 use v3\|v2` | `wfas protocol v3\|v2` |
 | `wfas pair invite`, `regenerate`, `connect`, `inspect`, `encode`, `status`, `off`, `register`, `unregister`; `wfas qr`, `wfas inspect`, `wfas encode` (WFAS v2 QR pairing) | `wfas v2 invite`, `regenerate`, `join`, `inspect`, `encode`, `status`, `off`, `register`, `unregister` |
@@ -74,6 +87,11 @@ line is not run with a guess: wfas says what it is now and points here.
 
 ### WFAS v3, the new native protocol
 
+- Command line: a pairing, DLNA renderer, RTP source or Snapcast server,
+  client or group is picked by its plain number (`wfas client 2`), and the
+  lists print plain numbers. `#2` unquoted is a comment in bash, zsh, fish
+  and PowerShell, so `wfas client #2` ran `wfas client`. `#2` quoted still
+  works; an exact name wins over a number.
 - RTP, HTTP, DLNA and Snapcast no longer force multicast with WFAS v3: the
   server delivers to each device or to the group as chosen, and feeds them
   from its own capture either way (RTP goes to its own group). Before, the

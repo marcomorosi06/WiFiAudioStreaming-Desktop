@@ -1655,7 +1655,7 @@ private suspend fun runCliSnapcast(args: CliArgs, settings: AllSettings) {
             return
         }
         st.groups.forEachIndexed { gi, g ->
-            println("  ${bold("#${gi + 1} ${g.displayName()}")}${dim("  stream ")}${g.streamId}" +
+            println("  ${bold("${gi + 1}. ${g.displayName()}")}${dim("  stream ")}${g.streamId}" +
                     (if (g.muted) " " + yellow("muted") else ""))
             g.clients.forEach { c ->
                 val me = if (c.id == clientId) cyan(" (this machine)") else ""

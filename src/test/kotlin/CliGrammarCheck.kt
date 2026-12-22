@@ -67,6 +67,7 @@ fun cliGrammarChecks() {
         eq("--buffer", it.latency, 60)
     }
     eq("client by number", cli("client", "#2").serverIp, "#2")
+    eq("client by plain number", cli("client", "2").serverIp, "2")
     eq("client 'last'", cli("client", "last").serverIp, "last")
     check("client --mic sends the microphone", cli("client", "--mic").mic)
 

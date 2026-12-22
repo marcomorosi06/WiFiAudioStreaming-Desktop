@@ -298,7 +298,7 @@ Play a server.
 Default: the server played last, or the only one.
 .RS
 .PP
-WFAS v3: the name of a pairing (exact, or a beginning that matches only one), #n as 'wfas pairings' numbers them, 'last', or an address, where wfas asks the paired servers which one it is. A bare number is a name: #2 is the second pairing. With \-\-v2: the address of the server.
+WFAS v3: the name of a pairing (exact, or a beginning that matches only one), its number in 'wfas pairings', 'last', or an address, where wfas asks the paired servers which one it is. 2 is the second pairing, unless a pairing is called "2": an exact name wins. #2 works too, but only quoted ('#2'): an unquoted # starts a comment in bash, zsh, fish and PowerShell. With \-\-v2: the address of the server.
 .RE
 .TP
 .B \-\-v2
@@ -400,7 +400,7 @@ Ask the paired servers to answer: which do, and at which address.
 Only the paired servers recognise the question, so nobody else on the network learns anything. Exit 0 when one answered, 2 when none did.
 .RE
 .TP
-.B unpair <#n | name>
+.B unpair <n | name>
 Remove one pairing; the other device is told when it next connects.
 .TP
 .B name [new name]
@@ -502,14 +502,14 @@ Find the renderers on this network, numbered.
 .B dlna list
 The saved renderers, numbered.
 .TP
-.B dlna add <#n | name | udn>
+.B dlna add <n | name | udn>
 Save a renderer found by 'dlna discover'.
 .RS
 .PP
 The list is the same as the app's (server.dlnaDevices).
 .RE
 .TP
-.B dlna remove <#n | name | udn | all>
+.B dlna remove <n | name | udn | all>
 Remove saved renderers.
 .SS Snapcast server
 .PP
@@ -557,7 +557,7 @@ See also: wfas help receive, wfas help server, wfas help config.
 \&'wfas rtp' plays a stream sent by ffmpeg, VLC, a hardware sender or another wfas server. 'wfas snapcast' joins a Snapcast server as one of its clients, in sync with every other room, and reads and changes the whole installation from its control channel. Neither is the WFAS client, which is 'wfas client'.
 .SS RTP  (wfas rtp <command>)
 .PP
-A source is an .sdp file, \- for the descriptor on standard input, an address, or the name, #n or address of a source saved earlier. The options below have the last word, so a saved source plays on another port without editing it.
+A source is an .sdp file, \- for the descriptor on standard input, an address, or the name, number or address of a source saved earlier. The options below have the last word, so a saved source plays on another port without editing it.
 .TP
 .B rtp listen [source]
 Play an RTP stream. Without a source, the only saved one.
@@ -582,7 +582,7 @@ Save the source the options describe.
 One with the same address and port is replaced. The list is the app's (app.rtpSources).
 .RE
 .TP
-.B rtp forget <name | #n | all>
+.B rtp forget <name | n | all>
 Remove saved sources.
 .SS RTP options
 .TP
@@ -650,7 +650,7 @@ Default: audio.latencyMs.
 \-\-output and \-\-volume work as for 'wfas client'; \-\-mute here mutes the playback.
 .SS Snapcast  (wfas snapcast <command>)
 .PP
-The server is an address, the name or #n of a saved one, or nothing: then it is looked for over mDNS, and used if it is the only one. Clients and groups are named by their name, id, address or #n; a fragment of the name is enough when it matches only one.
+The server is an address, the name or number of a saved one, or nothing: then it is looked for over mDNS, and used if it is the only one. Clients and groups are named by their name, id, address or number; a fragment of the name is enough when it matches only one.
 .TP
 .B snapcast listen [server]
 Join and play in sync.
@@ -712,7 +712,7 @@ The saved servers, numbered.
 .B snapcast save [name]
 Save the server \-\-host describes (the app's app.snapcastServers).
 .TP
-.B snapcast forget <name | #n | all>
+.B snapcast forget <name | n | all>
 Remove saved servers.
 .SS Snapcast options
 .TP
@@ -1187,7 +1187,7 @@ Play the paired server used last.
 .B wfas client Office
 Play the pairing named Office.
 .TP
-.B wfas client #2
+.B wfas client 2
 Play the second pairing.
 .TP
 .B wfas client \-\-output Loopback
@@ -1215,7 +1215,7 @@ Pair with a PIN and a code comparison.
 .B wfas pairings
 The pairings, numbered.
 .TP
-.B wfas unpair #2
+.B wfas unpair 2
 Remove the second pairing.
 .TP
 .B echo "$CODE" | wfas pair \-
@@ -1234,7 +1234,7 @@ Listen from a browser on port 8080.
 .B wfas dlna discover
 The DLNA renderers around.
 .TP
-.B wfas dlna add #1
+.B wfas dlna add 1
 Save the first one.
 .TP
 .B wfas server \-\-dlna

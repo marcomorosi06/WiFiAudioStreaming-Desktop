@@ -141,7 +141,7 @@ private val CLI_2_0_CHANGES: List<Pair<String, String>> = listOf(
     "wfas with no arguments and no display" to "wfas server (no arguments only prints a hint)",
     "wfas v3 status" to "wfas pairings",
     "wfas v3 pair, invite, find, doctor, name" to "wfas pair, invite, find, doctor, name",
-    "wfas v3 remove <n>" to "wfas unpair #n",
+    "wfas v3 remove <n>" to "wfas unpair <n>",
     "wfas v3 reset" to "wfas reset-keys",
     "wfas v3 use v3|v2" to "wfas protocol v3|v2",
     "wfas pair invite, regenerate, connect, inspect, encode, status, off, register, unregister; wfas qr, inspect, encode" to "wfas v2 invite, regenerate, join, inspect, encode, status, off, register, unregister",

@@ -122,6 +122,16 @@ fun cliReceiveChecks() {
     eq("exact name beats the fragment", RtpCli.savedByRef("Kitchen", sources)?.name, "Kitchen")
     eq("ambiguous fragment picks nothing", RtpCli.savedByRef("kit", sources), null)
     eq("index past the list", RtpCli.savedByRef("#9", sources), null)
+    // A plain number: '#2' unquoted is a shell comment (bash, zsh, fish, PowerShell).
+    eq("by plain number", RtpCli.savedByRef("2", sources)?.name, "Kitchen")
+    eq("plain number past the list", RtpCli.savedByRef("9", sources), null)
+    eq("a source called 2 wins over the number",
+        RtpCli.savedByRef("2", sources + RtpSource(name = "2", address = "239.255.0.4", port = 9097))?.name, "2")
+    eq("selector: 2", CliSelector.number("2"), 2)
+    eq("selector: #2", CliSelector.number("#2"), 2)
+    eq("selector: 0 is none", CliSelector.number("0"), null)
+    eq("selector: 2a is none", CliSelector.number("2a"), null)
+    eq("selector: empty is none", CliSelector.number("#"), null)
     eq("empty list", RtpCli.savedByRef("x", emptyList()), null)
 
     println("== wfas rtp: from the SDP file to the source ==")

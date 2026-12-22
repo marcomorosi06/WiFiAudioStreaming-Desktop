@@ -491,6 +491,9 @@ object NetworkHandler_v1 {
 
     const val WFAS_PROTOCOL_VERSION = 2
     private const val MULTICAST_SILENCE_TIMEOUT_MS = 6000L
+
+    /** A group silent for this long no longer keeps the computer awake; the next packet does again. */
+    private const val MULTICAST_IDLE_AWAKE_MS = 60_000L
     // How long an issued auth challenge stays answerable. Long enough for a
     // round trip on a bad link, short enough that an unanswered one does not
     // linger as something to answer later.
@@ -3746,6 +3749,7 @@ object NetworkHandler_v1 {
             var sourceDataLine: SourceDataLine? = null
             var player: JitterAudioPlayer? = null
             val playbackState = ClientPlaybackState()
+            val awake = StreamKeepAwake.newHold("WFAS v2")
             AppDebug.log("[CLIENT] launchClientInstance started: server=${serverInfo.ip}:${serverInfo.port} isMulticast=${serverInfo.isMulticast} sendMic=$sendMicrophone mixer='${selectedMixerInfo.name}'")
 
             // I byte li manda il server: comanda il suo formato, le impostazioni
@@ -3919,6 +3923,7 @@ object NetworkHandler_v1 {
                         }
                         AppDebug.log("[CLIENT][UNICAST] handshake OK in ${System.currentTimeMillis() - handshakeStartedAt}ms " +
                                 "after $helloAttempts resend(s), streaming from $remoteAddress")
+                        awake.set(true)
                         onStatusUpdate("status_connected_streaming_from", arrayOf(remoteAddress))
                         if (connectionSoundEnabled) playConnectionSound()
 
@@ -4111,7 +4116,9 @@ object NetworkHandler_v1 {
                                 socket.receive(packet)
                                 mcLastRxAt = System.currentTimeMillis()
                                 mcAnyRx = true
+                                awake.set(true)
                             } catch (_: java.net.SocketTimeoutException) {
+                                if (System.currentTimeMillis() - mcLastRxAt >= MULTICAST_IDLE_AWAKE_MS) awake.set(false)
                                 val beaconExpected = mcDir != null || (mcKey.isNotEmpty() && !mcAnyRx)
                                 if (beaconExpected &&
                                     System.currentTimeMillis() - mcLastRxAt >= MULTICAST_SILENCE_TIMEOUT_MS) {
@@ -4243,6 +4250,7 @@ object NetworkHandler_v1 {
                     onStatusUpdate("Error: %s", arrayOf(e.message ?: e.toString()))
                 }
             } finally {
+                awake.set(false)
                 activePeerIp = null
                 LinkMetrics.stop()
                 AppDebug.log("[CLIENT] finally: closing player/SourceDataLine")
@@ -6338,7 +6346,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                         "client" -> {
                             if (isStreaming || selectedOutputDevice == null) return@LaunchedEffect
                             // WFAS v3: 'wfas gui client [server]' plays a pairing, the
-                            // named one (#n or name), else the last one, else the only one.
+                            // named one (number or name), else the last one, else the only one.
                             if (Wfas3Settings.isV3(appSettings)) {
                                 val want = cliArgs.serverIp
                                 val pair = withContext(Dispatchers.IO) {

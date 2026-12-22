@@ -233,13 +233,13 @@ object Wfas3Cli {
                 if (p.microphone) add("microphone allowed")
                 if (p.suspect) add(yellow("paused: pair it again to continue"))
             }
-            println("    " + bold("#${p.slot + 1}") + "  " + p.name.ifBlank { "?" } +
+            println("    " + bold("${p.slot + 1}") + "  " + p.name.ifBlank { "?" } +
                 (if (tags.isEmpty()) "" else "  " + dim("(") + tags.joinToString(", ") + dim(")")))
         }
     }
 
     /**
-     * The pairing 'wfas gui client [server]' plays: the named one (#n or a
+     * The pairing 'wfas gui client [server]' plays: the named one (its number or a
      * name), else the one played last, else the only one. Null: none fits.
      */
     fun pairForGui(target: String?, app: AppSettings): Wfas3PairInfo? {
@@ -249,15 +249,15 @@ object Wfas3Cli {
     }
 
     /**
-     * A pairing by #n (as 'wfas pairings' shows it) or by name (exact, then
-     * unique prefix). A bare number is a name, as anywhere else in wfas: a
-     * device may well be called "2".
+     * A pairing by name (exact), by its number in 'wfas pairings' (2, or #2
+     * quoted: an unquoted # starts a comment in most shells), or by a unique
+     * prefix of its name. An exact name wins over a number, so a device
+     * called "2" is still found by its name.
      */
     private fun findPair(target: String, pairs: List<Wfas3PairInfo>): Wfas3PairInfo? {
-        val raw = target.trim()
-        if (raw.startsWith("#")) return raw.drop(1).toIntOrNull()?.let { n -> pairs.firstOrNull { it.slot + 1 == n } }
-        val t = raw
+        val t = target.trim()
         pairs.firstOrNull { it.name.equals(t, ignoreCase = true) }?.let { return it }
+        CliSelector.number(t)?.let { n -> return pairs.firstOrNull { it.slot + 1 == n } }
         val prefix = pairs.filter { it.name.startsWith(t, ignoreCase = true) }
         return prefix.singleOrNull()
     }
@@ -266,7 +266,7 @@ object Wfas3Cli {
         if (!engineOrExplain(app, args, "remove")) return ExitCode.RESOURCE_ERROR
         val p = findPair(target, Wfas3Desktop.pairs.value)
         if (p == null) {
-            val hint = if (target.trim().all { it.isDigit() }) " For the pairing number $target write #$target." else ""
+            val hint = if (CliSelector.number(target) != null) " 'wfas pairings' lists their numbers." else ""
             if (args.json) failure("remove", "not_found", "No pairing matches '$target'.$hint", ExitCode.NOT_FOUND,
                 "target" to target, "pairs" to Wfas3Desktop.pairs.value.map { pairJson(it, app) })
             else {
@@ -399,7 +399,7 @@ object Wfas3Cli {
                         (if (p.slot == app.v3LastPair) dim("  (used last)") else "")
                     else -> dim("-") + "  " + p.name + dim("  not answering")
                 }
-                println("    " + bold("#${p.slot + 1}") + "  " + line)
+                println("    " + bold("${p.slot + 1}") + "  " + line)
             }
             println()
             if (found.isEmpty()) {
@@ -1035,16 +1035,16 @@ object Wfas3Cli {
         if (target != null && target.trim().equals("last", ignoreCase = true) &&
             pairs.none { it.name.equals("last", ignoreCase = true) }) {
             pairs.firstOrNull { it.slot == app.v3LastPair }?.let { return it to null }
-            val m = "No server was played yet from this device: name one, as in 'wfas client <name>' or 'wfas client #n'."
+            val m = "No server was played yet from this device: name one, as in 'wfas client <name>' or 'wfas client <n>'."
             if (args.json) json("event" to "error", "error" to "no_last_pair", "message" to m) else note(yellow("i") + " " + m)
             printPairs(Wfas3Desktop.pairs.value, app.v3LastPair)
             return null
         }
         if (target != null) {
             findPair(target, pairs)?.let { return it to null }
-            // "2" would resolve as the address 0.0.0.2: say what was meant.
-            if (target.trim().all { it.isDigit() }) {
-                val m = "No paired server is named '$target'. For the pairing number $target write #$target."
+            // A number that is no pairing would resolve as the address 0.0.0.2: say so.
+            if (CliSelector.number(target) != null || target.trim().all { it.isDigit() }) {
+                val m = "No pairing is named or numbered '$target': 'wfas pairings' lists them."
                 if (args.json) json("event" to "error", "error" to "not_found", "message" to m) else note(yellow("i") + " " + m)
                 printPairs(Wfas3Desktop.pairs.value)
                 return null

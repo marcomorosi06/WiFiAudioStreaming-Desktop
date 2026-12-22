@@ -83,10 +83,10 @@ object DlnaCli {
         println()
         found.forEachIndexed { i, r ->
             val mark = if (DlnaSelection.contains(chosen, r.udn)) green("  saved") else ""
-            println("  " + bold("#${i + 1}") + "  " + r.displayName + "  " + dim(r.subtitle) + mark)
+            println("  " + bold("${i + 1}") + "  " + r.displayName + "  " + dim(r.subtitle) + mark)
         }
         println()
-        println(dim("  Add one with: wfas dlna add #n   (or its name)"))
+        println(dim("  Add one with: wfas dlna add <n>   (or its name)"))
         return ExitCode.OK
     }
 
@@ -102,21 +102,21 @@ object DlnaCli {
             return ExitCode.OK
         }
         if (chosen.isEmpty()) {
-            println("  No DLNA renderer saved. Find them with 'wfas dlna discover', then 'wfas dlna add #n'.")
+            println("  No DLNA renderer saved. Find them with 'wfas dlna discover', then 'wfas dlna add <n>'.")
             return ExitCode.OK
         }
         chosen.forEachIndexed { i, e ->
-            println("  " + bold("#${i + 1}") + "  " + DlnaSelection.nameOf(e) + "  " + dim(DlnaSelection.udnOf(e)))
+            println("  " + bold("${i + 1}") + "  " + DlnaSelection.nameOf(e) + "  " + dim(DlnaSelection.udnOf(e)))
         }
         return ExitCode.OK
     }
 
-    /** #n, an exact name or UDN, or a fragment of a name that matches only one. */
+    /** An exact name or UDN, its number in the list (2, or #2 quoted), or a fragment of a name that matches only one. */
     private fun <T> pick(target: String, items: List<T>, name: (T) -> String, udn: (T) -> String): T? {
         val t = target.trim()
-        if (t.startsWith("#")) return t.drop(1).toIntOrNull()?.let { items.getOrNull(it - 1) }
         items.firstOrNull { udn(it).equals(t, true) || udn(it).equals("uuid:$t", true) }?.let { return it }
         items.firstOrNull { name(it).equals(t, true) }?.let { return it }
+        CliSelector.number(t)?.let { return items.getOrNull(it - 1) }
         return items.filter { name(it).contains(t, true) }.singleOrNull()
     }
 
@@ -127,7 +127,7 @@ object DlnaCli {
         val found = scan(a)
         val r = pick(target, found, { it.displayName }, { it.udn })
             ?: return failure("add", "not_found",
-                "No renderer found as '$target'" + (if (target.trim().all { it.isDigit() }) ": write #$target for a number" else "") +
+                "No renderer found as '$target'" + (if (CliSelector.number(target) != null) ": the list has no number $target" else "") +
                     ". 'wfas dlna discover' lists them.", ExitCode.NOT_FOUND)
         val s = SettingsRepository.loadSettings()
         if (DlnaSelection.contains(s.app.dlnaDevices, r.udn)) {
@@ -151,7 +151,7 @@ object DlnaCli {
         val keep = if (target.equals("all", true)) emptyList() else {
             val e = pick(target, chosen, { DlnaSelection.nameOf(it) }, { DlnaSelection.udnOf(it) })
                 ?: return failure("remove", "not_found",
-                    "No saved renderer is '$target'" + (if (target.trim().all { it.isDigit() }) ": write #$target for a number" else "") +
+                    "No saved renderer is '$target'" + (if (CliSelector.number(target) != null) ": the list has no number $target" else "") +
                         ". 'wfas dlna list' shows them.", ExitCode.NOT_FOUND)
             chosen - e
         }

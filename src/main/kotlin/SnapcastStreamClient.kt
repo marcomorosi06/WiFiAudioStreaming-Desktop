@@ -155,7 +155,9 @@ class SnapcastStreamClient(
     fun start(scope: CoroutineScope) {
         if (job != null) return
         stopping = false
-        job = scope.launch(Dispatchers.IO) { run(this) }
+        job = scope.launch(Dispatchers.IO) {
+            try { run(this) } finally { awake.set(false) }
+        }
     }
 
     fun stop() {
@@ -168,7 +170,13 @@ class SnapcastStreamClient(
         publish(status.copy(state = SnapStreamState.IDLE))
     }
 
-    private fun publish(s: SnapStreamStatus) { status = s; onStatus(s) }
+    private val awake = StreamKeepAwake.newHold("Snapcast")
+
+    private fun publish(s: SnapStreamStatus) {
+        status = s
+        awake.set((s.state == SnapStreamState.PLAYING || s.state == SnapStreamState.BUFFERING) && !stopping)
+        onStatus(s)
+    }
 
     private fun run(scope: CoroutineScope) {
         publish(SnapStreamStatus(state = SnapStreamState.CONNECTING, server = server))

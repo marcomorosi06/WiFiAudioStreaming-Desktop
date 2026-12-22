@@ -99,7 +99,7 @@ Some steps need a person: comparing the 6-digit codes of a PIN pairing, or answe
 | `wfas doctor` | Checks engine, v3 port, keys, pairings, network, firewall, each with what to do. Exit 0 unless a check fails. | result |
 | `wfas pair [code \| -]` | Pairs with the server showing that code. | result |
 | `wfas invite [--pin] [--no-ask] [--mic]` | Opens a pairing window on this server for one device, two minutes. | events, then result |
-| `wfas unpair <#n\|name>` | Removes a pairing. | result |
+| `wfas unpair <n\|name>` | Removes a pairing. | result |
 | `wfas name [new name]` | Shows or sets the name other devices see. | result |
 | `wfas protocol [v3\|v2]` | Shows the protocol of this device, or chooses it. | result |
 | `wfas server [options]` | Serves the paired devices until stopped. | events |
@@ -108,7 +108,7 @@ Some steps need a person: comparing the 6-digit codes of a PIN pairing, or answe
 | `wfas config list \| get \| set \| reset` | Reads and changes the saved settings. | one object |
 | `wfas dlna discover \| list \| add \| remove` | The DLNA renderers a server pushes to. | lines, then result |
 
-**Choosing the server of a client.** `wfas client` takes the name of a pairing (exact, or a unique beginning), `#n` as `wfas pairings` numbers them, an address on the local network, or `last`. A bare number is a name, not a position. Without a server, the client plays the server played last, or the only one, or asks.
+**Choosing the server of a client.** `wfas client` takes the name of a pairing (exact, or a unique beginning), its number in `wfas pairings` (`wfas client 2`), an address on the local network, or `last`. An exact name wins over a number, so a pairing called `2` is found by its name. `#2` is still accepted, but only quoted (`'#2'`): an unquoted `#` starts a comment in bash, zsh, fish and PowerShell, and `wfas client #2` would reach wfas as `wfas client`. The same numbers work for DLNA renderers, RTP sources and Snapcast servers, clients and groups. Without a server, the client plays the server played last, or the only one, or asks.
 
 **The stream of a server, for one run.** These options change the stream of `wfas server` for that run only; the saved settings stay as they are:
 

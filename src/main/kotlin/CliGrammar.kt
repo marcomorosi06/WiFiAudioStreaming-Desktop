@@ -700,7 +700,7 @@ object CliGrammar {
                 var target: String? = null
                 options(b, t, "unpair", NONE) { if (target == null) target = it else extra("unpair", it) }
                 b.v3Cmd = V3Command.Remove(target ?: CliErrors.usage(
-                    "'unpair' needs a pairing: #n as 'wfas pairings' lists it, or its name", "pairing"))
+                    "'unpair' needs a pairing: its number in 'wfas pairings', or its name", "pairing"))
             }
             "name" -> {
                 var n: String? = null
@@ -869,7 +869,7 @@ object CliGrammar {
             "forget" -> {
                 var target: String? = null
                 options(b, t, "rtp forget", NONE) { if (target == null) target = it else extra("rtp forget", it) }
-                b.rtpCmd = RtpCommand.Forget(target ?: CliErrors.usage("'rtp forget' needs a name, #n or all", "receive"))
+                b.rtpCmd = RtpCommand.Forget(target ?: CliErrors.usage("'rtp forget' needs a name, a number or all", "receive"))
             }
             else -> CliMigration.oldVerb("rtp", verb, t.rest())
         }
@@ -891,8 +891,8 @@ object CliGrammar {
             options(b, t, scope, opts) { if (args.size < max) args += it else extra(scope, it) }
         fun need(n: Int, what: String): String =
             args.getOrNull(n) ?: CliErrors.usage("'snapcast $verb' needs $what", "receive")
-        fun clientArg() = need(0, "a client: its name, its id or #n from 'wfas snapcast clients'")
-        fun groupArg() = need(0, "a group: its name, its id or #n from 'wfas snapcast groups'")
+        fun clientArg() = need(0, "a client: its name, its id or its number in 'wfas snapcast clients'")
+        fun groupArg() = need(0, "a group: its name, its id or its number in 'wfas snapcast groups'")
         when (verb) {
             "listen" -> { collect("snapcast listen", SNAP_LISTEN, 1); b.snapCmd = SnapCommand.Listen; b.runMode = RunMode.CLI_SNAPCAST }
             "mixer" -> { collect("snapcast mixer", SNAP_MIXER, 1); b.snapCmd = SnapCommand.Mixer; b.runMode = RunMode.CLI_SNAPCAST }
@@ -903,7 +903,7 @@ object CliGrammar {
             "streams" -> { collect("snapcast streams", SNAP_VIEW, 1); b.snapCmd = SnapCommand.Streams }
             "servers" -> { collect("snapcast servers", NONE, 0); b.snapCmd = SnapCommand.Servers }
             "save" -> { collect("snapcast save", SNAP_SERVER, 1); b.snapCmd = SnapCommand.Save(args.getOrNull(0)) }
-            "forget" -> { collect("snapcast forget", NONE, 1); b.snapCmd = SnapCommand.Forget(need(0, "a name, #n or all")) }
+            "forget" -> { collect("snapcast forget", NONE, 1); b.snapCmd = SnapCommand.Forget(need(0, "a name, a number or all")) }
             "volume" -> {
                 collect("snapcast volume", SNAP_CONTROL, 2)
                 val c = clientArg()
@@ -966,12 +966,12 @@ object CliGrammar {
             "add" -> {
                 options(b, t, "dlna add", DLNA_NET) { if (target == null) target = it else extra("dlna add", it) }
                 b.dlnaCmd = DlnaCommand.Add(target ?: CliErrors.usage(
-                    "'dlna add' needs a renderer: #n from 'wfas dlna discover', its name or its UDN", "protocols"))
+                    "'dlna add' needs a renderer: its number in 'wfas dlna discover', its name or its UDN", "protocols"))
             }
             "remove" -> {
                 options(b, t, "dlna remove", NONE) { if (target == null) target = it else extra("dlna remove", it) }
                 b.dlnaCmd = DlnaCommand.Remove(target ?: CliErrors.usage(
-                    "'dlna remove' needs a renderer: #n from 'wfas dlna list', its name, its UDN, or all", "protocols"))
+                    "'dlna remove' needs a renderer: its number in 'wfas dlna list', its name, its UDN, or all", "protocols"))
             }
             else -> CliMigration.unknownVerb("dlna", verb, listOf("discover", "list", "add", "remove"))
         }
@@ -1276,7 +1276,7 @@ internal object CliMigration {
                     null, "status", "show", "info", "pairs", "list", "ls" -> "'wfas v3 status' is now 'wfas pairings'."
                     "pair", "join" -> "'wfas v3 pair' is now 'wfas pair'."
                     "invite", "window", "show-qr" -> "'wfas v3 invite' is now 'wfas invite'."
-                    "remove", "forget", "rm", "delete" -> "'wfas v3 remove' is now 'wfas unpair' (with #n for a number)."
+                    "remove", "forget", "rm", "delete" -> "'wfas v3 remove' is now 'wfas unpair' (with the number of the pairing)."
                     "reset", "erase" -> "'wfas v3 reset' is now 'wfas reset-keys'."
                     "find", "scan", "look" -> "'wfas v3 find' is now 'wfas find'."
                     "doctor", "check", "diagnose" -> "'wfas v3 doctor' is now 'wfas doctor'."

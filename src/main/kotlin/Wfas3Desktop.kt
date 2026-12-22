@@ -937,6 +937,8 @@ object Wfas3Desktop : Wfas3Listener {
 
     // -- client ---------------------------------------------------------------
 
+    private val clientAwake = StreamKeepAwake.newHold("WFAS v3")
+
     fun connect(app: AppSettings, pair: Int, output: Mixer.Info?, at: Wfas3Addr?, mic: Mixer.Info?, sendMic: Boolean, latencyMs: Int,
                 onPcm: ((ShortArray) -> Unit)? = null): Boolean {
         val e = ensure(app) ?: return false
@@ -946,6 +948,7 @@ object Wfas3Desktop : Wfas3Listener {
                 it.events = object : Wfas3Client.Events {
                     override fun onState(state: Wfas3ClientState) {
                         clientState.value = state
+                        clientAwake.set(state is Wfas3ClientState.Connected)
                         if (state is Wfas3ClientState.Connected) {
                             startMicIfWanted()
                             if (appSettings.v3LastPair != state.pair) lastPairChanged?.invoke(state.pair)
@@ -1032,6 +1035,7 @@ object Wfas3Desktop : Wfas3Listener {
             client = null
             stopMicCapture()
             clientState.value = Wfas3ClientState.Idle
+            clientAwake.set(false)
             clientWanted = false
             updateNetwork()
         }
