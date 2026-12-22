@@ -27,6 +27,20 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
     replaces the missing audio, so pauses do not add delay.
   - With several networks or a VPN, the receiver is given the address on the
     network it shares with this device.
+- WFAS v3 sounds cleaner on the receiving side. Nothing changes on the
+  network: a device with this version plays with one without it.
+  - A lost PCM packet is hidden, by repeating the last period of the sound,
+    instead of making the audio jump ahead with a click. Gaps up to 60 ms are
+    filled; longer ones fade out. A packet that comes late no longer plays
+    out of order.
+  - The small corrections of the playout speed no longer drop or repeat a
+    single sample: that was a faint crackle, for the first 15 to 20 seconds of
+    every connection and all the time on a busy Wi-Fi. The playout now also
+    starts on time, so most of them are not needed.
+  - Concealed audio no longer counts as network jitter, which raised the
+    latency after a loss.
+  - Audio captured at a rate other than that of the stream (Opus always runs
+    at 48 kHz) keeps its treble: a proper resampler replaces the linear one.
 
 ## 2.0.0 - 2026-12-07
 

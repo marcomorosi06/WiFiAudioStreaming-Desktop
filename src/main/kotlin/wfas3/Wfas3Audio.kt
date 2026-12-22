@@ -160,8 +160,9 @@ class Wfas3CaptureClock(private val rate: Int) {
 
 /**
  * Decodes the payload of a stream into 16-bit interleaved PCM with at most
- * two channels. Packets missing in the sample sequence become Opus
- * concealment (up to [MAX_CONCEAL] frames) or silence in the playout.
+ * two channels. Packets missing in the sample sequence are concealed, by Opus
+ * itself or, for PCM, by [Wfas3Concealer]: without that the audio after a lost
+ * packet would jump ahead, which is heard as a click.
  * [decode], [conceal] and [close] hold the object's lock: the native decoder
  * is never used after it was destroyed by another thread.
  */
@@ -169,6 +170,7 @@ class Wfas3Decoder(val config: Wfas3Config) {
     val outChannels: Int = minOf(config.channels, 2)
     private var dec = 0L
     private val tmp = ShortArray(config.frameSamples * minOf(config.channels, 2))
+    private val plc = if (config.opus) null else Wfas3Concealer(outChannels, config.sampleRate)
     private var nextPos = -1L
     private var closed = false
 
@@ -180,23 +182,35 @@ class Wfas3Decoder(val config: Wfas3Config) {
         }
     }
 
-    /** Concealment frames for a gap before [pos] (Opus only); each goes to [out]. */
+    /**
+     * Concealment for a gap before [pos]; each frame goes to [out] with its own
+     * position. A short gap is filled whole, so the audio keeps its time. A
+     * long one gets only a fade at its start and is silence after that.
+     */
     @Synchronized
     fun conceal(pos: Long, out: (ShortArray, Int, Long) -> Unit) {
-        if (!config.opus || dec == 0L || nextPos < 0 || pos <= nextPos) return
-        val missing = ((pos - nextPos) / config.frameSamples).coerceAtMost(MAX_CONCEAL.toLong()).toInt()
-        var p = pos - missing.toLong() * config.frameSamples
-        repeat(missing) {
-            val n = Wfas3Opus.nDecode(dec, null, 0, tmp)
+        if (closed || nextPos < 0 || pos <= nextPos) return
+        val frameUs = maxOf(1L, config.frameUs)
+        val missing = (pos - nextPos) / config.frameSamples
+        val count = if (missing <= FILL_US / frameUs) missing.toInt() else maxOf(1, (FADE_US / frameUs).toInt())
+        var p = nextPos
+        repeat(count) {
+            val n = if (plc != null) { plc.conceal(tmp, config.frameSamples); config.frameSamples }
+                else Wfas3Opus.nDecode(dec, null, 0, tmp)
             if (n > 0) out(tmp, n, p)
             p += config.frameSamples
         }
     }
 
-    /** Decode one packet. Returns the samples per channel written to [dst], or 0. */
+    /**
+     * Decode one packet. Returns the samples per channel written to [dst], or 0:
+     * also for a packet that comes after its place was already concealed.
+     */
     @Synchronized
     fun decode(pos: Long, data: ByteArray, off: Int, len: Int, dst: ShortArray): Int {
         if (len != config.payloadBytes || closed) return 0
+        // A larger step back is a stream that started again, not a late packet.
+        if (pos < nextPos && nextPos - pos <= config.sampleRate * REORDER_US / 1_000_000L) return 0
         nextPos = pos + config.frameSamples
         if (config.opus) {
             val pkt = if (off == 0) data else data.copyOfRange(off, off + len)
@@ -220,6 +234,7 @@ class Wfas3Decoder(val config: Wfas3Config) {
                 p += bps
             }
         }
+        plc?.received(dst, frames)
         return frames
     }
 
@@ -228,17 +243,149 @@ class Wfas3Decoder(val config: Wfas3Config) {
         closed = true
         if (dec != 0L) { Wfas3Opus.nDecDestroy(dec); dec = 0L }
         java.util.Arrays.fill(tmp, 0)
+        plc?.clear()
     }
 
-    companion object { const val MAX_CONCEAL = 3 }
+    private companion object {
+        /** Gaps up to this are filled whole. Beyond, more silence than the playout skips is left. */
+        const val FILL_US = 60_000L
+        /** What is written at the start of a longer gap. */
+        const val FADE_US = 30_000L
+        /** How late a packet can be and still belong to the same run of positions. */
+        const val REORDER_US = 100_000L
+    }
+}
+
+/**
+ * Hides lost PCM: repeats the last period of the signal, fading out, and
+ * blends into the audio that comes next. No step at either end. Not thread
+ * safe: used under the lock of [Wfas3Decoder].
+ */
+internal class Wfas3Concealer(private val channels: Int, private val rate: Int) {
+    private val minLag = rate / 200                    // 5 ms
+    private val maxLag = rate / 50                     // 20 ms
+    private val window = rate * 16 / 1000
+    private val size = maxLag + window
+    private val hist = ShortArray(size * channels)     // the last samples given out
+    private val mono = FloatArray(size)
+    private val step = maxOf(1, rate / 12_000)         // coarse search at about 12 kHz
+    private val coarse = FloatArray(size / step)
+
+    private val cycle = FloatArray(maxLag * channels)
+    private val offset = FloatArray(channels)
+    private var lag = minLag
+    private var made = 0                               // samples concealed since the last packet
+
+    private val hold = rate / 100                      // 10 ms at full level
+    private val fade = rate / 50                       // then 20 ms to nothing
+    private val settle = maxOf(1, rate / 500)          // 2 ms
+    private val blend = rate / 250                     // 4 ms
+
+    fun conceal(dst: ShortArray, frames: Int) {
+        if (made == 0) prepare()
+        for (f in 0 until frames) for (c in 0 until channels) dst[f * channels + c] = toShort(sample(made + f, c))
+        made += frames
+        remember(dst, frames)
+    }
+
+    /** Real audio in [dst]: joined to what was concealed before it, if anything. */
+    fun received(dst: ShortArray, frames: Int) {
+        if (made > 0) {
+            val n = minOf(frames, blend)
+            for (f in 0 until n) {
+                val w = (f + 1f) / (n + 1f)
+                for (c in 0 until channels) {
+                    val i = f * channels + c
+                    dst[i] = toShort(sample(made + f, c) * (1f - w) + dst[i] * w)
+                }
+            }
+            made = 0
+        }
+        remember(dst, frames)
+    }
+
+    fun clear() {
+        java.util.Arrays.fill(hist, 0)
+        java.util.Arrays.fill(mono, 0f)
+        java.util.Arrays.fill(coarse, 0f)
+        java.util.Arrays.fill(cycle, 0f)
+        made = 0
+    }
+
+    private fun sample(k: Int, c: Int): Float {
+        val gain = if (k < hold) 1f else 1f - (k - hold).toFloat() / fade
+        if (gain <= 0f) return 0f
+        val v = cycle[(k % lag) * channels + c]
+        return (if (k < settle) v + offset[c] * (1f - (k + 1f) / settle) else v) * gain
+    }
+
+    private fun prepare() {
+        for (f in 0 until size) {
+            var v = 0f
+            for (c in 0 until channels) v += hist[f * channels + c]
+            mono[f] = v
+        }
+        for (i in coarse.indices) {
+            var v = 0f
+            for (k in 0 until step) v += mono[i * step + k]
+            coarse[i] = v
+        }
+        val near = best(coarse, window / step, minLag / step, coarse.size - window / step) * step
+        lag = best(mono, window, maxOf(minLag, near - step), minOf(maxLag, near + step))
+
+        // One period, its end blended into what came before it, so that it repeats without a step.
+        val start = size - lag
+        val join = lag / 4
+        for (f in 0 until lag) for (c in 0 until channels) {
+            var v = hist[(start + f) * channels + c].toFloat()
+            val i = f - (lag - join)
+            if (i >= 0) {
+                val w = (i + 1f) / (join + 1f)
+                v = v * (1f - w) + hist[(start - join + i) * channels + c] * w
+            }
+            cycle[f * channels + c] = v
+        }
+        for (c in 0 until channels) {
+            offset[c] = hist[(size - 1) * channels + c].toFloat() - hist[(start - 1) * channels + c]
+        }
+    }
+
+    /** The lag in [from]..[to] at which the last [n] samples of [x] look most like those before them. */
+    private fun best(x: FloatArray, n: Int, from: Int, to: Int): Int {
+        val a = x.size - n
+        var found = from
+        var top = -1.0
+        for (l in from..minOf(to, a)) {
+            var cross = 0.0
+            var energy = 1.0
+            for (i in a until x.size) {
+                val y = x[i - l]
+                cross += x[i] * y
+                energy += y * y
+            }
+            val score = if (cross > 0) cross / Math.sqrt(energy) else 0.0
+            if (score > top) { top = score; found = l }
+        }
+        return found
+    }
+
+    private fun remember(src: ShortArray, frames: Int) {
+        val n = minOf(frames, size)
+        System.arraycopy(hist, n * channels, hist, 0, (size - n) * channels)
+        System.arraycopy(src, (frames - n) * channels, hist, (size - n) * channels, n * channels)
+    }
+
+    private fun toShort(v: Float): Short = Math.round(v).coerceIn(-32768, 32767).toShort()
 }
 
 /**
  * Playout buffer. Frames come in with the instant they must be played (our
  * clock, microseconds); the player pulls blocks for the instant they will
  * actually be heard. Late audio is dropped (never played out of time) and
- * reported; early audio waits; a small steady error is corrected by
- * dropping or repeating one sample at most every 2000 (500 ppm).
+ * reported; early audio waits; a small steady error is corrected by making
+ * one block a sample shorter or longer, at most one sample every 2000
+ * (500 ppm). The block is resampled: a sample left out or played twice is a
+ * step in the signal, heard as a faint crackle on sustained notes.
  *
  * Without synchronised playback the instant comes from the arrival times.
  * Every second the delays (arrival - capture) of that second are measured:
@@ -255,6 +402,10 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     private val queue = ArrayDeque<Chunk>()
     private val lock = Object()
     private var slipCounter = 0
+    private var steadyErr = 0.0              // the error, smoothed (see slip)
+
+    // Not at the first correction, on the thread that feeds the output.
+    init { Wfas3Sinc.prepare() }
     private var lastLateReport = 0L
     // Counters for the trace, reset by stats().
     private var stPushed = 0L
@@ -306,28 +457,36 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     /**
      * Not synchronised: the instant is the capture time mapped by the arrival
      * times. [latencyUs] is the latency asked for, [outputUs] what the output
-     * holds before a sample is heard (see [Wfas3PcmOutput.bufferUs]).
+     * holds before a sample is heard (see [Wfas3PcmOutput.bufferUs]). Not
+     * [measured]: concealed audio, whose arrival says nothing of the network.
      */
-    fun pushArrived(captureUs: Long, arrivalUs: Long, latencyUs: Long, outputUs: Long, pcm: ShortArray, frames: Int) {
+    fun pushArrived(captureUs: Long, arrivalUs: Long, latencyUs: Long, outputUs: Long, pcm: ShortArray, frames: Int,
+                    measured: Boolean = true) {
         val d = arrivalUs - captureUs
         val target: Long
         synchronized(lock) {
-            if (d < stDelayMinUs) stDelayMinUs = d
-            if (d > stDelayMaxUs) stDelayMaxUs = d
-            if (base == Long.MIN_VALUE) {
-                base = d
-                spread = 0L
-                winStartUs = arrivalUs
-            }
-            if (winN < WINDOW_MAX) win[winN++] = d
-            // The first window starts from the lowest delay seen; later ones
-            // replace floor and jitter at their end.
-            if (histN == 0 && d < base) base = d
-            if (arrivalUs - winStartUs >= WINDOW_US && winN >= 8) closeWindow(arrivalUs)
+            if (measured) measure(d, arrivalUs)
+            if (base == Long.MIN_VALUE) return
             val need = spread + outputUs + MARGIN_US
             target = captureUs + base + maxOf(latencyUs, need)
         }
         pushAt(target, pcm, frames)
+    }
+
+    /** Takes the delay [d] of one packet into the floor and the jitter (lock held). */
+    private fun measure(d: Long, arrivalUs: Long) {
+        if (d < stDelayMinUs) stDelayMinUs = d
+        if (d > stDelayMaxUs) stDelayMaxUs = d
+        if (base == Long.MIN_VALUE) {
+            base = d
+            spread = 0L
+            winStartUs = arrivalUs
+        }
+        if (winN < WINDOW_MAX) win[winN++] = d
+        // The first window starts from the lowest delay seen; later ones
+        // replace floor and jitter at their end.
+        if (histN == 0 && d < base) base = d
+        if (arrivalUs - winStartUs >= WINDOW_US && winN >= 8) closeWindow(arrivalUs)
     }
 
     /** End of a measuring window (lock held). */
@@ -433,6 +592,26 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
     private fun toSilence() { if (playing) { startGlide(); playing = false } }
 
     /**
+     * At the start of a block: one sample more or less in it when the audio is
+     * steadily early or late by more than FINE_US (lock held). The error is
+     * smoothed, so what the output device reports now and then does not count.
+     */
+    private fun slip(head: Chunk, err: Long): Chunk {
+        steadyErr += (err - steadyErr) * minOf(1.0, head.frames * 1_000_000.0 / rate / STEADY_US)
+        if (slipCounter < SLIP_EVERY || head.frames < MIN_SLIP_FRAMES) return head
+        val frames = when {
+            steadyErr > FINE_US -> head.frames - 1
+            steadyErr < -FINE_US -> head.frames + 1
+            else -> return head
+        }
+        slipCounter = 0
+        val c = Chunk(head.targetUs, Wfas3Sinc.stretch(head.pcm, head.frames, frames, channels), frames)
+        queue.removeFirst()
+        queue.addFirst(c)
+        return c
+    }
+
+    /**
      * Fill [dst] with [frames] samples per channel to be heard at [playUs].
      * Returns true if any audio (not only silence) was written.
      */
@@ -443,7 +622,7 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
             var o = 0
             var lateUs = 0L
             while (o < frames) {
-                val head = queue.peekFirst()
+                var head = queue.peekFirst()
                 if (head == null) {
                     toSilence()
                     stEmpty += frames - o
@@ -465,31 +644,26 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
                     broken = true
                     continue
                 }
-                if (err < -EARLY_US) {
+                // From silence the audio starts on time: started early, it would
+                // take many seconds of small corrections to get there.
+                val early = ((-err) * rate / 1_000_000L).toInt()
+                if (err < -EARLY_US || (!playing && early > 0)) {
                     // Too early: silence until it is due.
-                    val wait = minOf(((-err) * rate / 1_000_000L).toInt().coerceAtLeast(1), frames - o)
+                    val wait = minOf(early.coerceAtLeast(1), frames - o)
                     stEarly += wait
                     toSilence()
                     repeat(wait) { put(dst, o++, null, 0) }
                     continue
                 }
-                // Within tolerance: copy, with one slip or repeat when the error is steady.
-                if (!playing || broken) { startGlide(); playing = true; broken = false }
-                var step = 1
-                var repeat = false
-                if (++slipCounter >= SLIP_EVERY) {
-                    slipCounter = 0
-                    if (err > FINE_US && head.frames - head.read > 1) step = 2
-                    else if (err < -FINE_US) repeat = true
-                }
+                // Within tolerance: copy.
+                if (!playing || broken) { startGlide(); playing = true; broken = false; steadyErr = err.toDouble() }
+                if (head.read == 0) head = slip(head, err)
                 put(dst, o, head.pcm, head.read * channels)
+                slipCounter++
                 stPlayed++
                 any = true
                 o++
-                if (!repeat) {
-                    head.read += step
-                    if (head.read >= head.frames) queue.removeFirst()
-                }
+                if (++head.read >= head.frames) queue.removeFirst()
             }
             if (lateUs > 0L && playUs - lastLateReport > 100_000L) {
                 lastLateReport = playUs
@@ -520,56 +694,154 @@ class Wfas3Playout(val channels: Int, val rate: Int, private val onLate: (Long) 
         private const val MARGIN_US = 10_000L
         const val FINE_US = 1_000L
         const val SLIP_EVERY = 2000
+        /** The error is smoothed over this long. */
+        private const val STEADY_US = 500_000.0
+        /** A shorter block has no room to spread a sample over. */
+        private const val MIN_SLIP_FRAMES = 32
+    }
+}
+
+/** Interpolation with a windowed sinc (Kaiser window). */
+internal object Wfas3Sinc {
+    private const val HALF = 12
+    private const val PHASES = 1024
+    private val table: Array<FloatArray> by lazy { Array(PHASES) { kernel(HALF, 1.0, it.toDouble() / PHASES, 7.0) } }
+
+    /** Computes the table of [stretch] now. */
+    fun prepare() { table }
+
+    /**
+     * The 2 * [half] weights that give the signal [frac] of a sample after the
+     * one at index [half] - 1. [cutoff] is relative to half the sample rate.
+     */
+    fun kernel(half: Int, cutoff: Double, frac: Double, beta: Double): FloatArray {
+        val w = DoubleArray(2 * half)
+        var sum = 0.0
+        for (t in w.indices) {
+            val x = t - (half - 1) - frac
+            val u = x / half
+            val a = Math.PI * cutoff * x
+            val sinc = if (Math.abs(a) < 1e-9) 1.0 else Math.sin(a) / a
+            w[t] = if (Math.abs(u) >= 1.0) 0.0 else sinc * bessel(beta * Math.sqrt(1.0 - u * u))
+            sum += w[t]
+        }
+        return FloatArray(w.size) { (w[it] / sum).toFloat() }
+    }
+
+    /** Modified Bessel function of the first kind, order 0. */
+    private fun bessel(x: Double): Double {
+        var term = 1.0
+        var sum = 1.0
+        var k = 1
+        while (term > sum * 1e-12) {
+            term *= (x / (2 * k)) * (x / (2 * k))
+            sum += term
+            k++
+        }
+        return sum
+    }
+
+    /**
+     * [frames] samples of [pcm] spread over [out] samples, for an [out] that
+     * differs by very few. Both ends stay on their samples, so the block still
+     * joins the ones around it.
+     */
+    fun stretch(pcm: ShortArray, frames: Int, out: Int, channels: Int): ShortArray {
+        val r = ShortArray(out * channels)
+        for (j in 0 until out) {
+            val phase = Math.round(j.toDouble() * frames / out * PHASES)
+            val i = (phase / PHASES).toInt()
+            val k = table[(phase % PHASES).toInt()]
+            for (c in 0 until channels) {
+                var v = 0f
+                for (t in k.indices) v += k[t] * pcm[(i + t - HALF + 1).coerceIn(0, frames - 1) * channels + c]
+                r[j * channels + c] = Math.round(v).coerceIn(-32768, 32767).toShort()
+            }
+        }
+        return r
     }
 }
 
 /**
- * Linear resampler and channel adapter for 16-bit interleaved PCM: enough
- * for the microphone path and for a capture device that cannot run at the
- * stream rate. Keeps its phase between calls.
+ * Resampler and channel adapter for 16-bit interleaved PCM, for a capture or
+ * an output device that cannot run at the stream rate. A windowed sinc: flat
+ * up to 0.8 of the lower half rate (18 kHz at 44.1 kHz), images and aliases
+ * about 80 dB down. Keeps its phase between calls and delays the audio by [HALF] samples
+ * of the lower rate (under 1 ms at 44.1 kHz).
  */
 class Wfas3Resampler(val inRate: Int, val outRate: Int, val inChannels: Int, val outChannels: Int) {
-    private var pos = 0.0
-    private val last = ShortArray(maxOf(inChannels, 1))
-    private var haveLast = false
+    private val up: Int
+    private val down: Int
+    private val half: Int
+    private val kernels: Array<FloatArray>
+    // Mono and stereo inputs are filtered once per distinct channel.
+    private val lanes = minOf(inChannels, outChannels).coerceAtLeast(1)
+    private var work = Array(lanes) { FloatArray(0) }
+    private var at = 0
+    private var phase = 0
     private var buf = ShortArray(0)
+
+    init {
+        require(inRate > 0 && outRate > 0) { "invalid rate" }
+        var a = inRate
+        var b = outRate
+        while (b != 0) { val t = a % b; a = b; b = t }
+        up = outRate / a
+        down = inRate / a
+        val ratio = minOf(1.0, outRate.toDouble() / inRate)
+        half = Math.ceil(HALF / ratio).toInt()
+        val phases = minOf(up, MAX_PHASES)
+        kernels = if (inRate == outRate) emptyArray()
+            else Array(phases) { Wfas3Sinc.kernel(half, CUTOFF * ratio, it.toDouble() / phases, BETA) }
+    }
 
     /** Returns the converted samples in a buffer owned by this object, and their frame count. */
     fun process(src: ShortArray, off: Int, frames: Int): Pair<ShortArray, Int> {
-        val step = inRate.toDouble() / outRate
-        val maxOut = ((frames + 2) / step).toInt() + 2
+        if (frames <= 0) return buf to 0
+        val maxOut = (frames.toLong() * outRate / inRate + 2).toInt()
         if (buf.size < maxOut * outChannels) buf = ShortArray(maxOut * outChannels)
-        var n = 0
         if (inRate == outRate) {
-            for (f in 0 until frames) { put(src, off + f * inChannels, n); n++ }
-            return buf to n
-        }
-        // Positions are measured from the last sample of the previous call (index -1).
-        while (true) {
-            val i = pos.toInt()
-            val frac = pos - i
-            if (i >= frames) break
-            for (c in 0 until outChannels) {
-                val sc = minOf(c, inChannels - 1)
-                val a = if (i == 0) (if (haveLast) last[sc].toInt() else src[off + sc].toInt()) else src[off + (i - 1) * inChannels + sc].toInt()
-                val b = src[off + i * inChannels + sc].toInt()
-                buf[n * outChannels + c] = (a + (b - a) * frac).toInt().coerceIn(-32768, 32767).toShort()
+            for (f in 0 until frames) for (c in 0 until outChannels) {
+                buf[f * outChannels + c] = input(src, off + f * inChannels, c).toInt().toShort()
             }
-            n++
-            pos += step
+            return buf to frames
         }
-        pos -= frames
-        for (c in 0 until inChannels) last[c] = src[off + (frames - 1) * inChannels + c]
-        haveLast = true
+        // The last samples of the previous call, then the new ones.
+        val keep = 2 * half - 1
+        for (l in 0 until lanes) {
+            if (work[l].size < keep + frames) work[l] = work[l].copyOf(keep + frames)
+            for (f in 0 until frames) work[l][keep + f] = input(src, off + f * inChannels, l)
+        }
+        var n = 0
+        while (at < frames) {
+            val k = kernels[if (kernels.size == up) phase else (phase.toLong() * kernels.size / up).toInt()]
+            for (l in 0 until lanes) {
+                val x = work[l]
+                var v = 0f
+                for (t in k.indices) v += k[t] * x[at + t]
+                buf[n * outChannels + l] = Math.round(v).coerceIn(-32768, 32767).toShort()
+            }
+            for (c in lanes until outChannels) buf[n * outChannels + c] = buf[n * outChannels + lanes - 1]
+            n++
+            phase += down
+            at += phase / up
+            phase %= up
+        }
+        at -= frames
+        for (x in work) System.arraycopy(x, frames, x, 0, keep)
         return buf to n
     }
 
-    private fun put(src: ShortArray, si: Int, n: Int) {
-        for (c in 0 until outChannels) {
-            buf[n * outChannels + c] = if (inChannels == 2 && outChannels == 1) {
-                ((src[si].toInt() + src[si + 1].toInt()) / 2).toShort()
-            } else src[si + minOf(c, inChannels - 1)]
-        }
+    /** Channel [c] of the output from the frame at [i]: stereo to mono is the mean. */
+    private fun input(src: ShortArray, i: Int, c: Int): Float =
+        if (inChannels == 2 && outChannels == 1) ((src[i].toInt() + src[i + 1].toInt()) / 2).toFloat()
+        else src[i + minOf(c, inChannels - 1)].toFloat()
+
+    private companion object {
+        const val HALF = 32
+        const val CUTOFF = 0.92
+        const val BETA = 7.5
+        const val MAX_PHASES = 1024
     }
 }
 

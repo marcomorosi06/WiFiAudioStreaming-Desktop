@@ -808,7 +808,7 @@ class Wfas3Client(
         val outUs = player?.bufferUs ?: 0L
         d.conceal(pos) { buf, n, p ->
             val back = (pos - p) * 1_000_000L / d.config.sampleRate
-            if (sync && play > 0) po.pushAt(play - back, buf, n) else po.pushArrived(cap - back, now, latUs, outUs, buf, n)
+            if (sync && play > 0) po.pushAt(play - back, buf, n) else po.pushArrived(cap - back, now, latUs, outUs, buf, n, measured = false)
         }
         val n = d.decode(pos, data, off, len, pcm)
         if (n <= 0) return
