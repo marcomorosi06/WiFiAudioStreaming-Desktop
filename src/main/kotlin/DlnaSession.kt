@@ -127,6 +127,7 @@ class DlnaSessionManager(
 ) {
     private val sessions = ConcurrentHashMap<String, DlnaSession>()
     private val quirksByAddress = ConcurrentHashMap<String, DlnaQuirks>()
+    private val fallbacks = ConcurrentHashMap<String, DlnaFormatFallback>()
 
     private var mediaServer: DlnaMediaServer? = null
     private var supervisorJob: Job? = null
@@ -163,6 +164,7 @@ class DlnaSessionManager(
         }
         sessions.clear()
         quirksByAddress.clear()
+        fallbacks.clear()
         DlnaStatus.clear()
         mediaServer?.stop()
         mediaServer = null
@@ -213,6 +215,7 @@ class DlnaSessionManager(
     private fun ensureSession(renderer: DlnaRenderer) {
         val now = System.currentTimeMillis()
         val existing = sessions[renderer.udn]
+        val fallback = fallbacks.getOrPut(renderer.udn) { DlnaFormatFallback() }
 
         if (existing != null && existing.status == DlnaTargetStatus.PLAYING) {
             val state = runCatching { DlnaActions.transportState(existing.renderer) }.getOrNull()
@@ -220,24 +223,29 @@ class DlnaSessionManager(
                 existing.status = DlnaTargetStatus.RETRYING
                 existing.detail = "no answer from renderer"
             } else if (state.equals("PLAYING", true) || state.equals("TRANSITIONING", true)) {
+                if (state.equals("PLAYING", true)) fallback.onPlaying(existing.negotiation.codec)
                 existing.failures = 0
                 existing.detail = state.lowercase()
                 return
             } else {
                 existing.status = DlnaTargetStatus.RETRYING
                 existing.detail = "transport state $state"
+                if (state.equals("STOPPED", true) || state.equals("NO_MEDIA_PRESENT", true)) {
+                    fallback.onStopped(existing.negotiation.codec)
+                }
             }
         }
 
         if (existing != null && now < existing.nextAttemptAt) return
 
-        val negotiation = DlnaNegotiator.negotiate(
+        val candidates = DlnaNegotiator.candidates(
             renderer = renderer,
             available = availableCodecs,
             preference = preference,
             sampleRate = sampleRate,
             channels = channels
         )
+        val negotiation = fallback.choose(candidates)
         if (negotiation == null) {
             val session = existing ?: DlnaSession(renderer, DlnaNegotiation(DlnaCodec.LPCM, "", "", false, ""), "")
             session.status = DlnaTargetStatus.ERROR
@@ -246,7 +254,7 @@ class DlnaSessionManager(
             return
         }
 
-        val host = localAddressProvider()
+        val host = DlnaRoutes.localAddressFor(renderer.address, localAddressProvider())
         if (host.isBlank()) {
             DlnaDiagnostics.record("session", "local address unavailable, cannot build media URL")
             return
@@ -267,14 +275,16 @@ class DlnaSessionManager(
         )
 
         val didl = DlnaDidl.build(renderer, negotiation, url, streamTitle)
-        val ok = runCatching { DlnaActions.setUriAndPlay(renderer, url, didl) }.getOrDefault(false)
+        val result = runCatching { DlnaActions.setUriAndPlay(renderer, url, didl) }
+            .getOrDefault(DlnaPushResult.UNREACHABLE)
 
-        if (ok) {
+        if (result == DlnaPushResult.OK) {
             session.status = DlnaTargetStatus.PLAYING
             session.detail = negotiation.codec.label
             session.failures = 0
             session.nextAttemptAt = 0L
         } else {
+            if (result == DlnaPushResult.REFUSED) fallback.onRefused(negotiation.codec)
             session.failures += 1
             session.status = if (session.failures >= 4) DlnaTargetStatus.ERROR else DlnaTargetStatus.RETRYING
             session.detail = "handshake failed (${session.failures})"

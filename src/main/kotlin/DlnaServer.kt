@@ -204,6 +204,63 @@ private class DlnaClient(
 
 private const val MAX_DLNA_HANDLERS = 16
 
+/**
+ * How much silence to send while nothing is captured. Windows captures nothing
+ * at all while no program plays: without it a receiver gets no data, so it
+ * does not switch its input, and drops the stream in a long pause.
+ *
+ * Silence only takes the place of the audio that is missing, at the same pace:
+ * sent on top of it, every pause would add to the delay. Times are in
+ * nanoseconds, from any monotonic clock.
+ */
+internal class DlnaSilenceClock(private val sampleRate: Int) {
+    private var lastAudio = 0L
+    private var lastChunk = 0L
+    // End of what has been sent, on the clock of the capture.
+    private var sentUntil = 0L
+    private var idle = false
+
+    fun restart(now: Long) {
+        lastAudio = now
+        lastChunk = 0L
+        sentUntil = now
+        idle = false
+    }
+
+    fun onAudio(now: Long, frames: Int) {
+        lastChunk = frames * 1_000_000_000L / sampleRate
+        lastAudio = now
+        sentUntil += lastChunk
+        idle = false
+    }
+
+    /** Frames of silence to send now: 0 while audio comes, or may just be late. */
+    fun due(now: Long): Int {
+        if (now - lastAudio < GRACE_NS) return 0
+        if (!idle) {
+            idle = true
+            // The two clocks drift apart in a long session: keep only what a
+            // pause can have caused.
+            sentUntil = sentUntil.coerceIn(lastAudio - MAX_LAG_NS, lastAudio + MAX_LEAD_NS)
+        }
+        // The next chunk covers the time just before it arrives: leave it room.
+        val target = now - lastChunk
+        if (target <= sentUntil) return 0
+        // After a stall (sleep, a receiver that stopped reading) do not make up for all of it.
+        sentUntil = maxOf(sentUntil, target - MAX_BURST_NS)
+        val frames = ((target - sentUntil) * sampleRate / 1_000_000_000L).toInt()
+        sentUntil += frames * 1_000_000_000L / sampleRate
+        return frames
+    }
+
+    private companion object {
+        const val GRACE_NS = 600_000_000L
+        const val MAX_LAG_NS = 200_000_000L
+        const val MAX_LEAD_NS = 500_000_000L
+        const val MAX_BURST_NS = 700_000_000L
+    }
+}
+
 class DlnaMediaServer(
     private val scope: CoroutineScope,
     private val port: Int,
@@ -214,6 +271,8 @@ class DlnaMediaServer(
     private companion object {
         const val BIND_ATTEMPTS = 8
         const val BIND_RETRY_DELAY_MS = 400L
+        const val IDLE_POLL_MS = 200L
+        const val SILENCE_STEP_MS = 20L
     }
 
     private val clients = CopyOnWriteArrayList<DlnaClient>()
@@ -515,9 +574,22 @@ class DlnaMediaServer(
         var mp3Encoder: FfmpegAudioEncoder? = null
         var aacEncoder: FfmpegAudioEncoder? = null
         val wrapAdts = adtsHeaderWriter()
+        val silence = DlnaSilenceClock(sampleRate)
+        val frameBytes = channels * 2
         try {
             while (owner.isActive) {
-                val pcm = pcmQueue.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                val listening = clientCount() > 0
+                val captured = pcmQueue.poll(if (listening) SILENCE_STEP_MS else IDLE_POLL_MS, TimeUnit.MILLISECONDS)
+                val now = System.nanoTime()
+                if (!listening) silence.restart(now)
+                val pcm = if (captured != null) {
+                    silence.onAudio(now, captured.size / frameBytes)
+                    captured
+                } else {
+                    val frames = if (listening) silence.due(now) else 0
+                    if (frames <= 0) continue
+                    ByteArray(frames * frameBytes)
+                }
 
                 if (clientCount(DlnaCodec.LPCM) > 0) broadcast(DlnaCodec.LPCM, toBigEndian(pcm))
                 if (clientCount(DlnaCodec.WAV) > 0) broadcast(DlnaCodec.WAV, pcm)

@@ -176,7 +176,8 @@ data class DlnaProtocolInfo(
 
 data class DlnaQuirks(
     val name: String = "generic",
-    val preferredOrder: List<DlnaCodec> = listOf(DlnaCodec.LPCM, DlnaCodec.WAV, DlnaCodec.MP3, DlnaCodec.ADTS),
+    // WAV carries the same samples as LPCM, and more receivers really play it.
+    val preferredOrder: List<DlnaCodec> = listOf(DlnaCodec.WAV, DlnaCodec.LPCM, DlnaCodec.MP3, DlnaCodec.ADTS),
     val mimeOverride: Map<DlnaCodec, String> = emptyMap(),
     val pnOverride: Map<DlnaCodec, String> = emptyMap(),
     val flags: String = DlnaConst.DEFAULT_FLAGS,
@@ -708,46 +709,56 @@ object DlnaNegotiator {
         preference: DlnaFormatPreference,
         sampleRate: Int,
         channels: Int
-    ): DlnaNegotiation? {
-        if (available.isEmpty()) return null
+    ): DlnaNegotiation? = candidates(renderer, available, preference, sampleRate, channels).firstOrNull()
+
+    /**
+     * The formats worth trying on [renderer], best first: those it advertises,
+     * then the others, for a renderer whose list is wrong. A format chosen by
+     * the user is the only one.
+     */
+    fun candidates(
+        renderer: DlnaRenderer,
+        available: Set<DlnaCodec>,
+        preference: DlnaFormatPreference,
+        sampleRate: Int,
+        channels: Int
+    ): List<DlnaNegotiation> {
+        val sink = renderer.sinkProtocolInfo
 
         val forced = preference.codec()
         if (forced != null) {
-            if (forced !in available) return null
-            val match = renderer.sinkProtocolInfo.firstOrNull { matches(it, forced) }
-            return build(renderer, forced, match, sampleRate, channels, false, "forced by user")
+            if (forced !in available) return emptyList()
+            val match = sink.firstOrNull { matches(it, forced) }
+            return listOf(build(renderer, forced, match, sampleRate, channels, false, "forced by user"))
         }
 
         val order = renderer.quirks.preferredOrder.filter { it in available } +
                 available.filter { it !in renderer.quirks.preferredOrder }
 
-        val sink = renderer.sinkProtocolInfo
-        if (sink.isEmpty()) {
-            val fallback = order.firstOrNull() ?: return null
-            return build(renderer, fallback, null, sampleRate, channels, false, "sink protocolInfo unavailable")
-        }
-
-        order.forEach { codec ->
-            val match = sink.firstOrNull { matches(it, codec) }
-            if (match != null) {
-                return build(renderer, codec, match, sampleRate, channels, true, "matched ${match.contentFormat}")
+        val advertised = order.mapNotNull { codec ->
+            sink.firstOrNull { matches(it, codec) }?.let { match ->
+                build(renderer, codec, match, sampleRate, channels, true, "matched ${match.contentFormat}")
             }
         }
-
-        if (sink.any { it.isWildcard }) {
-            val fallback = order.firstOrNull() ?: return null
-            return build(renderer, fallback, null, sampleRate, channels, false, "renderer advertises wildcard sink")
+        val reason = when {
+            sink.isEmpty() -> "sink protocolInfo unavailable"
+            sink.any { it.isWildcard } -> "renderer advertises wildcard sink"
+            else -> "not advertised, using fallback"
         }
-
-        val fallback = order.firstOrNull() ?: return null
-        return build(renderer, fallback, null, sampleRate, channels, false, "no intersection, using fallback")
+        return advertised + order.filter { codec -> advertised.none { it.codec == codec } }
+            .map { build(renderer, it, null, sampleRate, channels, false, reason) }
     }
 
+    /**
+     * The MIME type decides when it names a format. The profile alone does not:
+     * LPCM is the profile of both raw samples and WAV files.
+     */
     private fun matches(info: DlnaProtocolInfo, codec: DlnaCodec): Boolean {
         if (info.isWildcard) return false
-        val profile = info.profileName
-        if (profile != null && codec.pnPrefixes().any { profile.startsWith(it, true) }) return true
-        return codec.mimeAliases().any { alias -> info.mimeBase == alias || info.mimeBase.startsWith(alias) }
+        val named = DlnaCodec.entries.filter { it.mimeAliases().any(info.mimeBase::startsWith) }
+        if (named.isNotEmpty()) return codec in named
+        val profile = info.profileName ?: return false
+        return codec.pnPrefixes().any { profile.startsWith(it, true) }
     }
 
     private fun build(
@@ -767,6 +778,103 @@ object DlnaNegotiator {
         return DlnaNegotiation(codec, mime, profile, negotiated, reason)
     }
 }
+
+/**
+ * Which format to push next to one renderer. Some advertise a format they do
+ * not play, so one that is refused, or that stops before it ever played, gives
+ * way to the next. A format that did play stays: a stop that comes later is
+ * the user's, or the network's.
+ */
+class DlnaFormatFallback {
+    private val refused = LinkedHashSet<DlnaCodec>()
+    private var played: DlnaCodec? = null
+
+    fun choose(candidates: List<DlnaNegotiation>): DlnaNegotiation? {
+        candidates.firstOrNull { it.codec == played }?.let { return it }
+        candidates.firstOrNull { it.codec !in refused }?.let { return it }
+        // Every format failed once: start again from the best one.
+        refused.clear()
+        return candidates.firstOrNull()
+    }
+
+    fun onPlaying(codec: DlnaCodec) {
+        played = codec
+        refused.remove(codec)
+    }
+
+    fun onRefused(codec: DlnaCodec) {
+        if (played == codec) played = null
+        refused.add(codec)
+    }
+
+    fun onStopped(codec: DlnaCodec) {
+        if (played != codec) refused.add(codec)
+    }
+}
+
+/**
+ * The address of this device to hand to a renderer: the one on the network
+ * they share. With several networks, or a VPN, the address the app shows can
+ * be one the renderer cannot reach.
+ */
+object DlnaRoutes {
+    data class Local(val address: InetAddress, val prefixLength: Int)
+
+    fun localAddressFor(rendererAddress: String, fallback: String): String {
+        val target = literal(rendererAddress) ?: return fallback
+        return pick(target, locals(), routed(target), fallback)
+    }
+
+    internal fun pick(target: InetAddress, locals: List<Local>, routed: String?, fallback: String): String {
+        // A link-local prefix is the same on every interface: it says nothing.
+        if (target.isLinkLocalAddress) return fallback
+        val near = locals.filter { sameNetwork(it.address, target, it.prefixLength) }
+        val longest = near.maxOfOrNull { it.prefixLength } ?: return routed ?: fallback
+        val hosts = near.filter { it.prefixLength == longest }.mapNotNull { it.address.hostAddress?.substringBefore('%') }
+        return when {
+            fallback in hosts -> fallback
+            routed != null && routed in hosts -> routed
+            else -> hosts.firstOrNull() ?: fallback
+        }
+    }
+
+    internal fun sameNetwork(a: InetAddress, b: InetAddress, prefixLength: Int): Boolean {
+        val x = a.address
+        val y = b.address
+        if (x.size != y.size || prefixLength !in 1..x.size * 8) return false
+        for (bit in 0 until prefixLength) {
+            val mask = 0x80 ushr (bit % 8)
+            if ((x[bit / 8].toInt() and mask) != (y[bit / 8].toInt() and mask)) return false
+        }
+        return true
+    }
+
+    private fun locals(): List<Local> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+            .flatMap { iface -> runCatching { iface.interfaceAddresses.filterNotNull() }.getOrDefault(emptyList()) }
+            .mapNotNull { entry -> entry.address?.let { Local(it, entry.networkPrefixLength.toInt()) } }
+    }.getOrDefault(emptyList())
+
+    /** What the system would send from. Connecting a UDP socket sends nothing. */
+    private fun routed(target: InetAddress): String? = runCatching {
+        java.net.DatagramSocket().use { socket ->
+            socket.connect(target, DlnaConst.SSDP_PORT)
+            socket.localAddress?.takeIf { !it.isAnyLocalAddress && !it.isLoopbackAddress }
+                ?.hostAddress?.substringBefore('%')
+        }
+    }.getOrNull()
+
+    private fun literal(host: String): InetAddress? {
+        // Never resolves a name.
+        val bare = host.removeSurrounding("[", "]")
+        if (!bare.contains(':') && !bare.all { it.isDigit() || it == '.' }) return null
+        return runCatching { InetAddress.getByName(bare) }.getOrNull()
+    }
+}
+
+/** How a renderer took a push. */
+enum class DlnaPushResult { OK, REFUSED, UNREACHABLE }
 
 object DlnaDidl {
     fun build(
@@ -811,7 +919,7 @@ object DlnaActions {
         renderer: DlnaRenderer,
         url: String,
         didl: String
-    ): Boolean {
+    ): DlnaPushResult {
         val service = renderer.avTransport
         val quirks = renderer.quirks
 
@@ -846,7 +954,7 @@ object DlnaActions {
                 "session",
                 "SetAVTransportURI rejected by ${renderer.displayName}: ${setResult.errorCode} ${setResult.errorDescription}"
             )
-            return false
+            return failure(setResult)
         }
 
         if (quirks.playDelayMs > 0) Thread.sleep(quirks.playDelayMs)
@@ -868,8 +976,13 @@ object DlnaActions {
                 "Play rejected by ${renderer.displayName}: ${playResult.errorCode} ${playResult.errorDescription}"
             )
         }
-        return playResult.success
+        return if (playResult.success) DlnaPushResult.OK else failure(playResult)
     }
+
+    /** Busy or changing state (701, 705, 715) is not a verdict on the format, nor is silence. */
+    private fun failure(result: DlnaSoapResult): DlnaPushResult =
+        if (result.httpStatus > 0 && result.errorCode !in setOf(701, 705, 715)) DlnaPushResult.REFUSED
+        else DlnaPushResult.UNREACHABLE
 
     fun stop(renderer: DlnaRenderer) {
         val service = renderer.avTransport
