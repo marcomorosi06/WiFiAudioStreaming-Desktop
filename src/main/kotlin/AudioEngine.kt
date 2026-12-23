@@ -20,6 +20,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class AudioEngine(
     val sampleRate: Int   = 48000,
@@ -43,10 +46,21 @@ class AudioEngine(
 
     // stop() can come from another thread while the capture is being reopened.
     private val lifecycle = Any()
+    // WASAPI interfaces and COM initialization belong to one thread across
+    // reads and reopens. Dispatchers.IO can resume us on a different worker.
+    private val windows = System.getProperty("os.name").startsWith("Windows")
+    private var owner: ExecutorService? = null
+
+    private fun <T> onCaptureThread(block: () -> T): T {
+        val executor = owner ?: return block()
+        return CompletableFuture.supplyAsync(block, executor).join()
+    }
+
     // False from a failed attempt to reopen until the next one that works.
     @Volatile private var capturing = false
     private var brokenSinceNs = 0L
     private var lastReopenNs = 0L
+    private var awaitingSamples = false
 
     private val numSamplesPerRead = bufferFrames * 2
     private val readBufShort      = ShortArray(numSamplesPerRead)
@@ -156,17 +170,27 @@ class AudioEngine(
             lastError = loadError ?: "Native library not loaded. Call AudioEngine.loadLibrary() first."
             return false
         }
-        if (started) return true
-
-        nativeSetDebug(AppDebug.enabled)
         synchronized(lifecycle) {
-            if (!openLocked()) return false
-            started = true
-            capturing = true
+            if (started) return true
+            nativeSetDebug(AppDebug.enabled)
+            if (windows) owner = Executors.newSingleThreadExecutor { task ->
+                Thread(task, "WFAS-WASAPI").apply { isDaemon = true }
+            }
+            try {
+                if (!onCaptureThread { openLocked() }) return false
+                failed = false
+                brokenSinceNs = 0L
+                lastReopenNs = 0L
+                lastError = ""
+                capturing = true
+                started = true
+            } finally {
+                if (!started) {
+                    owner?.shutdown()
+                    owner = null
+                }
+            }
         }
-        failed = false
-        brokenSinceNs = 0L
-        lastError = ""
         return true
     }
 
@@ -181,7 +205,10 @@ class AudioEngine(
             lastError = "This native library cannot capture a chosen output"
             return false
         }
-        if (nativeStart(sampleRate, channels, bufferFrames, muteRender)) return true
+        if (nativeStart(sampleRate, channels, bufferFrames, muteRender)) {
+            awaitingSamples = windows
+            return true
+        }
         lastError = nativeGetError().ifEmpty { "Unknown error in nativeStart" }
         return false
     }
@@ -190,7 +217,12 @@ class AudioEngine(
         synchronized(lifecycle) {
             if (!started) return
             started = false
-            if (libraryLoaded) nativeStop()
+            try {
+                if (libraryLoaded) onCaptureThread { nativeStop() }
+            } finally {
+                owner?.shutdown()
+                owner = null
+            }
         }
     }
 
@@ -218,8 +250,10 @@ class AudioEngine(
         }
         synchronized(lifecycle) {
             if (!started) return false
-            nativeStop()
-            capturing = openLocked()
+            capturing = onCaptureThread {
+                nativeStop()
+                openLocked()
+            }
         }
         lastReopenNs = System.nanoTime()
         return true
@@ -233,7 +267,10 @@ class AudioEngine(
 
         if (!capturing) return@withContext if (reopen()) ShortArray(0) else null
 
-        val written = nativeRead(readBufShort, numSamplesPerRead)
+        val written = if (windows) synchronized(lifecycle) {
+            if (!started) return@withContext null
+            onCaptureThread { nativeRead(readBufShort, numSamplesPerRead) }
+        } else nativeRead(readBufShort, numSamplesPerRead)
 
         if (written < 0) {
             if (!started) return@withContext null
@@ -250,6 +287,10 @@ class AudioEngine(
             return@withContext ShortArray(0)
         }
 
+        if (awaitingSamples) {
+            awaitingSamples = false
+            System.err.println("[WASAPI] ${java.time.Instant.now()} first samples delivered: $written")
+        }
         readBufShort.copyOf(written)
     }
 
