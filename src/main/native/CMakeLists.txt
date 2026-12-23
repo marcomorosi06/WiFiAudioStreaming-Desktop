@@ -96,6 +96,7 @@ elseif(APPLE)
         "-framework ScreenCaptureKit"
         "-framework AVFoundation"
         "-framework CoreAudio"
+        "-framework CoreGraphics"
         "-framework CoreMedia"
         "-framework CoreFoundation"
         "-framework Foundation"

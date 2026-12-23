@@ -7,7 +7,24 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
 
 ## Unreleased
 
-- On Windows, Automatic capture now follows every change of the default audio output, including after sleep.
+- The server keeps up when the output of the computer changes or goes away
+  (sleep, a monitor turned off, headphones connected). Before, it could stay
+  on an output with nothing playing, or on a capture that had ended, and go on
+  sending silence:
+  - On Windows (contributed by Matt Cribbs) and Linux, "Automatic" follows
+    every change of the default output, also after sleep. The output that is
+    muted while streaming changes with it. A chosen output stays the same. On
+    Linux the sink of the clients' microphone is never followed.
+  - macOS ends the capture when the display sleeps or the screen is locked.
+    The server now waits, without a time limit, and the audio comes back with
+    the display. A capture stopped from the menu bar of macOS, or whose
+    permission was taken away, is not started again: the server stops and
+    says so. An answer of macOS that comes too late can no longer leave a
+    capture running by itself.
+  - On Windows the time spent asleep no longer counts in the 10 seconds a
+    broken capture is tried again for.
+  - On Linux, stopping the server at the moment the capture was being opened
+    again could, in rare cases, crash it or leave the output muted.
 - The computer no longer goes to sleep by itself while it plays a stream
   (WFAS v3, WFAS v2, RTP or Snapcast), in the window and from `wfas`. The
   screen can still turn off, and suspending by hand works as before. On

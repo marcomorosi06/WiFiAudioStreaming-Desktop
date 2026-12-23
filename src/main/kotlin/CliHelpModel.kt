@@ -305,8 +305,8 @@ object CliHelpModel {
                         detail = "An output listed by 'wfas devices': its whole name, a part that only " +
                                 "one output has, or its id. If it is not connected the server does not " +
                                 "start, and if it goes away for more than a few seconds the server " +
-                                "stops (exit code 4): it never sends another output instead. auto is " +
-                                "the default output of the system. Native engine only; macOS always " +
+                                "stops (exit code 4): it never sends another output instead. auto " +
+                                "follows the default output of the system. Native engine only; macOS always " +
                                 "captures the whole system. Saved as server.captureDevice."
                     ),
                     HelpEntry(

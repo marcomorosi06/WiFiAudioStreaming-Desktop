@@ -38,6 +38,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudio.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <AudioToolbox/AudioServices.h>
 #include <jni.h>
 #include <stdint.h>
@@ -165,18 +166,35 @@ static void ring_reset(void) {
  * ───────────────────────────────────────────────────────────────────────────*/
 
 static char       g_mac_error[512]  = {0};
-static int        g_mac_initialized = 0;
+static _Atomic int g_mac_initialized = 0;
 static int        g_mac_channels    = 2;
-static int        g_mac_sample_rate = 48000;
 
 /* SCStream e delegate sono oggetti ObjC — li teniamo come puntatori void
  * per evitare di includere ScreenCaptureKit.h nel file C principale. */
 static __strong id g_stream   = nil;
 static __strong id g_delegate = nil;
 
-/* Semaforo per attendere che SCShareableContent sia disponibile (async API) */
-static dispatch_semaphore_t g_sema = NULL;
-static int g_sema_result = 0;
+/* One capture, from its start to its stop. What ScreenCaptureKit reports about
+ * an earlier one is ignored: its callbacks can come late, on their own queues.
+ * The lock covers this number, g_stream and g_delegate. ScreenCaptureKit is
+ * never called with it held: it could be calling back at that moment. */
+static pthread_mutex_t g_mac_lock = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic int    g_mac_session = 0;
+
+/* The system ended the capture in use (see didStopWithError). */
+static _Atomic int g_mac_dead = 0;
+
+/* Why, for nativeCaptureState: the same values as in AudioEngine.kt. */
+#define MAC_STATE_NORMAL          0
+#define MAC_STATE_STOPPED_BY_USER 1
+#define MAC_STATE_NO_DISPLAY      2
+#define MAC_STATE_DISPLAY_OFF     3
+static _Atomic int g_mac_state = MAC_STATE_NORMAL;
+
+/* SCStreamErrorCode, by number: not every SDK has all the names. */
+#define SC_ERR_USER_DECLINED     (-3801)
+#define SC_ERR_NO_CAPTURE_SOURCE (-3815)
+#define SC_ERR_USER_STOPPED      (-3817)
 
 static void mac_set_error(const char *fmt, ...) {
     va_list ap;
@@ -184,6 +202,37 @@ static void mac_set_error(const char *fmt, ...) {
     vsnprintf(g_mac_error, sizeof(g_mac_error), fmt, ap);
     va_end(ap);
     fprintf(stderr, "[AudioEngine/macOS] %s\n", g_mac_error);
+}
+
+static int mac_display_asleep(void) {
+    return CGDisplayIsAsleep(CGMainDisplayID()) ? 1 : 0;
+}
+
+static int mac_screen_locked(void) {
+    CFDictionaryRef d = CGSessionCopyCurrentDictionary();
+    if (!d) return 0;
+    CFTypeRef v = CFDictionaryGetValue(d, CFSTR("CGSSessionScreenIsLocked"));
+    int locked = v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)v);
+    CFRelease(d);
+    return locked;
+}
+
+/* Records an error and what it means for whoever would try again:
+ *  - the user ended the capture from the menu bar of macOS, or took the
+ *    permission away: it must not start again by itself;
+ *  - there is no display to capture from, or it is asleep or locked.
+ *    ScreenCaptureKit captures the audio along with a display and ends when
+ *    that sleeps: the capture can only wait for it to come back. */
+static void mac_failed(const char *what, NSError *error) {
+    mac_set_error("%s: %s", what,
+            error ? [[error localizedDescription] UTF8String] : "no reason given");
+    NSInteger code = (error && [[error domain] isEqualToString:SCStreamErrorDomain]) ? [error code] : 0;
+    if (code == SC_ERR_USER_STOPPED || code == SC_ERR_USER_DECLINED)
+        g_mac_state = MAC_STATE_STOPPED_BY_USER;
+    else if (mac_display_asleep() || mac_screen_locked())
+        g_mac_state = MAC_STATE_DISPLAY_OFF;
+    else
+        g_mac_state = (code == SC_ERR_NO_CAPTURE_SOURCE) ? MAC_STATE_NO_DISPLAY : MAC_STATE_NORMAL;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -194,6 +243,7 @@ API_AVAILABLE(macos(12.3))
 @interface WFASStreamDelegate : NSObject <SCStreamOutput, SCStreamDelegate>
 @property (nonatomic, assign) int targetChannels;
 @property (nonatomic, assign) int targetSampleRate;
+@property (nonatomic, assign) int session;
 @end
 
 @implementation WFASStreamDelegate
@@ -203,6 +253,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         ofType:(SCStreamOutputType)type {
 
     if (type != SCStreamOutputTypeAudio) return;
+    if (self.session != g_mac_session) return;
     if (!CMSampleBufferIsValid(sampleBuffer)) return;
 
     CMFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sampleBuffer);
@@ -244,13 +295,13 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         s_logged_fmt = 1;
     }
 
-    if ((int)src_sr != g_mac_sample_rate && (int)src_sr != 0) {
+    if ((int)src_sr != self.targetSampleRate && (int)src_sr != 0) {
         static int s_warned_sr = 0;
         if (!s_warned_sr) {
             fprintf(stderr,
                     "[AudioEngine/macOS] WARNING: source sample rate %.0f != requested %d. "
                     "Audio will sound wrong (chipmunk/slow).\n",
-                    src_sr, g_mac_sample_rate);
+                    src_sr, self.targetSampleRate);
             s_warned_sr = 1;
         }
     }
@@ -339,11 +390,16 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     free(tmp);
 }
 
+/* The system stopped the capture. Without this the reads found nothing for
+ * ever, and the server went on sending silence. */
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
-    if (error) {
-        mac_set_error("SCStream stopped: %s",
-                [[error localizedDescription] UTF8String]);
+    pthread_mutex_lock(&g_mac_lock);
+    /* Only the first reason counts. */
+    if (self.session == g_mac_session && !g_mac_dead) {
+        mac_failed("Capture stopped", error);
+        g_mac_dead = 1;
     }
+    pthread_mutex_unlock(&g_mac_lock);
 }
 
 @end
@@ -354,31 +410,72 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 void mac_engine_stop(void);
 
+/* Ends the session in use and hands over its stream, to be stopped. */
+API_AVAILABLE(macos(12.3))
+static SCStream *mac_end_session(void) {
+    pthread_mutex_lock(&g_mac_lock);
+    g_mac_session++;
+    SCStream *stream = (SCStream *)g_stream;
+    g_stream   = nil;
+    g_delegate = nil;
+    pthread_mutex_unlock(&g_mac_lock);
+    return stream;
+}
+
+API_AVAILABLE(macos(12.3))
+static void mac_stop_stream(SCStream *stream) {
+    [stream stopCaptureWithCompletionHandler:^(NSError *e) {
+        if (e) fprintf(stderr, "[AudioEngine/macOS] stopCapture: %s\n",
+                    [[e localizedDescription] UTF8String]);
+    }];
+}
+
 jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
     if (@available(macOS 12.3, *)) {
         if (g_mac_initialized) mac_engine_stop();
 
-        g_mac_channels    = channels;
-        g_mac_sample_rate = sample_rate;
+        /* Waiting for the display: no need to ask while it is still off. */
+        if (g_mac_state == MAC_STATE_DISPLAY_OFF && mac_display_asleep()) return JNI_FALSE;
+
+        g_mac_channels = channels;
         g_mac_error[0]    = '\0';
 
-        g_ring = (RingBuffer *)calloc(1, sizeof(RingBuffer));
+        /* Allocated once and kept: a last callback of the capture before can
+         * still be writing to it. */
+        if (!g_ring) g_ring = (RingBuffer *)calloc(1, sizeof(RingBuffer));
         if (!g_ring) {
-            mac_set_error("Allocazione ring buffer fallita");
+            mac_set_error("Out of memory for the ring buffer");
             return JNI_FALSE;
         }
-        g_ring_draining = 0;
+        ring_reset();
 
-        g_sema = dispatch_semaphore_create(0);
+        pthread_mutex_lock(&g_mac_lock);
+        const int session = ++g_mac_session;
+        g_mac_dead  = 0;
+        g_mac_state = MAC_STATE_NORMAL;
+        pthread_mutex_unlock(&g_mac_lock);
+
+        /* Of this start only: an answer that comes after the timeout must not
+         * wake the next one. */
+        dispatch_semaphore_t sema = dispatch_semaphore_create(0);
         __block int start_ok = 0;
 
         [SCShareableContent getShareableContentWithCompletionHandler:
                 ^(SCShareableContent *content, NSError *error) {
-                    if (error || !content) {
-                        mac_set_error("getShareableContent error: %s",
-                                error ? [[error localizedDescription] UTF8String]
-                                        : "content is nil");
-                        dispatch_semaphore_signal(g_sema);
+                    SCDisplay *display = content.displays.firstObject;
+                    if (error || !display) {
+                        pthread_mutex_lock(&g_mac_lock);
+                        if (session == g_mac_session) {
+                            if (error || !content) {
+                                mac_failed("getShareableContent error", error);
+                            } else {
+                                mac_set_error("No display found");
+                                g_mac_state = (mac_display_asleep() || mac_screen_locked())
+                                        ? MAC_STATE_DISPLAY_OFF : MAC_STATE_NO_DISPLAY;
+                            }
+                        }
+                        pthread_mutex_unlock(&g_mac_lock);
+                        dispatch_semaphore_signal(sema);
                         return;
                     }
 
@@ -389,15 +486,7 @@ jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
                      * finestre e tenere solo il display — SCKit catturerà comunque
                      * l'audio di sistema.
                      */
-                    SCContentFilter *filter;
-                    SCDisplay *display = content.displays.firstObject;
-                    if (!display) {
-                        mac_set_error("No display found");
-                        dispatch_semaphore_signal(g_sema);
-                        return;
-                    }
-
-                    filter = [[SCContentFilter alloc]
+                    SCContentFilter *filter = [[SCContentFilter alloc]
                             initWithDisplay:display
                            excludingWindows:@[]];
 
@@ -423,13 +512,12 @@ jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
                     WFASStreamDelegate *del = [[WFASStreamDelegate alloc] init];
                     del.targetChannels   = channels;
                     del.targetSampleRate = sample_rate;
-                    g_delegate = del;
+                    del.session          = session;
 
                     SCStream *stream = [[SCStream alloc]
                             initWithFilter:filter
                              configuration:cfg
                                   delegate:del];
-                    g_stream = stream;
 
                     NSError *addErr = nil;
                     BOOL added = [stream addStreamOutput:del
@@ -437,24 +525,35 @@ jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
                                       sampleHandlerQueue:dispatch_get_global_queue(
                                               QOS_CLASS_USER_INTERACTIVE, 0)
                                                    error:&addErr];
-                    if (!added) {
-                        mac_set_error("addStreamOutput error: %s",
-                                [[addErr localizedDescription] UTF8String]);
-                        dispatch_semaphore_signal(g_sema);
+
+                    pthread_mutex_lock(&g_mac_lock);
+                    int current = session == g_mac_session;     /* or too late */
+                    if (current && added) {
+                        g_stream   = stream;
+                        g_delegate = del;
+                    } else if (current) {
+                        mac_failed("addStreamOutput error", addErr);
+                    }
+                    pthread_mutex_unlock(&g_mac_lock);
+                    if (!current || !added) {
+                        dispatch_semaphore_signal(sema);
                         return;
                     }
 
                     [stream startCaptureWithCompletionHandler:^(NSError *startErr) {
-                        if (startErr) {
-                            mac_set_error("startCapture error: %s",
-                                    [[startErr localizedDescription] UTF8String]);
-                            start_ok = 0;
-                        } else {
+                        pthread_mutex_lock(&g_mac_lock);
+                        int late = session != g_mac_session;
+                        if (!late && startErr) mac_failed("startCapture error", startErr);
+                        if (!late && !startErr) {
                             printf("[AudioEngine/macOS] SCStream started. %d ch, %d Hz\n",
                                     channels, sample_rate);
                             start_ok = 1;
                         }
-                        dispatch_semaphore_signal(g_sema);
+                        pthread_mutex_unlock(&g_mac_lock);
+                        /* Nobody waits for this capture any more: it must not
+                         * go on by itself. */
+                        if (late && !startErr) mac_stop_stream(stream);
+                        dispatch_semaphore_signal(sema);
                     }];
                 }
         ];
@@ -462,13 +561,16 @@ jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
         /* Attendi al massimo 5 secondi */
         dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW,
                 (int64_t)(5 * NSEC_PER_SEC));
-        long rc = dispatch_semaphore_wait(g_sema, timeout);
-        if (rc != 0) {
-            mac_set_error("Timeout in attesa di SCShareableContent");
+        if (dispatch_semaphore_wait(sema, timeout) != 0)
+            mac_set_error("ScreenCaptureKit did not answer in time");
+
+        pthread_mutex_lock(&g_mac_lock);
+        int ok = start_ok;
+        pthread_mutex_unlock(&g_mac_lock);
+        if (!ok) {
+            mac_end_session();
             return JNI_FALSE;
         }
-
-        if (!start_ok) return JNI_FALSE;
 
         g_mac_initialized = 1;
         return JNI_TRUE;
@@ -480,10 +582,12 @@ jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames) {
     }
 }
 
+/* Frames read, 0 when there is nothing yet, -1 when the system ended the capture. */
 jint mac_engine_read(int16_t *out_buf, int num_stereo_samples) {
     if (!g_mac_initialized || !g_ring) return 0;
 
     for (int attempt = 0; attempt < 50; attempt++) {
+        if (g_mac_dead) return -1;
         if (ring_read(out_buf, (size_t)(num_stereo_samples * 2))) {
             return (jint)num_stereo_samples;
         }
@@ -494,28 +598,17 @@ jint mac_engine_read(int16_t *out_buf, int num_stereo_samples) {
     return 0;
 }
 
+int mac_engine_state(void) { return g_mac_state; }
+
 void mac_engine_stop(void) {
     if (!g_mac_initialized) return;
     g_mac_initialized = 0;
 
-    if (g_stream) {
-        if (@available(macOS 12.3, *)) {
-            [(SCStream *)g_stream stopCaptureWithCompletionHandler:^(NSError *e) {
-                if (e) fprintf(stderr, "[AudioEngine/macOS] stopCapture: %s\n",
-                            [[e localizedDescription] UTF8String]);
-            }];
-        }
-        g_stream = nil;
-    }
-    g_delegate = nil;
-
-    if (g_ring) {
-        free(g_ring);
-        g_ring = NULL;
-    }
-
-    if (g_sema) {
-        g_sema = NULL;
+    if (@available(macOS 12.3, *)) {
+        int dead = g_mac_dead;
+        SCStream *stream = mac_end_session();
+        /* One that the system already stopped only needs to be released. */
+        if (stream && !dead) mac_stop_stream(stream);
     }
 
     printf("[AudioEngine/macOS] Stopped.\n");

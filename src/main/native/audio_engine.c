@@ -29,6 +29,7 @@
  * boolean AudioEngine_nativeRead(short[] outBuf, int numSamples)
  * boolean AudioEngine_nativeSelectCaptureDevice(String id)  null = automatic
  * String[] AudioEngine_nativeListCaptureDevices()            Windows: id, name, "1" if default
+ * int     AudioEngine_nativeCaptureState()                   why a capture ended (macOS)
  * void    AudioEngine_nativeStop()
  * String  AudioEngine_nativeGetError()
  */
@@ -1699,7 +1700,18 @@ static int load_libpulse(void) {
 #define PA_CAPTURE_FLAGS        (0x0002 | 0x0008 | 0x0200 | 0x2000)
         /* INTERPOLATE_TIMING | AUTO_TIMING_UPDATE | DONT_MOVE | ADJUST_LATENCY */
 
+#define PA_SUBSCRIBE_SERVER     0x0080  /* the default output is part of it    */
+
+/* pa_server_info, as in pulse/introspect.h: its layout has never changed. */
+typedef struct {
+    const char *user_name, *host_name, *server_version, *server_name;
+    pa_sample_spec_t sample_spec;
+    const char *default_sink_name, *default_source_name;
+} pa_server_info_t;
+
 typedef void (*pa_notify_t)(void *, void *);
+typedef void (*pa_event_t)(void *, int, uint32_t, void *);
+typedef void (*pa_server_info_cb_t)(void *, const pa_server_info_t *, void *);
 typedef void (*pa_request_t)(void *, size_t, void *);
 
 static struct {
@@ -1713,6 +1725,10 @@ static struct {
     void (*ctx_disconnect)(void *);   void (*ctx_unref)(void *);
     int (*ctx_state)(void *);         int (*ctx_errno)(void *);
     void (*ctx_state_cb)(void *, pa_notify_t, void *);
+    void (*ctx_event_cb)(void *, pa_event_t, void *);
+    void *(*ctx_subscribe)(void *, int, void *, void *);
+    void *(*ctx_server_info)(void *, pa_server_info_cb_t, void *);
+    void (*op_unref)(void *);
     void *(*st_new)(void *, const char *, const pa_sample_spec_t *, const void *);
     int (*st_record)(void *, const char *, const pa_buffer_attr_t *, int);
     int (*st_disconnect)(void *);     void (*st_unref)(void *);
@@ -1746,6 +1762,10 @@ static int load_capture_api(void) {
         { &pa.ctx_state,      "pa_context_get_state" },
         { &pa.ctx_errno,      "pa_context_errno" },
         { &pa.ctx_state_cb,   "pa_context_set_state_callback" },
+        { &pa.ctx_event_cb,   "pa_context_set_subscribe_callback" },
+        { &pa.ctx_subscribe,  "pa_context_subscribe" },
+        { &pa.ctx_server_info, "pa_context_get_server_info" },
+        { &pa.op_unref,       "pa_operation_unref" },
         { &pa.st_new,         "pa_stream_new" },
         { &pa.st_record,      "pa_stream_connect_record" },
         { &pa.st_disconnect,  "pa_stream_disconnect" },
@@ -1773,12 +1793,69 @@ typedef struct {
     void *ml, *ctx, *st;
     const uint8_t *data;      /* the fragment being read, NULL = none */
     size_t len, pos;
+    char device[528];         /* the monitor in use, as the server names it */
+    _Atomic int moved;        /* automatic: the default output is another one */
 } cap_t;
 
-static volatile int g_pa_stopping;   /* below, with the state of the engine */
+static _Atomic int g_pa_stopping;    /* below, with the state of the engine */
+
+/* The capture being opened or read, for a stop that comes from another thread:
+ * it must be able to wake it, and never touch one that is being freed. */
+static pthread_mutex_t g_cap_mx = PTHREAD_MUTEX_INITIALIZER;
+static cap_t *g_cap_live = NULL;
+
+static void cap_set_live(cap_t *c) {
+    pthread_mutex_lock(&g_cap_mx);
+    g_cap_live = c;
+    pthread_mutex_unlock(&g_cap_mx);
+}
 
 static void cap_on_change(void *obj, void *user) { (void)obj; pa.ml_signal(((cap_t *)user)->ml, 0); }
 static void cap_on_data(void *obj, size_t n, void *user) { (void)obj; (void)n; pa.ml_signal(((cap_t *)user)->ml, 0); }
+
+/* The sink the app creates for the microphone of the clients. Following it
+ * would send the clients their own voice. */
+#define OWN_MIC_SINK "WFAS_VirtualMic"
+
+/* Automatic choice: the capture follows the default output. When an output
+ * goes away (a monitor that sleeps, a headset) the capture goes on with
+ * another one, which stays valid and silent after the first comes back. The
+ * server says when the default changes: nothing is polled. */
+static void cap_on_server_info(void *ctx, const pa_server_info_t *info, void *user) {
+    (void)ctx;
+    cap_t *c = (cap_t *)user;
+    const char *sink = info ? info->default_sink_name : NULL;
+    /* '@': a server with no output yet gives the alias instead of a name. */
+    if (!sink || !sink[0] || sink[0] == '@' || strcmp(sink, OWN_MIC_SINK) == 0) return;
+    char monitor[sizeof(c->device)];
+    snprintf(monitor, sizeof(monitor), "%s.monitor", sink);
+    c->moved = strcmp(monitor, c->device) != 0;
+    pa.ml_signal(c->ml, 0);
+}
+
+static void cap_ask_default(cap_t *c) {
+    void *op = pa.ctx_server_info(c->ctx, cap_on_server_info, c);
+    if (op) pa.op_unref(op);
+}
+
+static void cap_on_event(void *ctx, int type, uint32_t index, void *user) {
+    (void)ctx; (void)type; (void)index;
+    cap_ask_default((cap_t *)user);
+}
+
+/* With the lock held, once the stream works. The question right after the
+ * subscription covers a change that came before it. */
+static void cap_follow_default(cap_t *c) {
+    const char *real = pa.st_device(c->st);
+    if (!real) return;
+    snprintf(c->device, sizeof(c->device), "%s", real);
+    pa.ctx_event_cb(c->ctx, cap_on_event, c);
+    void *op = pa.ctx_subscribe(c->ctx, PA_SUBSCRIBE_SERVER, NULL, NULL);
+    if (op) pa.op_unref(op);
+    cap_ask_default(c);
+}
+
+static int cap_moved(void *h) { return h && ((cap_t *)h)->moved; }
 
 /* With the lock held: whether context and stream still work. */
 static int cap_alive(cap_t *c) {
@@ -1792,6 +1869,9 @@ static int cap_alive(cap_t *c) {
 static void cap_free(void *h) {
     cap_t *c = (cap_t *)h;
     if (!c) return;
+    pthread_mutex_lock(&g_cap_mx);
+    if (g_cap_live == c) g_cap_live = NULL;
+    pthread_mutex_unlock(&g_cap_mx);
     if (c->ml) pa.ml_stop(c->ml);
     if (c->st) { pa.st_disconnect(c->st); pa.st_unref(c->st); }
     if (c->ctx) { pa.ctx_disconnect(c->ctx); pa.ctx_unref(c->ctx); }
@@ -1799,7 +1879,7 @@ static void cap_free(void *h) {
     free(c);
 }
 
-static void *cap_new(const char *device, const pa_sample_spec_t *ss,
+static void *cap_new(const char *device, int follow, const pa_sample_spec_t *ss,
                      const pa_buffer_attr_t *attr, int *error) {
     cap_t *c = (cap_t *)calloc(1, sizeof(cap_t));
     if (!c) return NULL;
@@ -1807,12 +1887,13 @@ static void *cap_new(const char *device, const pa_sample_spec_t *ss,
     c->ml = pa.ml_new();
     if (c->ml) c->ctx = pa.ctx_new(pa.ml_api(c->ml), "WiFi Audio Streaming");
     if (!c->ctx) { cap_free(c); return NULL; }
+    cap_set_live(c);
     pa.ctx_state_cb(c->ctx, cap_on_change, c);
     if (pa.ctx_connect(c->ctx, NULL, 0, NULL) < 0) { *error = pa.ctx_errno(c->ctx); cap_free(c); return NULL; }
     pa.ml_lock(c->ml);
     int ok = pa.ml_start(c->ml) >= 0;
     while (ok && pa.ctx_state(c->ctx) != PA_CONTEXT_READY_) {
-        if (!cap_alive(c)) ok = 0; else pa.ml_wait(c->ml);
+        if (g_pa_stopping || !cap_alive(c)) ok = 0; else pa.ml_wait(c->ml);
     }
     if (ok) ok = (c->st = pa.st_new(c->ctx, "Loopback Capture", ss, NULL)) != NULL;
     if (ok) {
@@ -1822,7 +1903,7 @@ static void *cap_new(const char *device, const pa_sample_spec_t *ss,
         ok = pa.st_record(c->st, device, attr, PA_CAPTURE_FLAGS) >= 0;
     }
     while (ok && pa.st_state(c->st) != PA_STREAM_READY_) {
-        if (!cap_alive(c)) ok = 0; else pa.ml_wait(c->ml);
+        if (g_pa_stopping || !cap_alive(c)) ok = 0; else pa.ml_wait(c->ml);
     }
     /* What the server really connected: never another source than the one asked. */
     if (ok) {
@@ -1833,6 +1914,7 @@ static void *cap_new(const char *device, const pa_sample_spec_t *ss,
         }
     }
     if (!ok) *error = pa.ctx_errno(c->ctx);
+    else if (follow) cap_follow_default(c);
     pa.ml_unlock(c->ml);
     if (!ok) { cap_free(c); return NULL; }
     return c;
@@ -1850,7 +1932,9 @@ static int cap_read(void *h, void *out, size_t bytes, int *error) {
             size_t n = 0;
             if (pa.st_peek(c->st, &d, &n) < 0) { ok = 0; break; }
             if (n == 0) {
-                if (g_pa_stopping) { ok = 0; break; }
+                /* An output that plays nothing may give nothing at all: a
+                 * change of the default one must not wait for it. */
+                if (g_pa_stopping || c->moved) { ok = 0; break; }
                 pa.ml_wait(c->ml);
                 continue;
             }
@@ -1890,20 +1974,23 @@ static uint64_t cap_get_latency(void *h, int *error) {
     return t;
 }
 
-/* Wakes a read that waits, for the stop. */
-static void cap_wake(void *h) {
-    cap_t *c = (cap_t *)h;
-    if (!c) return;
-    pa.ml_lock(c->ml);
-    pa.ml_signal(c->ml, 0);
-    pa.ml_unlock(c->ml);
+/* Wakes an opening or a read that waits, for the stop. */
+static void cap_wake(void) {
+    pthread_mutex_lock(&g_cap_mx);
+    cap_t *c = g_cap_live;
+    if (c) {
+        pa.ml_lock(c->ml);
+        pa.ml_signal(c->ml, 0);
+        pa.ml_unlock(c->ml);
+    }
+    pthread_mutex_unlock(&g_cap_mx);
 }
 
 /* ── Stop-flag for safe shutdown ──────────────────────────────────────────── */
 static void              *g_pa_stream      = NULL;
-static volatile int       g_pa_initialized = 0;
-static volatile int       g_pa_stopping    = 0;
-static volatile int       g_pa_reading     = 0;
+static _Atomic int        g_pa_initialized = 0;
+static _Atomic int        g_pa_stopping    = 0;
+static _Atomic int        g_pa_reading     = 0;
 
 /* ── Saved config (for stream recreation on error) ────────────────────────── */
 static int     g_pa_rate       = 48000;
@@ -2253,9 +2340,10 @@ static int pulse_open_stream(void) {
     attr.fragsize  = frag;
 
     int error = 0;
-    void *s = cap_new(g_monitor_name, &ss, &attr, &error);
+    void *s = cap_new(g_monitor_name, !g_capture_id[0], &ss, &attr, &error);
 
     if (!s) {
+        if (g_pa_stopping) return 0;    /* given up because of the stop */
         const char *msg = !error ? "not available" : fn_pa_strerror ? fn_pa_strerror(error) : "unknown";
         set_error("Capture not opened: %s (device: %s)", msg, g_monitor_name);
         return 0;
@@ -2410,6 +2498,11 @@ static jint pulse_read(int16_t *buf, int num_frames) {
     __sync_synchronize();
     if (!g_pa_stream || g_pa_stopping) { g_pa_reading = 0; return 0; }
 
+    if (cap_moved(g_pa_stream)) {
+        AE_LOG("[AudioEngine/Linux] The default output changed: following it.\n");
+        if (!pulse_recreate_stream()) { g_pa_reading = 0; return g_pa_stopping ? 0 : -1; }
+    }
+
     /* ── 1. Campionamento dell'arretrato (raro) ─────────────────────────────*/
     int avail = -1;
     if (fn_pa_simple_get_latency) {
@@ -2494,7 +2587,8 @@ static jint pulse_read(int16_t *buf, int num_frames) {
     size_t bytes = (size_t)(num_frames + k) * (size_t)g_pa_frame_bytes;
     int err = 0;
     if (cap_read(g_pa_stream, dst, bytes, &err) < 0) {
-        if (g_pa_stopping) { g_pa_reading = 0; return 0; }
+        /* Not a failure when the default output changed: the next read follows it. */
+        if (g_pa_stopping || cap_moved(g_pa_stream)) { g_pa_reading = 0; return 0; }
         g_pa_drain = 0;
         bytes = (size_t)num_frames * (size_t)g_pa_frame_bytes;
 
@@ -2511,6 +2605,7 @@ static jint pulse_read(int16_t *buf, int num_frames) {
                 g_pa_reading = 0;
                 return (jint)num_frames;
             }
+            if (cap_moved(g_pa_stream)) { g_pa_reading = 0; return 0; }
         }
         set_error("Capture failed: %s", msg);
         g_pa_reading = 0;
@@ -2529,14 +2624,21 @@ static jint pulse_read(int16_t *buf, int num_frames) {
 }
 
 static void pulse_stop(void) {
-    if (!g_pa_initialized && !g_pa_stream) return;
+    /* After a reopening that failed there is no stream, but the output can
+     * still be muted. */
+    if (!g_pa_initialized && !g_pa_stream && !g_pa_reading && !g_did_mute_sink) return;
     g_pa_stopping    = 1;
     g_pa_initialized = 0;
     __sync_synchronize();
-    if (g_pa_reading) cap_wake(g_pa_stream);
 
-    /* Wait for an in-progress read to finish (max ~500 ms). */
-    for (int w = 0; g_pa_reading && w < 500; w++) usleep(1000);
+    /* The read in progress can be opening the capture again on another output:
+     * wait for it to give up. Leaving earlier would leave a capture, and a
+     * muted output, that nobody stops. The limit is only for a sound server
+     * that hangs. */
+    for (int w = 0; g_pa_reading && w < 5000; w++) {
+        if (w % 10 == 0) cap_wake();
+        usleep(1000);
+    }
 
     if (g_pa_stream) {
         cap_free(g_pa_stream);
@@ -2562,7 +2664,7 @@ static void pulse_stop(void) {
 
 static int          g_vsink_module_id = -1;
 static void        *g_vsink_play      = NULL;
-static const char  *g_vsink_name      = "WFAS_VirtualMic";
+static const char  *g_vsink_name      = OWN_MIC_SINK;
 
 static int pactl_available(void) {
     return system("command -v pactl >/dev/null 2>&1") == 0;
@@ -2681,6 +2783,7 @@ static jboolean linux_vsink_write(const int16_t *pcm, int num_samples) {
 extern jboolean mac_engine_start(int sample_rate, int channels, int buffer_frames);
 extern jint     mac_engine_read(int16_t *out_buf, int num_stereo_samples);
 extern void     mac_engine_stop(void);
+extern int      mac_engine_state(void);
 extern void     mac_engine_get_error(char *buf, int buf_size);
 extern float    mac_get_system_volume(void);
 extern void     mac_set_system_volume(float volume);
@@ -2751,6 +2854,20 @@ Java_AudioEngine_nativeSelectCaptureDevice(JNIEnv *env, jobject thiz, jstring id
     /* macOS captures the audio of the whole system. */
     (void)env;
     return id ? JNI_FALSE : JNI_TRUE;
+#endif
+}
+
+/* Why the capture ended, for whoever would open it again. 0: try again for a
+ * while. 1: the user ended it from the system, it must stay so. 2: there is no
+ * display to capture from. 3: the display is asleep or locked. In the last two
+ * it can only wait. Only macOS tells: 0 elsewhere. */
+JNIEXPORT jint JNICALL
+Java_AudioEngine_nativeCaptureState(JNIEnv *env, jobject thiz) {
+    (void)env; (void)thiz;
+#if defined(__APPLE__)
+    return (jint)mac_engine_state();
+#else
+    return 0;
 #endif
 }
 
@@ -2856,7 +2973,10 @@ Java_AudioEngine_nativeRead(JNIEnv *env, jobject thiz,
         result = (got < 0) ? -1 : got * ch;
     }
 #elif defined(__APPLE__)
-    result = mac_engine_read((int16_t *)buf, stereo_frames) * 2;
+    {
+        jint got = mac_engine_read((int16_t *)buf, stereo_frames);
+        result = (got < 0) ? -1 : got * 2;
+    }
 #else
     set_error("Unsupported platform");
     result = -1;

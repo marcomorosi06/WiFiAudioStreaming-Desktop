@@ -144,7 +144,7 @@ What the app sends, stores and to whom is described in [`PRIVACY_POLICY.md`](PRI
 | macOS 13+ (Ventura) | x86_64, arm64 | ✅ Native (no drivers needed) | ✅ |
 | Linux | x86_64 | ✅ Native (no drivers needed) | ✅ |
 
-> **macOS note:** ScreenCaptureKit (used by the native engine) requires macOS 12.3 or later. The app will ask for screen recording and audio permissions on first launch. Yes, there are quite a few permission dialogs. Grant them all and the audio quality is genuinely clean and crisp on the receiving end.
+> **macOS note:** ScreenCaptureKit (used by the native engine) requires macOS 12.3 or later. The app will ask for screen recording and audio permissions on first launch. Yes, there are quite a few permission dialogs. macOS ends the capture while the display is asleep or locked: the audio comes back with it, so keep the display on if you want no pauses. Grant them all and the audio quality is genuinely clean and crisp on the receiving end.
 >
 > **macOS legacy:** If you are on macOS 12.2 or earlier, you can still use the FFmpeg + BlackHole path by disabling the native engine in Settings → Advanced.
 

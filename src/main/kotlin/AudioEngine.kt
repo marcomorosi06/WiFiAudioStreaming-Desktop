@@ -58,7 +58,9 @@ class AudioEngine(
 
     // False from a failed attempt to reopen until the next one that works.
     @Volatile private var capturing = false
-    private var brokenSinceNs = 0L
+    private var broken = false
+    private var brokenForNs = 0L
+    private var lastTryNs = 0L
     private var lastReopenNs = 0L
     private var awaitingSamples = false
 
@@ -72,6 +74,7 @@ class AudioEngine(
 
     private external fun nativeSelectCaptureDevice(id: String?): Boolean
     private external fun nativeListCaptureDevices(): Array<String?>?
+    private external fun nativeCaptureState(): Int
 
     private external fun nativeMicSetMixEnabled(enabled: Boolean): Boolean
     private external fun nativeMicSetVolume(volume: Float)
@@ -96,6 +99,25 @@ class AudioEngine(
         /** How long a capture that broke is tried again: a cable plugged back, a restart of the sound server. */
         private const val REOPEN_WINDOW_NS = 10_000_000_000L
         private const val REOPEN_EVERY_NS = 500_000_000L
+
+        // On Windows nanoTime also counts the time spent asleep. A gap between
+        // two tries longer than this is a suspend, and is not time spent trying.
+        private const val REOPEN_MAX_GAP_NS = 1_000_000_000L
+        // One try can be slow (macOS waits up to 5 seconds) and counts, up to this.
+        private const val REOPEN_MAX_TRY_NS = 6_000_000_000L
+
+        // Open this long without failing, the capture works again. Not at the first
+        // samples: one that breaks right after every reopening would never end.
+        private const val REOPEN_STABLE_NS = 2_000_000_000L
+
+        // While macOS has no display to capture from there is no limit: it can
+        // be off for hours, and the capture must come back with it.
+        private const val WAIT_DISPLAY_EVERY_NS = 2_000_000_000L
+
+        // nativeCaptureState, as in audio_engine.c.
+        private const val STATE_STOPPED_BY_USER = 1
+        private const val STATE_NO_DISPLAY = 2
+        private const val STATE_DISPLAY_OFF = 3
 
         private var libraryLoaded = false
         private var loadError: String? = null
@@ -177,12 +199,16 @@ class AudioEngine(
                 Thread(task, "WFAS-WASAPI").apply { isDaemon = true }
             }
             try {
-                if (!onCaptureThread { openLocked() }) return false
+                val opened = onCaptureThread { openLocked() }
+                // macOS with its display off: a client can connect then too, and
+                // its audio starts when the display is back.
+                if (!opened && captureState() != STATE_DISPLAY_OFF) return false
                 failed = false
-                brokenSinceNs = 0L
-                lastReopenNs = 0L
-                lastError = ""
-                capturing = true
+                broken = !opened
+                brokenForNs = 0L
+                lastReopenNs = if (opened) 0L else System.nanoTime()
+                if (opened) lastError = ""
+                capturing = opened
                 started = true
             } finally {
                 if (!started) {
@@ -226,26 +252,41 @@ class AudioEngine(
         }
     }
 
+    /** Why the capture ended, when the system says so (macOS); 0 otherwise and with an older native library. */
+    private fun captureState(): Int = try {
+        nativeCaptureState()
+    } catch (e: UnsatisfiedLinkError) {
+        0
+    }
+
     /**
      * The capture broke: opened again, on the same output (or on the default
      * one of the moment, when automatic), for a short time. False when that
-     * time is over or the engine was stopped meanwhile.
+     * time is over, when the user ended the capture from the system, or when
+     * the engine was stopped meanwhile.
      */
     private suspend fun reopen(): Boolean {
         val now = System.nanoTime()
-        if (brokenSinceNs == 0L) {
-            brokenSinceNs = now
+        val state = captureState()
+        val waiting = state == STATE_NO_DISPLAY || state == STATE_DISPLAY_OFF
+        if (state == STATE_STOPPED_BY_USER) return giveUp()
+        if (!broken) {
+            broken = true
+            brokenForNs = 0L
             AppDebug.log("[AudioEngine] capture interrupted: $lastError")
-        } else if (now - brokenSinceNs > REOPEN_WINDOW_NS) {
-            failed = started
-            AppDebug.log("[AudioEngine] capture stopped: $lastError")
-            return false
+        } else if (waiting) {
+            brokenForNs = 0L
+        } else {
+            brokenForNs += minOf(now - lastTryNs, REOPEN_MAX_GAP_NS)
+            if (brokenForNs > REOPEN_WINDOW_NS) return giveUp()
         }
+        lastTryNs = now
         // Between two attempts the caller goes on as with a silent system: it
         // must not be held here, because WFAS v3 fills the pause with silence.
-        if (lastReopenNs != 0L && now - lastReopenNs < REOPEN_EVERY_NS) {
+        val every = if (waiting) WAIT_DISPLAY_EVERY_NS else REOPEN_EVERY_NS
+        if (lastReopenNs != 0L && now - lastReopenNs < every) {
             capturing = false
-            delay(5)
+            delay(if (waiting) 20 else 5)
             return true
         }
         synchronized(lifecycle) {
@@ -256,7 +297,15 @@ class AudioEngine(
             }
         }
         lastReopenNs = System.nanoTime()
+        brokenForNs += minOf(lastReopenNs - now, REOPEN_MAX_TRY_NS)
+        lastTryNs = lastReopenNs
         return true
+    }
+
+    private fun giveUp(): Boolean {
+        failed = started
+        AppDebug.log("[AudioEngine] capture stopped: $lastError")
+        return false
     }
 
     suspend fun readFrame(): ShortArray? = withContext(Dispatchers.IO) {
@@ -277,9 +326,9 @@ class AudioEngine(
             nativeGetError().takeIf { it.isNotEmpty() }?.let { lastError = it }
             return@withContext if (reopen()) ShortArray(0) else null
         }
-        if (brokenSinceNs != 0L) {
+        if (broken && System.nanoTime() - lastReopenNs > REOPEN_STABLE_NS) {
             AppDebug.log("[AudioEngine] capture resumed")
-            brokenSinceNs = 0L
+            broken = false
         }
 
         if (written == 0) {
