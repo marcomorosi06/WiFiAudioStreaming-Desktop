@@ -1008,7 +1008,7 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
 
     int wait_count = 0;
     /* Stop queues behind this poll on the owner thread. Bound idle waits. */
-    const ULONGLONG deadline = GetTickCount64() + (g_mic_enabled ? 20 : 100);
+    const ULONGLONG deadline = GetTickCount64() + 20;
     int failed = 0;
 
     mute_probe_step(0);

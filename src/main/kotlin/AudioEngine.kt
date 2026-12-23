@@ -289,7 +289,7 @@ class AudioEngine(
 
         if (awaitingSamples) {
             awaitingSamples = false
-            System.err.println("[WASAPI] ${java.time.Instant.now()} first samples delivered: $written")
+            AppDebug.log("[WASAPI] ${java.time.Instant.now()} first samples delivered: $written")
         }
         readBufShort.copyOf(written)
     }
