@@ -7,6 +7,7 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
 
 ## Unreleased
 
+- On Windows, Automatic capture now follows every change of the default audio output, including after sleep.
 - The computer no longer goes to sleep by itself while it plays a stream
   (WFAS v3, WFAS v2, RTP or Snapcast), in the window and from `wfas`. The
   screen can still turn off, and suspending by hand works as before. On

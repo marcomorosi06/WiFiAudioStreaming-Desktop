@@ -424,20 +424,88 @@ static IMMDevice *find_capture_device(IMMDeviceEnumerator *enumerator, const wch
     return found;
 }
 
+/* Older MinGW headers omit the Windows 8 power subscription declarations. */
+#ifdef __MINGW32__
+typedef struct {
+    ULONG (CALLBACK *Callback)(PVOID, ULONG, PVOID);
+    PVOID Context;
+} AE_POWER_SUBSCRIPTION;
+DWORD WINAPI PowerRegisterSuspendResumeNotification(DWORD, HANDLE, HANDLE *);
+DWORD WINAPI PowerUnregisterSuspendResumeNotification(HANDLE);
+#ifndef DEVICE_NOTIFY_CALLBACK
+#define DEVICE_NOTIFY_CALLBACK 2
+#endif
+#else
+#include <powrprof.h>
+typedef DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS AE_POWER_SUBSCRIPTION;
+#endif
+
+static HANDLE g_power_handle;
+static volatile LONG g_resumed;
+static LPWSTR g_default_id;
+static ULONGLONG g_next_check;
+
+/* No COM, JNI or teardown on the system callback thread. Automatic resume
+ * precedes the optional user-present notification. Only consume the former. */
+static ULONG CALLBACK capture_power_event(PVOID context, ULONG event, PVOID setting) {
+    (void)context; (void)setting;
+    if (event == PBT_APMRESUMEAUTOMATIC) InterlockedExchange(&g_resumed, 1);
+    return ERROR_SUCCESS;
+}
+static AE_POWER_SUBSCRIPTION g_subscription = {capture_power_event, NULL};
+
+static void stop_capture_monitor(void) {
+    if (g_power_handle) {
+        PowerUnregisterSuspendResumeNotification(g_power_handle);
+        g_power_handle = NULL;
+    }
+    CoTaskMemFree(g_default_id);
+    g_default_id = NULL;
+}
+
+/* A fallback endpoint can open before the normal output returns after wake.
+ * Compare defaults, not selected vs default (virtual outputs may be skipped). */
+static int capture_changed(void) {
+    if (InterlockedExchange(&g_resumed, 0)) {
+        set_error("Windows automatic resume");
+        return 1;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (now < g_next_check) return 0;
+    g_next_check = now + 2000;
+    DWORD state = 0;
+    HRESULT hr = IMMDevice_GetState(g_device, &state);
+    if (FAILED(hr) || !(state & DEVICE_STATE_ACTIVE)) {
+        set_error("Render endpoint inactive: 0x%08lX state=%lu", hr, state);
+        return 1;
+    }
+    if (g_capture_id[0]) return 0; /* An explicit output never follows the default. */
+    IMMDevice *device = NULL;
+    LPWSTR id = NULL;
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(g_enumerator, eRender, eConsole, &device);
+    if (SUCCEEDED(hr) && device) {
+        IMMDevice_GetId(device, &id);
+        IMMDevice_Release(device);
+    }
+    int changed = id && (!g_default_id || wcscmp(id, g_default_id) != 0);
+    CoTaskMemFree(id);
+    if (changed) set_error("Default render endpoint changed");
+    return changed;
+}
+
 static IMMDevice *pick_best_render_device(IMMDeviceEnumerator *enumerator) {
     IMMDevice *default_dev    = NULL;
     IMMDevice *best_real_dev  = NULL;
 
     IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &default_dev);
 
-    wchar_t *default_id = NULL;
-    if (default_dev) IMMDevice_GetId(default_dev, &default_id);
+    if (default_dev) IMMDevice_GetId(default_dev, &g_default_id);
+    const wchar_t *default_id = g_default_id;
 
     IMMDeviceCollection *collection = NULL;
     HRESULT hr = IMMDeviceEnumerator_EnumAudioEndpoints(
         enumerator, eRender, DEVICE_STATE_ACTIVE, &collection);
     if (FAILED(hr) || !collection) {
-        if (default_id) CoTaskMemFree(default_id);
         return default_dev;
     }
 
@@ -492,7 +560,6 @@ static IMMDevice *pick_best_render_device(IMMDeviceEnumerator *enumerator) {
     }
 
     IUnknown_Release((IUnknown *)collection);
-    if (default_id) CoTaskMemFree(default_id);
 
     if (best_real_dev) {
         if (default_dev) IUnknown_Release((IUnknown *)default_dev);
@@ -735,6 +802,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
 /* A start that failed half way gives everything back: above all the mute, which
  * wasapi_stop leaves alone because the engine never started. */
 static jboolean wasapi_start_failed(void) {
+    stop_capture_monitor();
     if (g_capture_client) { IUnknown_Release((IUnknown *)g_capture_client); g_capture_client = NULL; }
     if (g_mix_format)     { CoTaskMemFree(g_mix_format); g_mix_format = NULL; }
     if (g_audio_client)   { IUnknown_Release((IUnknown *)g_audio_client); g_audio_client = NULL; }
@@ -754,7 +822,15 @@ static jboolean wasapi_start(int sample_rate, int channels) {
     HRESULT hr;
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) return JNI_FALSE;
+    if (FAILED(hr)) { set_error("Capture CoInitializeEx: 0x%08lX", hr); return JNI_FALSE; }
+
+    InterlockedExchange(&g_resumed, 0);
+    DWORD status = PowerRegisterSuspendResumeNotification(
+        DEVICE_NOTIFY_CALLBACK, &g_subscription, &g_power_handle);
+    if (status != ERROR_SUCCESS) {
+        g_power_handle = NULL;
+        fprintf(stderr, "[WASAPI] Cannot subscribe to resume (%lu), monitoring endpoints only\n", status);
+    }
 
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator_local, NULL, CLSCTX_ALL,
                           &IID_IMMDeviceEnumerator_local, (void **)&g_enumerator);
@@ -812,6 +888,13 @@ static jboolean wasapi_start(int sample_rate, int channels) {
     g_frames_dropped = 0;
 
     /* 1 ms Sleep while the stream runs (see win_timer_1ms). */
+    g_next_check = GetTickCount64() + 2000;
+    LPWSTR selected = NULL;
+    IMMDevice_GetId(g_device, &selected);
+    AE_LOG("[WASAPI] opened %ls (%s), resume notifications %s\n",
+           selected ? selected : L"?", g_capture_id[0] ? "selected" : "automatic",
+           g_power_handle ? "armed" : "unavailable");
+    CoTaskMemFree(selected);
     win_timer_1ms(1);
     g_initialized = 1;
     return JNI_TRUE;
@@ -907,7 +990,13 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
     if (!g_initialized || g_stopping || !g_capture_client) {
         g_reading = 0;
         win_mmcss_leave();
-        return 0;
+        if (g_stopping) return 0;
+        set_error("Loopback session is closed");
+        return -1;
+    }
+    if (capture_changed()) {
+        g_reading = 0;
+        return -1;
     }
     win_mmcss_enter();
 
@@ -918,7 +1007,8 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
     int need_resample = (g_src_rate != g_rate_req);
 
     int wait_count = 0;
-    const int max_wait_ms = g_mic_enabled ? 20 : 2000;
+    /* Stop queues behind this poll on the owner thread. Bound idle waits. */
+    const ULONGLONG deadline = GetTickCount64() + 20;
     int failed = 0;
 
     mute_probe_step(0);
@@ -947,7 +1037,7 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
         }
 
         if (packet_size == 0) {
-            if (wait_count >= max_wait_ms) break;
+            if (GetTickCount64() >= deadline) break;
             Sleep(1);
             wait_count++;
             if ((wait_count % 50) == 0) mute_probe_step(0);
@@ -965,6 +1055,7 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
             failed = 1;
             break;
         }
+        if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
         if (g_did_mute_endpoint) mute_probe_step(packet_has_sound(pData, frames_available, flags));
 
         if (!need_resample) {
@@ -1052,7 +1143,12 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
         }
 
         g_frames_captured += (long long)frames_available;
-        IAudioCaptureClient_ReleaseBuffer(g_capture_client, frames_available);
+        hr = IAudioCaptureClient_ReleaseBuffer(g_capture_client, frames_available);
+        if (FAILED(hr)) {
+            set_error("Loopback capture failed (ReleaseBuffer): 0x%08lX", hr);
+            failed = 1;
+            break;
+        }
     }
 
     g_frames_delivered += (long long)written;
@@ -1064,8 +1160,7 @@ static jint wasapi_read_raw(int16_t *out, int num_stereo_samples) {
     }
 
     g_reading = 0;
-    /* Hand over what was captured before the failure; the next call fails again. */
-    if (failed && written == 0) return -1;
+    if (failed) return -1;
     return (jint)written;
 }
 
@@ -1132,6 +1227,8 @@ static void wasapi_stop(void) {
     if (!g_initialized) return;
 
     g_stopping = 1;
+    stop_capture_monitor();
+    win_mmcss_leave();
     win_timer_1ms(0);
     g_win_draining = 0;
     if (g_win_scratch) { free(g_win_scratch); g_win_scratch = NULL; g_win_scratch_frames = 0; }
