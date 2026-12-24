@@ -7,6 +7,10 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
 
 ## Unreleased
 
+- Documentation: the README is rewritten: what the app does, the packages, how
+  to start, and links. The details moved to a new page, USER_GUIDE.md, the
+  whole security notice to SECURITY.md and the setup of a Windows build to
+  BUILDING.md.
 - AppImage:
   - The file is now `WiFi-Audio-Streaming-<version>-<x86_64|aarch64>.AppImage`,
     without `linux` in the name: scripts that download it by name need the

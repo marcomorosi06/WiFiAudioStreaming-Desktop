@@ -21,6 +21,7 @@ the app: Settings > *Open-source licenses* (every text, readable offline),
 | File | Origin | Terms |
 |---|---|---|
 | `src/main/resources/raw/connection_sound.wav`, `src/main/resources/raw/disconnection_sound.wav` | Free sounds | No restriction: they can be used, changed and redistributed, also commercially, with no attribution required. |
+| `packaging/linux/eu.marcomorosi.wifiaudiostreaming.metainfo.xml` (AppStream metadata) | This project | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), so that software catalogues can copy it. |
 
 ## Credits for the app's own content
 
@@ -48,6 +49,12 @@ the app: Settings > *Open-source licenses* (every text, readable offline),
 | SLF4J 2.0.16 / 2.0.9 | MIT |
 | Java runtime: Eclipse Temurin 17.0.20+8 | GPL-2.0 with Classpath Exception (notices in the runtime's `legal` folder) |
 | AppImage type2-runtime 20251108 (`.AppImage` files only) with libfuse 3.15.0, squashfuse, Zstandard, zlib, musl, mimalloc | MIT, LGPL-2.1, BSD-2/BSD-3, zlib |
+
+None of these is under the GPL in a way that reaches the app: FFmpeg is the
+build without GPL components, in separate shared libraries you can replace, the
+Java runtime has the Classpath Exception and the GCC runtime the GCC Runtime
+Library Exception. So the packages are distributed under the EUPL v1.2, and
+each third-party component stays under its own licence.
 
 ## How the build keeps this true
 
