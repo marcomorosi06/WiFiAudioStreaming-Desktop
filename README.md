@@ -7,7 +7,6 @@
 **Send the sound of your computer to any device on your network, or listen to another one. For Windows, macOS and Linux.**
 
 <a href="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/releases"><img src="https://img.shields.io/badge/Download-GitHub-181717?style=for-the-badge&logo=github" alt="Download from GitHub"></a>
-<a href="https://gitlab.com/marcomorosi.dev/WiFiAudioStreaming-Desktop/-/releases"><img src="https://img.shields.io/badge/Download-GitLab-FC6D26?style=for-the-badge&logo=gitlab" alt="Download from GitLab"></a>
 <a href="https://aur.archlinux.org/packages/wifi-audio-streaming-desktop"><img src="https://img.shields.io/aur/version/wifi-audio-streaming-desktop?style=for-the-badge&label=AUR&color=1793D1&logo=arch-linux&logoColor=white" alt="Version on the AUR"></a>
 
 [Website](https://www.marcomorosi.eu/wifi-audio-streaming/) | [User guide](USER_GUIDE.md) | [App for Android](https://github.com/marcomorosi06/WiFiAudioStreaming-Android) | [Changelog](CHANGELOG.md)
