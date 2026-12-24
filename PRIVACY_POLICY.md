@@ -99,6 +99,9 @@ tethering link), and only while you use the related feature.
   `WFAS-UpdateChecker`, as for any web request; no identifier or other data is
   sent. GitHub's handling of this request is covered by the
   [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+- **AppImage updates, only if you use a separate tool**: the AppImage says
+  where its next version is, for tools such as AppImageUpdate. The app does not
+  read this and sends nothing; when you run such a tool, it contacts GitHub.
 - **Third-party library ping, disabled**: the library behind the Linux tray
   icon (dorkbox SystemTray) contains an update check that would contact
   `updates.dorkbox.com` over plain HTTP. The app switches it off at startup.

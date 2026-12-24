@@ -83,8 +83,8 @@ notes in `licenses/README.txt` and `THIRD_PARTY_NOTICES.md`, then
 1. **checks**: the tag is `v<displayVersion>`; `CHANGELOG.md` has
    `## <version> - <date>`; the latest `Changelog.kt` entry is that version;
    the WFAS v3 module matches its `MANIFEST.sha256` files; every licence text
-   is still the upstream one; the pinned files below exist; the Gradle
-   wrapper is Gradle's.
+   is still the upstream one; the pinned files below exist; the AppStream
+   metadata of the AppImage is valid; the Gradle wrapper is Gradle's.
 2. **packages**: every package is built twice, on fresh machines, from
    different folders, with another time zone, umask and locale, Gradle
    checking every download strictly (`--dependency-verification=strict`).
@@ -97,6 +97,14 @@ notes in `licenses/README.txt` and `THIRD_PARTY_NOTICES.md`, then
 4. **sources** and **draft**: the source archive, `SHA256SUMS`, a build
    provenance attestation, and a draft release (a normal release, not a
    pre-release). Publish it by hand after reading it.
+
+The AppImage: its desktop entry and AppStream metadata are in
+`packaging/linux/`, and `scripts/write-metainfo.sh` puts them into the AppDir
+with the version and the date of `CHANGELOG.md`. The screenshots of the
+catalogues are `images/*.jpg` on the default branch: replace them there, with the
+same names, and the catalogues follow. Do not rename the `.AppImage` or leave
+out the `.AppImage.zsync` when publishing: the AppImages already installed look
+for that name in the latest release.
 
 What makes the builds reproducible: jars and archives without file times and
 in a fixed order; `SOURCE_DATE_EPOCH` from the date of the tagged commit (the

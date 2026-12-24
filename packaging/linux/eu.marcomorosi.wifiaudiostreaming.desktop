@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WiFi Audio Streaming
+Comment=Send and receive this computer's audio over the local network
+Exec=AppRun
+Icon=wifi-audio-streaming
+Categories=AudioVideo;
+Terminal=false

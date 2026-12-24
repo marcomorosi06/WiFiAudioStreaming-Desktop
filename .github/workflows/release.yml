@@ -6,7 +6,8 @@ name: Release packages
 #      latest entry of Changelog.kt); the WFAS v3 module is the pinned one
 #      (MANIFEST.sha256); every licence text is pinned and still the upstream
 #      one (scripts/check-licence-copies.py --online); the pinned files are
-#      there; the Gradle wrapper is Gradle's. If any fails, nothing else runs;
+#      there; the AppStream metadata of the AppImage is valid; the Gradle
+#      wrapper is Gradle's. If any fails, nothing else runs;
 #   1. packages: every package is built TWICE, by two independent jobs on fresh
 #      machines, from different folders, with another time zone, umask and
 #      locale. Gradle checks every download strictly
@@ -25,6 +26,11 @@ name: Release packages
 #   3. draft: only then the packages of the first build, the source archive and
 #      SHA256SUMS go into a draft release of the tag (a normal release, not a
 #      pre-release). Publish it by hand after reading it.
+#
+# The names of the .AppImage and .AppImage.zsync files are a contract: every
+# AppImage carries the pattern of its .zsync, and looks for it in the latest
+# release. With another name, or without the .zsync, the AppImages already
+# installed stop finding updates.
 
 on:
   push:
@@ -121,6 +127,15 @@ jobs:
             grep -q -E "^${p}[[:space:]]+ffmpeg-[^[:space:]]+-${p}\.jar[[:space:]]+[0-9a-f]{64}$" scripts/ffmpeg-natives.lock ||
               { echo "::error::scripts/ffmpeg-natives.lock pins no FFmpeg jar for $p"; exit 1; }
           done
+
+      # Offline: the pictures only have to be in the repository.
+      - name: Check the AppStream metadata of the AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils
+          bash scripts/write-metainfo.sh "${TAG#v}" "$RUNNER_TEMP/metainfo"
+          desktop-file-validate "$RUNNER_TEMP"/metainfo/*.desktop
+          appstreamcli validate-tree --no-net "$RUNNER_TEMP/metainfo"
 
       - name: Validate the Gradle wrapper
         uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
@@ -237,8 +252,7 @@ jobs:
           launcher="$(ls "$appdir/bin" | head -n 1)"
           cp src/main/resources/app_icon.png "$appdir/wifi-audio-streaming.png"
           cp src/main/resources/app_icon.png "$appdir/.DirIcon"
-          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=WiFi Audio Streaming' 'Exec=AppRun' \
-            'Icon=wifi-audio-streaming' 'Categories=AudioVideo;' 'Terminal=false' > "$appdir/wifi-audio-streaming.desktop"
+          bash scripts/write-metainfo.sh "$ver" "$appdir"
           printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' "exec \"\$HERE/bin/$launcher\" \"\$@\"" > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
           case "$(uname -m)" in
@@ -250,7 +264,19 @@ jobs:
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o "$RUNNER_TEMP/appimage-runtime" -- "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-${arch}"
           echo "${rt_sha}  $RUNNER_TEMP/appimage-runtime" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/appimagetool"
-          ARCH=$arch "$RUNNER_TEMP/appimagetool" --runtime-file "$RUNNER_TEMP/appimage-runtime" "$appdir" "$out/WiFi-Audio-Streaming-${ver}-linux-${arch}.AppImage"
+          # The update information (-u): where AppImageUpdate and the like, when the
+          # user runs them, find the next version. The program never reads it.
+          # appimagetool carries its own zsyncmake and writes the .zsync in the
+          # current folder. The metadata was checked by the job "checks".
+          name="WiFi-Audio-Streaming-${ver}-${arch}.AppImage"
+          update="gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|WiFi-Audio-Streaming-*-${arch}.AppImage.zsync"
+          ( cd "$out" && ARCH=$arch "$RUNNER_TEMP/appimagetool" --no-appstream --runtime-file "$RUNNER_TEMP/appimage-runtime" -u "$update" "$appdir" "$name" )
+          # appimagetool goes on without a .zsync when it cannot make one. (With
+          # APPIMAGE_EXTRACT_AND_RUN the question would go to the program instead.)
+          if [ ! -s "$out/$name.zsync" ] || [ "$(env -u APPIMAGE_EXTRACT_AND_RUN "$out/$name" --appimage-updateinformation)" != "$update" ]; then
+            echo "::error::$name has no update information or no .zsync"
+            exit 1
+          fi
           py="$(command -v python3)"
           "$py" scripts/tree-manifest.py "$appdir" > "$RUNNER_TEMP/manifest-appimage.txt"
 
@@ -263,7 +289,7 @@ jobs:
           for d in build/compose/binaries/main/deb build/compose/binaries/main/rpm build/compose/binaries/main/dmg build/packages; do
             [ -d "$d" ] || continue
             find "$d" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' \
-              -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.AppImage' \) -exec cp {} "$out/" \;
+              -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.AppImage' -o -name '*.AppImage.zsync' \) -exec cp {} "$out/" \;
           done
           # The .dmg carries the architecture in its name.
           for f in "$out"/*.dmg; do
@@ -414,7 +440,7 @@ jobs:
         run: |
           mkdir draft
           find fetched -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' -o -name '*.zip' \
-            -o -name '*.tar.gz' -o -name '*.AppImage' -o -name '*-source.tar.xz' \) -exec cp {} draft/ \;
+            -o -name '*.tar.gz' -o -name '*.AppImage' -o -name '*.AppImage.zsync' -o -name '*-source.tar.xz' \) -exec cp {} draft/ \;
           cd draft
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
@@ -438,6 +464,7 @@ jobs:
             echo "the .deb, the .rpm and the portable .zip and .tar.gz byte for byte, and the program folder file by file;"
             echo "for the .dmg and the .AppImage, every file they contain (the .dmg container holds a fresh volume id and"
             echo "dates by design, and the .AppImage container is not compared). Windows has no installer: use the .zip."
+            echo "The .zsync files are for AppImageUpdate: there is no need to download them."
             echo
             echo "Check a download with \`sha256sum -c SHA256SUMS --ignore-missing\`."
             echo "\`$NAME-${TAG#v}-source.tar.xz\` is the complete source of these packages, FFmpeg's included: keep it in the release."

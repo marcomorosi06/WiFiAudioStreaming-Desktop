@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata of the AppImage: what software catalogues show.
+  This file alone is CC0-1.0 (AppStream wants a permissive licence for it, so
+  that catalogues can copy it); the program is EUPL-1.2.
+
+  The id must never change: catalogues and updates know the program by it.
+  scripts/write-metainfo.sh writes the version and its date (from CHANGELOG.md)
+  in place of @VERSION@ and @DATE@. The screenshots are addresses on the default
+  branch, not on a tag: replacing the pictures in images/ updates the catalogues
+  too.
+-->
+<component type="desktop-application">
+  <id>eu.marcomorosi.wifiaudiostreaming</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>EUPL-1.2</project_license>
+  <name>WiFi Audio Streaming</name>
+  <summary>Send and receive this computer's audio over the local network</summary>
+  <developer id="eu.marcomorosi">
+    <name>Marco Morosi</name>
+  </developer>
+  <description>
+    <p>
+      WiFi Audio Streaming turns the computer into a wireless audio transmitter
+      or receiver. Send what it plays to other computers and to Android devices
+      on the same local network, or listen to theirs.
+    </p>
+    <ul>
+      <li>Send to one device or to many at the same time</li>
+      <li>Pair devices once, with a QR code, a code or a PIN</li>
+      <li>Use the microphone of another device as a virtual microphone</li>
+      <li>Stream to browsers, RTP players, DLNA renderers and Snapcast clients</li>
+      <li>Control everything from the terminal with the wfas command</li>
+    </ul>
+    <p>
+      The encryption of the native protocol is experimental and has not been
+      reviewed by independent experts: use the program on networks you trust.
+    </p>
+  </description>
+  <launchable type="desktop-id">eu.marcomorosi.wifiaudiostreaming.desktop</launchable>
+  <url type="homepage">https://www.marcomorosi.eu/wifi-audio-streaming/</url>
+  <url type="bugtracker">https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/issues</url>
+  <url type="vcs-browser">https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop</url>
+  <url type="donation">https://ko-fi.com/marcomorosi</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A server while it streams</caption>
+      <image>https://raw.githubusercontent.com/marcomorosi06/WiFiAudioStreaming-Desktop/master/images/streaming.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>Send the audio of this computer</caption>
+      <image>https://raw.githubusercontent.com/marcomorosi06/WiFiAudioStreaming-Desktop/master/images/server.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>Listen to another device</caption>
+      <image>https://raw.githubusercontent.com/marcomorosi06/WiFiAudioStreaming-Desktop/master/images/client.jpg</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

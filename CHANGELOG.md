@@ -7,6 +7,16 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
 
 ## Unreleased
 
+- AppImage:
+  - The file is now `WiFi-Audio-Streaming-<version>-<x86_64|aarch64>.AppImage`,
+    without `linux` in the name: scripts that download it by name need the
+    change. The other packages keep their names.
+  - AppImageUpdate and similar tools can update it, downloading only what
+    changed. This starts with the first release after this one: 1.2 and
+    older do not say where to look, so download this version by hand. The
+    program itself does not use this and makes no new connection.
+  - It carries AppStream metadata, so software catalogues can show a
+    description and the project's own screenshots.
 - The server keeps up when the output of the computer changes or goes away
   (sleep, a monitor turned off, headphones connected). Before, it could stay
   on an output with nothing playing, or on a capture that had ended, and go on
