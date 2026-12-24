@@ -29,27 +29,49 @@ This application allows you to send your PC's audio to any device on the same lo
 
 # 📸 Overview
 
-*Screenshots of the Material You interface. Preview of the upcoming Material You interface.*
-
 <p align="center">
-  <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/server.jpg?raw=true" alt="Server Mode"><br>
-  <i>Server Mode</i>
+  <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/readme/hero.webp?raw=true" alt="One computer streams its audio and a laptop listens">
 </p>
 
-<p align="center">
-  <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/client.jpg?raw=true" alt="Client Mode"><br>
-  <i>Client Mode</i>
-</p>
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/server.jpg?raw=true" alt="The Send page, ready to start"><br>
+      <i>Send the audio of this computer</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/client.jpg?raw=true" alt="The Listen page with the paired servers"><br>
+      <i>Listen to another device</i>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/pairing.jpg?raw=true" alt="The QR code and the code that pair a device"><br>
+      <i>Pair a device once, with a QR, a code or a PIN</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/streaming.jpg?raw=true" alt="A server while it streams to three devices"><br>
+      <i>Streaming, with the spectrum and who is listening</i>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/devices.jpg?raw=true" alt="The list of paired devices"><br>
+      <i>The paired devices</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/settings.jpg?raw=true" alt="The appearance settings"><br>
+      <i>Settings</i>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
-  <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/streaming.jpg?raw=true" alt="Streaming"><br>
-  <i>Streaming</i>
+  <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/readme/themes.webp?raw=true" alt="The same page in four themes"><br>
+  <i>A theme colour of your choice, black and white, or a colour for each section</i>
 </p>
 
-<p align="center">
-  <img src="https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/blob/master/images/settings.jpg?raw=true" alt="Settings" width="600"><br>
-  <i>Settings</i>
-</p>
+*The devices and addresses in the pictures are made up.*
 
 https://private-user-images.githubusercontent.com/229497341/628825916-c36bb746-abab-4702-97cd-4b54fa3ab894.mp4?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3ODUzNzAyODYsIm5iZiI6MTc4NTM2OTk4NiwicGF0aCI6Ii8yMjk0OTczNDEvNjI4ODI1OTE2LWMzNmJiNzQ2LWFiYWItNDcwMi05N2NkLTRiNTRmYTNhYjg5NC5tcDQ_WC1BbXotQWxnb3JpdGhtPUFXUzQtSE1BQy1TSEEyNTYmWC1BbXotQ3JlZGVudGlhbD1BS0lBVkNPRFlMU0E1M1BRSzRaQSUyRjIwMjYwNzMwJTJGdXMtZWFzdC0xJTJGczMlMkZhd3M0X3JlcXVlc3QmWC1BbXotRGF0ZT0yMDI2MDczMFQwMDA2MjZaJlgtQW16LUV4cGlyZXM9MzAwJlgtQW16LVNpZ25hdHVyZT04Y2JhNmY4MjgwZDMwYWM2OTRmODcwYjhjZjZjZmZmN2Y2NWFmZTJmYmYyZWFlYWFkZjZiZmE5NzBmZTU2ZDE1JlgtQW16LVNpZ25lZEhlYWRlcnM9aG9zdCZyZXNwb25zZS1jb250ZW50LXR5cGU9dmlkZW8lMkZtcDQifQ.mrY2UnLgjy7P3DiORrezQfMd2pOKxD81N4s6IaOqh2g
 
