@@ -83,7 +83,11 @@ tethering link), and only while you use the related feature.
   with the host name (mDNS) and searches for DLNA renderers (SSDP). As a
   Snapcast client it identifies itself to the server with a network adapter's
   hardware (MAC) address, as the reference `snapclient` does, so that the
-  server remembers its volume and latency.
+  server remembers its volume and latency; it also tells it the host name, the
+  operating system and the processor type.
+- **Webcam**: used only when you choose to scan a pairing QR code with it.
+  Frames are decoded on this computer and never saved or sent, and the webcam
+  is released when the scan ends.
 - **Security modes** (WFAS v2): in **Off** mode any device on the network can connect
   and listen. In **Ask** mode you approve each device. In **Key** mode a
   device must prove it knows the key; the key itself never travels.
@@ -109,7 +113,10 @@ tethering link), and only while you use the related feature.
   open in your browser only when you click them.
 - **Pairing links** (`https://www.marcomorosi.eu/wifi-audio-streaming/pair/#...`):
   the pairing data, key included, is in the part after `#`, which a browser
-  never sends to the server.
+  never sends to the server. If a device without the app opens such a link, or
+  scans the QR code that carries it, its browser requests the page itself, and
+  the web server sees that request (IP address and page path) as for any web
+  page.
 
 The app makes no other connection to the internet.
 
@@ -151,9 +158,15 @@ The app makes no other connection to the internet.
   this computer's audio or microphone was captured, which one (the name of the
   chosen output or microphone) and for whom, so that you can check it. It
   holds no audio, stays on this computer and is cut when it grows past 500 KB.
+- **Snapcast devices seen by the server** (`snapcast-state.json` in the
+  configuration folder): for each device that connected to the Snapcast server
+  of this computer, its identifier (often its MAC address), name, IP address,
+  system, volume, latency and group, so that they are there the next time. It
+  stays until you delete the file; resetting the settings does not remove it.
 - **RTP descriptor**: while a command line server runs with RTP, `stream.sdp`
   in the temp folder, describing the stream (address, port, format). It is
-  deleted when that server stops.
+  deleted when that server stops. Listening to an RTP stream uses a temporary
+  file of the same kind, deleted when you stop.
 - No audio is recorded or saved: audio is processed in memory while streaming
   and discarded.
 
@@ -174,6 +187,9 @@ The app makes no other connection to the internet.
   PulseAudio/PipeWire and the default output is restored when streaming stops;
   on Windows the app remembers in `HKCU\Software\WiFiAudioStreaming` which
   output it muted, to restore it.
+- **Sleep while playing**: while a stream plays, the app asks the system not to
+  go to sleep by itself, and on Windows puts the Wi-Fi in its media streaming
+  mode. Both end with the audio; nothing is stored.
 
 ---
 
@@ -184,6 +200,11 @@ together with the app version they apply to.
 
 ---
 
-## 7. Contact
+## 7. Who makes the app, and contact
+
+The app is made by Marco Morosi, as a free and open source project. The
+developer receives no data from the app: what is described above stays on
+your devices and your network, or goes to GitHub for the update check. If you
+write an email, your address and message are used only to answer you.
 
 For questions about this policy: **marcomorosi.dev@gmail.com**
