@@ -1027,14 +1027,20 @@ val checkLicenceInventory by tasks.registering(LicenceInventory::class) {
         // so one run on one machine writes the inventory of all five.
         val extra = if ((findProperty("writeLicenceInventory") as String?)?.toBoolean() != true) emptyList() else {
             val coords = mutableListOf<String>()
+            val composePlatforms = listOf("linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64")
             main.forEach { (id, _) ->
                 val p = id.split(':')
                 if (p[0] == "org.bytedeco" && p[1] in setOf("ffmpeg", "javacpp") && p.size == 4) {
                     ffmpegReleasePlatforms.forEach { coords += "${p[0]}:${p[1]}:${p[2]}:$it" }
                 }
                 if (p[0] == "org.jetbrains.skiko" && p[1].startsWith("skiko-awt-runtime-")) {
-                    listOf("linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64")
-                        .forEach { coords += "${p[0]}:skiko-awt-runtime-$it:${p[2]}" }
+                    composePlatforms.forEach { coords += "${p[0]}:skiko-awt-runtime-$it:${p[2]}" }
+                }
+                // compose.desktop.currentOs of each platform: only a .pom, so it
+                // adds nothing here, but each system downloads its own, and
+                // scripts/write-gradle-verification.sh must see them all.
+                if (p[0] == "org.jetbrains.compose.desktop" && p[1] == "desktop-jvm") {
+                    composePlatforms.forEach { coords += "${p[0]}:desktop-jvm-$it:${p[2]}" }
                 }
             }
             coords.distinct().flatMap { c ->
