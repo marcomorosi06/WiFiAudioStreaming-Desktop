@@ -1,3 +1,6 @@
 src/main/resources/licenses/** -text
 # WFAS v3 native module: pinned by SHA-256 (MANIFEST.sha256), byte for byte.
 src/main/native/wfas3/** -text
+# Read by a shell: LF on Windows too, where Git would write CRLF.
+gradlew text eol=lf
+*.sh text eol=lf

@@ -229,6 +229,9 @@ jobs:
     timeout-minutes: 120
     defaults:
       run:
+        # Said again: without it this block replaces the one of the workflow,
+        # and Windows runs the steps with PowerShell.
+        shell: bash
         working-directory: ${{ matrix.dir }}
     env:
       TZ: ${{ matrix.tz }}
