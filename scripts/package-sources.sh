@@ -38,7 +38,8 @@
 # A source whose project moved it (zlib.net keeps only its latest release at
 # the top, OpenSSL moves old releases to old/, libxml2 left xmlsoft.org and
 # GNOME keeps its releases only as .tar.xz) is taken from that project's
-# official archive instead: see alternatives(); where the project publishes a
+# official archive, or from the Ubuntu package archive for the SourceForge ones,
+# instead: see alternatives(); where the project publishes a
 # checksum, the file is checked against it too. Every download is checked
 # against its SHA-256 in scripts/ffmpeg-sources.lock, which also records where
 # it came from and under which name it is kept, so later runs take the same
@@ -183,12 +184,23 @@ FFMPEG_VERSION_USED="${VARS[FFMPEG_VERSION]:-}"
 
 # Official places a source moves to when its project publishes a newer one or
 # leaves the site the build script names (that URL then stops working). Only the
-# projects' own sites, and every file is still checked against its SHA-256.
+# projects' own sites, except for the three archives of SourceForge, which at
+# times answers the build servers with 403: the Ubuntu package archive keeps the
+# same files. Every file is still checked against its SHA-256.
 # Each line: URL, the name the file is kept under in ffmpeg-sources/, and the
 # URL of the checksum the project publishes for it ("-" when it publishes none).
 alternatives() {
-    local file="$1" v
+    local file="$1" v launchpad=https://launchpad.net/ubuntu/+archive/primary/+sourcefiles
     case "$file" in
+        lame-3.100.tar.gz)
+            echo "$launchpad/lame/3.100-3build2/lame_3.100.orig.tar.gz $file -"
+            ;;
+        opencore-amr-0.1.6.tar.gz)
+            echo "$launchpad/opencore-amr/0.1.6-1build1/opencore-amr_0.1.6.orig.tar.gz $file -"
+            ;;
+        vo-amrwbenc-0.1.3.tar.gz)
+            echo "$launchpad/vo-amrwbenc/0.1.3-2build1/vo-amrwbenc_0.1.3.orig.tar.gz $file -"
+            ;;
         zlib-*.tar.gz)
             v="${file#zlib-}"; v="${v%.tar.gz}"
             echo "https://zlib.net/fossils/$file $file -"

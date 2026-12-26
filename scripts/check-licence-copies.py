@@ -110,6 +110,32 @@ def entries():
     return out
 
 
+# SourceForge at times answers the build servers with 403. The same archives, byte
+# for byte, are in the Ubuntu package archive, which keeps every version. A
+# mirror cannot change anything: the archive must have the SHA-256 in the lock.
+LAUNCHPAD = "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles"
+MIRRORS = {
+    "https://sourceforge.net/projects/opencore-amr/files/opencore-amr/opencore-amr-0.1.6.tar.gz/download":
+        LAUNCHPAD + "/opencore-amr/0.1.6-1build1/opencore-amr_0.1.6.orig.tar.gz",
+}
+
+
+def download_archive(url, sha256):
+    """The archive at url, or at its mirror, only if its SHA-256 is the given one."""
+    failures = []
+    for place in [url] + ([MIRRORS[url]] if url in MIRRORS else []):
+        try:
+            data = download(place)
+        except Exception as error:  # noqa: BLE001 - the next place is tried
+            failures.append("%s: %s" % (place, error))
+            continue
+        got = hashlib.sha256(data).hexdigest()
+        if got == sha256:
+            return data
+        failures.append("%s: the archive has SHA-256 %s, not %s" % (place, got, sha256))
+    raise ValueError("; ".join(failures))
+
+
 def download(url):
     request = urllib.request.Request(url, headers={"User-Agent": "wifi-audio-streaming-licence-copies"})
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -135,10 +161,7 @@ def raw(repository, ref, path):
         with zipfile.ZipFile(io.BytesIO(download(url))) as jar:
             data = jar.read(path)
     elif repository.startswith("tarball:"):
-        archive = download(repository[len("tarball:"):])
-        got = hashlib.sha256(archive).hexdigest()
-        if got != ref:
-            raise ValueError("the archive has SHA-256 %s, not %s" % (got, ref))
+        archive = download_archive(repository[len("tarball:"):], ref)
         data = None
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             for member in tar.getmembers():
