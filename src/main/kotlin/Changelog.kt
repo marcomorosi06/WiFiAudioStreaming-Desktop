@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material.icons.outlined.SpeakerGroup
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -254,6 +255,54 @@ object Changelog {
                     body = Bilingual(
                         "Plug in the phone and turn on USB tethering: the app finds it and follows the cable by itself.",
                         "Collega il telefono e attiva il tethering USB: l'app lo trova e segue il cavo da sola."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.Speaker,
+                    title = Bilingual("Choose which output to send", "Scegli quale uscita inviare"),
+                    body = Bilingual(
+                        "On Windows and Linux, Audio to Send can be one output, such as the headphones. Automatic follows the default output when it changes, also after sleep.",
+                        "Su Windows e Linux, Audio da inviare pu\u00f2 essere una sola uscita, per esempio le cuffie. Automatico segue l'uscita predefinita quando cambia, anche dopo la sospensione."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.Lock,
+                    title = Bilingual("Privacy fix on Linux", "Correzione per la privacy su Linux"),
+                    body = Bilingual(
+                        "If the output being sent was disconnected, such as Bluetooth headphones, the microphone could be sent in its place. This can no longer happen: update if you use Linux.",
+                        "Se l'uscita inviata veniva scollegata, per esempio delle cuffie Bluetooth, al suo posto poteva essere inviato il microfono. Ora non pu\u00f2 pi\u00f9 succedere: aggiorna se usi Linux."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.Sync,
+                    title = Bilingual("Back by itself after a network drop", "Riparte da solo se cade la rete"),
+                    body = Bilingual(
+                        "If the Wi-Fi or the hotspot drops, the audio comes back when the network does, with nothing to tap. It waits up to 10 minutes with WFAS v2.",
+                        "Se cade il Wi-Fi o l'hotspot, l'audio torna quando torna la rete, senza toccare nulla. Con WFAS v2 aspetta fino a 10 minuti."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.GraphicEq,
+                    title = Bilingual("Cleaner sound", "Audio pi\u00f9 pulito"),
+                    body = Bilingual(
+                        "With WFAS v3, a piece of audio lost on the way is hidden instead of making a click, and the sound keeps its treble when it is converted.",
+                        "Con WFAS v3 un pezzo di audio perso per strada viene nascosto invece di fare un clic, e il suono conserva gli alti quando viene convertito."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.Router,
+                    title = Bilingual("Networks with IPv6 only", "Reti solo IPv6"),
+                    body = Bilingual(
+                        "The app now works where there is no IPv4: pairing QR codes, RTP and the search for devices use the right address. You can choose the IP version in the network settings.",
+                        "L'app ora funziona anche dove non c'\u00e8 IPv4: i QR di abbinamento, RTP e la ricerca dei dispositivi usano l'indirizzo giusto. Puoi scegliere la versione IP nelle impostazioni di rete."
+                    )
+                ),
+                ChangelogItem(
+                    icon = Icons.Outlined.Cast,
+                    title = Bilingual("DLNA works with more receivers", "DLNA funziona con pi\u00f9 ricevitori"),
+                    body = Bilingual(
+                        "Automatic tries another format when a TV or a receiver refuses one, and sends silence during a pause, so the receiver stays connected.",
+                        "Automatico prova un altro formato quando una TV o un ricevitore ne rifiuta uno, e durante le pause invia silenzio, cos\u00ec il ricevitore resta collegato."
                     )
                 ),
                 ChangelogItem(

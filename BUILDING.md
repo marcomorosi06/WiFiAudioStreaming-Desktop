@@ -98,23 +98,31 @@ notes in `licenses/README.txt` and `THIRD_PARTY_NOTICES.md`, then
 
 `.github/workflows/release.yml` runs for every `v*` tag:
 
-1. **checks**: the tag is `v<displayVersion>`; `CHANGELOG.md` has
-   `## <version> - <date>`; the latest `Changelog.kt` entry is that version;
+1. **checks**: the tag is `v<displayVersion>`; the first section of
+   `CHANGELOG.md` is `## <version> - <date>`, with nothing left above it
+   ("Unreleased") and the date of the tagged commit; the latest `Changelog.kt` entry is that version;
    the WFAS v3 module matches its `MANIFEST.sha256` files; every licence text
    is still the upstream one; the pinned files below exist; the AppStream
    metadata of the AppImage is valid; the Gradle wrapper is Gradle's.
-2. **packages**: every package is built twice, on fresh machines, from
+2. **test**: the project's own checks, those of `./gradlew check`, must pass
+   before anything is built.
+3. **packages**: every package is built twice, on fresh machines, from
    different folders, with another time zone, umask and locale, Gradle
    checking every download strictly (`--dependency-verification=strict`).
-3. **reproducible**: the two builds must agree: the .deb, the .rpm and the
+4. **reproducible**: the two builds must agree: the .deb, the .rpm and the
    portable .zip and .tar.gz byte for byte, the program folder file by file,
    and every file of the .app inside the .dmg and of the AppImage. The .dmg
    container itself cannot be identical (a fresh volume id and dates every
    time), and the .AppImage container is not compared. If they differ: a
    diffoscope report, and no draft.
-4. **sources** and **draft**: the source archive, `SHA256SUMS`, a build
+5. **sources** and **draft**: the source archive, `SHA256SUMS`, a build
    provenance attestation, and a draft release (a normal release, not a
    pre-release). Publish it by hand after reading it.
+
+Publishing starts `.github/workflows/verify-release.yml`: it downloads the
+published files and checks them against `SHA256SUMS`, checks that each one has
+the build provenance attestation of `release.yml`, and that the AppImages come
+with their `.zsync`. If it fails, take the release back to a draft.
 
 The AppImage: its desktop entry and AppStream metadata are in
 `packaging/linux/`, and `scripts/write-metainfo.sh` puts them into the AppDir
@@ -166,8 +174,10 @@ Presets change.
 
 1. Set `appVersion` in `build.gradle.kts` (installer number: version + 4 on
    the major).
-2. Add `## <version> - <YYYY-MM-DD>` to `CHANGELOG.md` and the entry to
+2. Turn `## Unreleased` of `CHANGELOG.md` into `## <version> - <YYYY-MM-DD>`,
+   with the date of the commit you will tag, and add the entry to
    `src/main/kotlin/Changelog.kt`.
-3. Commit, then tag and push: `git tag v<version>` and
+3. Run `./gradlew check`: the release runs the same checks. Commit, then tag and push: `git tag v<version>` and
    `git push origin v<version>`.
 4. Wait for the workflow, read the draft release, publish it.
+5. Wait for *Verify published release*.

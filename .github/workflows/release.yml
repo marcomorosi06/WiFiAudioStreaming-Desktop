@@ -2,12 +2,15 @@ name: Release packages
 
 # For every v* tag:
 #   0. checks: the tag names the program's version (v<displayVersion> of
-#      build.gradle.kts, a "## <version> - <date>" section in CHANGELOG.md, the
-#      latest entry of Changelog.kt); the WFAS v3 module is the pinned one
+#      build.gradle.kts, the latest entry of Changelog.kt, the first section of
+#      CHANGELOG.md, with nothing left above it and the date of the tagged
+#      commit); the WFAS v3 module is the pinned one
 #      (MANIFEST.sha256); every licence text is pinned and still the upstream
 #      one (scripts/check-licence-copies.py --online); the pinned files are
 #      there; the AppStream metadata of the AppImage is valid; the Gradle
 #      wrapper is Gradle's. If any fails, nothing else runs;
+#   test: the project's own checks (DLNA, RTP, Snapcast, pairing, command line,
+#      help) must pass, or nothing is built;
 #   1. packages: every package is built TWICE, by two independent jobs on fresh
 #      machines, from different folders, with another time zone, umask and
 #      locale. Gradle checks every download strictly
@@ -25,7 +28,8 @@ name: Release packages
 #      LGPL-3.0: scripts/package-sources.sh);
 #   3. draft: only then the packages of the first build, the source archive and
 #      SHA256SUMS go into a draft release of the tag (a normal release, not a
-#      pre-release). Publish it by hand after reading it.
+#      pre-release). Publish it by hand after reading it: verify-release.yml
+#      then downloads the published files and checks them again.
 #
 # The names of the .AppImage and .AppImage.zsync files are a contract: every
 # AppImage carries the pattern of its .zsync, and looks for it in the latest
@@ -96,6 +100,21 @@ jobs:
             echo "::error::CHANGELOG.md has no section \"## $ver - <YYYY-MM-DD>\""
             exit 1
           fi
+          # The notes of the release: no entry left under "Unreleased", and the date
+          # of the section is that of the tagged commit (one day apart at most,
+          # for the time zones).
+          first="$(grep -m 1 '^## ' CHANGELOG.md)"
+          if [[ "$first" != "## $ver - "* ]]; then
+            echo "::error::The first section of CHANGELOG.md is \"$first\", not $ver: move what is above it into the section of $ver"
+            exit 1
+          fi
+          released="${first##* }"
+          committed="$(git log -1 --format=%cs)"
+          days=$(( ( $(date -u -d "$committed" +%s) - $(date -u -d "$released" +%s) ) / 86400 ))
+          if [ "${days#-}" -gt 1 ]; then
+            echo "::error::CHANGELOG.md dates $ver $released, but the tagged commit is of $committed: set the real date"
+            exit 1
+          fi
           latest="$(sed -n 's/^ *version = "\(.*\)",$/\1/p' src/main/kotlin/Changelog.kt | head -n 1)"
           if [ "$latest" != "$ver" ]; then
             echo "::error::The latest entry of src/main/kotlin/Changelog.kt is $latest, not $ver"
@@ -140,9 +159,38 @@ jobs:
       - name: Validate the Gradle wrapper
         uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
 
+  # A job of its own: the packages are built where no test has run. The packages
+  # check every Gradle download strictly; this job ships nothing.
+  test:
+    name: Run the project's checks
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: JDK ${{ env.TEMURIN_VERSION }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.TEMURIN_VERSION }}
+
+      - name: Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake build-essential
+
+      # The checks that "./gradlew check" runs for this project.
+      - name: Run the checks
+        run: ./gradlew --no-daemon --no-build-cache --no-configuration-cache checkHelpCoverage runSourceChecks checkMacCliInstaller
+
   packages:
     name: Build ${{ matrix.os }}, ${{ matrix.build }}
-    needs: checks
+    needs: [checks, test]
     strategy:
       fail-fast: false
       matrix:
@@ -400,7 +448,7 @@ jobs:
 
   sources:
     name: Pack the Corresponding Source
-    needs: checks
+    needs: [checks, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

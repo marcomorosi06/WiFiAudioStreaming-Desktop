@@ -5,134 +5,7 @@ plain numbers (MAJOR.MINOR.PATCH); the tag is v<version>. Release notes of
 the versions before 2.0.0 are on the GitHub releases page and in the app
 (What's new).
 
-## Unreleased
-
-- Documentation: the README is rewritten: what the app does, the packages, how
-  to start, and links. The details moved to a new page, USER_GUIDE.md, the
-  whole security notice to SECURITY.md and the setup of a Windows build to
-  BUILDING.md.
-- AppImage:
-  - The file is now `WiFi-Audio-Streaming-<version>-<x86_64|aarch64>.AppImage`,
-    without `linux` in the name: scripts that download it by name need the
-    change. The other packages keep their names.
-  - AppImageUpdate and similar tools can update it, downloading only what
-    changed. This starts with the first release after this one: 1.2 and
-    older do not say where to look, so download this version by hand. The
-    program itself does not use this and makes no new connection.
-  - It carries AppStream metadata, so software catalogues can show a
-    description and the project's own screenshots.
-- The server keeps up when the output of the computer changes or goes away
-  (sleep, a monitor turned off, headphones connected). Before, it could stay
-  on an output with nothing playing, or on a capture that had ended, and go on
-  sending silence:
-  - On Windows (contributed by Matt Cribbs) and Linux, "Automatic" follows
-    every change of the default output, also after sleep. The output that is
-    muted while streaming changes with it. A chosen output stays the same. On
-    Linux the sink of the clients' microphone is never followed.
-  - macOS ends the capture when the display sleeps or the screen is locked.
-    The server now waits, without a time limit, and the audio comes back with
-    the display. A capture stopped from the menu bar of macOS, or whose
-    permission was taken away, is not started again: the server stops and
-    says so. An answer of macOS that comes too late can no longer leave a
-    capture running by itself.
-  - On Windows the time spent asleep no longer counts in the 10 seconds a
-    broken capture is tried again for.
-  - On Linux, stopping the server at the moment the capture was being opened
-    again could, in rare cases, crash it or leave the output muted.
-- The computer no longer goes to sleep by itself while it plays a stream
-  (WFAS v3, WFAS v2, RTP or Snapcast), in the window and from `wfas`. The
-  screen can still turn off, and suspending by hand works as before. On
-  Windows the Wi-Fi is also put in its media streaming mode meanwhile, which
-  holds back the background scans that cause short cuts; macOS and Linux
-  allow that only to an administrator, so there it is left alone. It ends
-  with the audio: a client only waiting for a source does not keep the
-  computer awake. It uses what the system has (caffeinate on macOS; the
-  inhibitor of KDE, GNOME or systemd on Linux), with no new library. The
-  protocols are unchanged.
-- DLNA (desktop issue #18), the same in both apps and in `wfas server --dlna`:
-  - "Automatic" now prefers WAV to raw LPCM: the same samples, but some
-    receivers list LPCM and do not play it. A format that a receiver refuses,
-    or that stops before it ever played, gives way to the next one. A format
-    chosen by hand is still the only one tried.
-  - While nothing plays, the receiver gets silence instead of no data, so it
-    switches its input at once and keeps the stream in a pause. The silence
-    replaces the missing audio, so pauses do not add delay.
-  - With several networks or a VPN, the receiver is given the address on the
-    network it shares with this device.
-- WFAS v3 sounds cleaner on the receiving side. Nothing changes on the
-  network: a device with this version plays with one without it.
-  - A lost PCM packet is hidden, by repeating the last period of the sound,
-    instead of making the audio jump ahead with a click. Gaps up to 60 ms are
-    filled; longer ones fade out. A packet that comes late no longer plays
-    out of order.
-  - The small corrections of the playout speed no longer drop or repeat a
-    single sample: that was a faint crackle, for the first 15 to 20 seconds of
-    every connection and all the time on a busy Wi-Fi. The playout now also
-    starts on time, so most of them are not needed.
-  - Concealed audio no longer counts as network jitter, which raised the
-    latency after a loss.
-  - Audio captured at a rate other than that of the stream (Opus always runs
-    at 48 kHz) keeps its treble: a proper resampler replaces the linear one.
-- IPv6-only networks (desktop issue #19), the same in both apps:
-  - The address a device gives itself for 464XLAT (CLAT, 192.0.0.0/29) no
-    longer counts as an IPv4 network, also when WFAS v3
-    picks an interface by itself.
-  - RTP goes to the IPv6 group [ff02::5746] when there is no IPv4, as the
-    WFAS v2 audio already did, and the SDP describes IPv6 addresses.
-  - The QR code of a multicast server names the group really used.
-  - "IP version" in the network settings: automatic, IPv4 only or IPv6
-    only, for WFAS v2, discovery and RTP (net.ipFamily in `wfas config`; -4
-    and -6 win over it for one run).
-  - The list of network interfaces also shows those with IPv6 only.
-  - WFAS_PROTOCOL.md describes the IPv6 group, in use since 1.2. The
-    packets and the protocol version are unchanged.
-  - The microphone sent back to a WFAS v2 multicast server goes to the IPv6
-    group there, and the server now joins the groups on the microphone port:
-    before, it received them only by chance.
-- The stream resumes by itself after the network drops, for instance when a
-  phone hotspot loses the computer (desktop issue #21), the same in both apps:
-  - WFAS v2: the receiving side waits up to 10 minutes instead of
-    disconnecting after 3 seconds, and goes on with the same session, without
-    asking anything. Before, the server also stayed busy with the lost
-    device and refused it when it came back. A sending device that loses
-    its own network waits in the same way. After a loss, a session without
-    a key resumes only on the same network, and the microphone is held until
-    then. With several auto-connect addresses the wait is 30 seconds.
-  - WFAS v2 multicast: the groups are joined again after a drop.
-  - Discovery hears a network that comes up after it started. Before, a list
-    opened while the Wi-Fi was down stayed empty.
-  - WFAS v3 already did this. Now it also finds a server that comes back with
-    another address when it was reached by its address.
-  - After a gap the playback buffer fills again. It could stay empty, with
-    half of the sound missing until the next connection.
-  - The messages and the versions of the protocols are unchanged.
-- The server can capture one output of the computer instead of the default
-  one, on Windows and Linux (desktop issue #32): "Audio to Send" in the
-  window, `wfas server --capture <output>`, or server.captureDevice in
-  `wfas config`. "Automatic" is still the default.
-  - `wfas devices` lists the outputs, `wfas monitor --capture <output>` shows
-    the spectrum of one.
-  - If the chosen output is not connected the server does not start; if it
-    goes away the server stops, with the reason, and `wfas` ends with exit
-    code 4. It never sends another output instead.
-  - With the speakers muted while streaming, the captured output is the one
-    that is muted, and the one restored at the end.
-  - Not on macOS, which always captures the whole system, and not with the
-    legacy engine.
-- **Privacy fix, Linux:** when the output being captured was disconnected
-  (Bluetooth or USB headphones, for instance), PulseAudio could move the
-  recording to the microphone, and the server sent that. The recording now
-  never moves by itself to another device; "Automatic" goes on with the new
-  default output. The same with no `pactl` installed, where the default
-  source, often the microphone, was recorded.
-- A capture that breaks (the sound server restarts, a cable is plugged back)
-  resumes by itself within 10 seconds; after that the server stops and says
-  so. Before, it stayed on without sending anything.
-- When muting silences the capture too, as with virtual outputs on Linux, the
-  output is unmuted after a few seconds, as already happened on Windows. A
-  start that fails no longer leaves the output muted on Windows.
-
-## 2.0.0 - 2026-12-07
+## 2.0.0 - 2026-12-26
 
 2.0.0 because two things stop working as before: a device with WFAS v3 (the
 new default) and one with 1.x do not talk to each other until one of them
@@ -307,6 +180,114 @@ line is not run with a guess: wfas says what it is now and points here.
 - The same key does the same thing everywhere: s is statistics, g is groups,
   p is a pairing code or invite (see the table).
 
+### Choosing what to send, and playing without cuts
+
+- The server can capture one output of the computer instead of the default
+  one, on Windows and Linux (desktop issue #32): "Audio to Send" in the
+  window, `wfas server --capture <output>`, or server.captureDevice in
+  `wfas config`. "Automatic" is still the default.
+  - `wfas devices` lists the outputs, `wfas monitor --capture <output>` shows
+    the spectrum of one.
+  - If the chosen output is not connected the server does not start; if it
+    goes away the server stops, with the reason, and `wfas` ends with exit
+    code 4. It never sends another output instead.
+  - With the speakers muted while streaming, the captured output is the one
+    that is muted, and the one restored at the end.
+  - Not on macOS, which always captures the whole system, and not with the
+    legacy engine.
+- The server keeps up when the output of the computer changes or goes away
+  (sleep, a monitor turned off, headphones connected). Before, it could stay
+  on an output with nothing playing, or on a capture that had ended, and go on
+  sending silence:
+  - On Windows (contributed by Matt Cribbs) and Linux, "Automatic" follows
+    every change of the default output, also after sleep. The output that is
+    muted while streaming changes with it. A chosen output stays the same. On
+    Linux the sink of the clients' microphone is never followed.
+  - macOS ends the capture when the display sleeps or the screen is locked.
+    The server now waits, without a time limit, and the audio comes back with
+    the display. A capture stopped from the menu bar of macOS, or whose
+    permission was taken away, is not started again: the server stops and
+    says so. An answer of macOS that comes too late can no longer leave a
+    capture running by itself.
+  - On Windows the time spent asleep no longer counts in the 10 seconds a
+    broken capture is tried again for.
+  - On Linux, stopping the server at the moment the capture was being opened
+    again could, in rare cases, crash it or leave the output muted.
+- A capture that breaks (the sound server restarts, a cable is plugged back)
+  resumes by itself within 10 seconds; after that the server stops and says
+  so. Before, it stayed on without sending anything.
+- When muting silences the capture too, as with virtual outputs on Linux, the
+  output is unmuted after a few seconds, as already happened on Windows. A
+  start that fails no longer leaves the output muted on Windows.
+- The receiving side of WFAS v3 hides what the network loses:
+  - A lost PCM packet is hidden, by repeating the last period of the sound,
+    instead of making the audio jump ahead with a click. Gaps up to 60 ms are
+    filled; longer ones fade out. A packet that comes late never plays out of
+    order.
+  - The small corrections of the playout speed do not drop or repeat single
+    samples, which would be a faint crackle, and the playout starts on time,
+    so most of them are not needed.
+  - Concealed audio does not count as network jitter, so a loss does not raise
+    the latency.
+  - Audio captured at a rate other than that of the stream (Opus always runs
+    at 48 kHz) keeps its treble, with a proper resampler.
+- The computer no longer goes to sleep by itself while it plays a stream
+  (WFAS v3, WFAS v2, RTP or Snapcast), in the window and from `wfas`. The
+  screen can still turn off, and suspending by hand works as before. On
+  Windows the Wi-Fi is also put in its media streaming mode meanwhile, which
+  holds back the background scans that cause short cuts; macOS and Linux
+  allow that only to an administrator, so there it is left alone. It ends
+  with the audio: a client only waiting for a source does not keep the
+  computer awake. It uses what the system has (caffeinate on macOS; the
+  inhibitor of KDE, GNOME or systemd on Linux), with no new library. The
+  protocols are unchanged.
+
+### Network and other devices
+
+- The stream resumes by itself after the network drops, for instance when a
+  phone hotspot loses the computer (desktop issue #21), the same in both apps:
+  - WFAS v2: the receiving side waits up to 10 minutes instead of
+    disconnecting after 3 seconds, and goes on with the same session, without
+    asking anything. Before, the server also stayed busy with the lost
+    device and refused it when it came back. A sending device that loses
+    its own network waits in the same way. After a loss, a session without
+    a key resumes only on the same network, and the microphone is held until
+    then. With several auto-connect addresses the wait is 30 seconds.
+  - WFAS v2 multicast: the groups are joined again after a drop.
+  - Discovery hears a network that comes up after it started. Before, a list
+    opened while the Wi-Fi was down stayed empty.
+  - WFAS v3 does the same, and also finds a server that comes back with another
+    address when it was reached by its address.
+  - After a gap the playback buffer fills again. It could stay empty, with
+    half of the sound missing until the next connection.
+  - The messages and the versions of the protocols are unchanged.
+- IPv6-only networks (desktop issue #19), the same in both apps:
+  - The address a device gives itself for 464XLAT (CLAT, 192.0.0.0/29) no
+    longer counts as an IPv4 network, also when WFAS v3 picks an interface by
+    itself.
+  - RTP goes to the IPv6 group [ff02::5746] when there is no IPv4, as the
+    WFAS v2 audio already did, and the SDP describes IPv6 addresses.
+  - The QR code of a multicast server names the group really used.
+  - "IP version" in the network settings: automatic, IPv4 only or IPv6
+    only, for WFAS v2, discovery and RTP (net.ipFamily in `wfas config`; -4
+    and -6 win over it for one run).
+  - The list of network interfaces also shows those with IPv6 only.
+  - WFAS_PROTOCOL.md describes the IPv6 group, in use since 1.2. The
+    packets and the protocol version are unchanged.
+  - The microphone sent back to a WFAS v2 multicast server goes to the IPv6
+    group there, and the server now joins the groups on the microphone port:
+    before, it received them only by chance.
+- DLNA (desktop issue #18), the same in both apps and in `wfas server --dlna`:
+  - "Automatic" now prefers WAV to raw LPCM: the same samples, but some
+    receivers list LPCM and do not play it. A format that a receiver refuses,
+    or that stops before it ever played, gives way to the next one. A format
+    chosen by hand is still the only one tried.
+  - While nothing plays, the receiver gets silence instead of no data, so it
+    switches its input at once and keeps the stream in a pause. The silence
+    replaces the missing audio, so pauses do not add delay.
+  - With several networks or a VPN, the receiver is given the address on the
+    network it shares with this device.
+
 ### Audio under heavy games (Linux, Windows, macOS)
 
 - The capture no longer cuts its backlog: under a heavy game (Red Dead
@@ -387,10 +368,35 @@ line is not run with a guess: wfas says what it is now and points here.
   releases, with `SHA256SUMS` and a build provenance attestation.
 - Version numbers: 2.0.0 in the app, the CHANGELOG and the tag (`v2.0.0`);
   the installers carry 6.0.0 (BUILDING.md, "Versions").
-- New `BUILDING.md` and `SECURITY.md`.
+- Before anything is built, the workflow runs the project's own checks (DLNA,
+  RTP, Snapcast, pairing, command line, help), and refuses a tag whose CHANGELOG still has an
+  "Unreleased" section or an old date.
+- New workflow `verify-release.yml`: when a release is published, its files
+  are downloaded again and checked against `SHA256SUMS` and the build
+  provenance attestation.
+- AppImage:
+  - The file is now `WiFi-Audio-Streaming-<version>-<x86_64|aarch64>.AppImage`,
+    without `linux` in the name: scripts that download it by name need the
+    change. The other packages keep their names.
+  - From 2.0.0 on, AppImageUpdate and similar tools can update it,
+    downloading only what changed. 1.2 and older do not say where to look, so
+    download 2.0.0 by hand. The program itself does not use this and makes no
+    new connection.
+  - It carries AppStream metadata, so software catalogues can show a
+    description and the project's own screenshots.
+- New `BUILDING.md` and `SECURITY.md`. The README is rewritten: what the app
+  does, the packages, how to start, and links. The details moved to a new
+  page, `USER_GUIDE.md`, the whole security notice to `SECURITY.md` and the
+  setup of a Windows build to `BUILDING.md`.
 
 ### Fixes
 
+- **Privacy fix, Linux:** when the output being captured was disconnected
+  (Bluetooth or USB headphones, for instance), PulseAudio could move the
+  recording to the microphone, and the server sent that. The recording now
+  never moves by itself to another device; "Automatic" goes on with the new
+  default output. The same with no `pactl` installed, where the default
+  source, often the microphone, was recorded.
 - Privacy: a command line server with microphone routing `mix` also
   captured this computer's first microphone, without it being named. Now it
   is mixed in only when `--mic-input` names it.
@@ -412,6 +418,5 @@ line is not run with a guess: wfas says what it is now and points here.
   ("2" no longer becomes the address 0.0.0.2), and a WFAS v2 link given to
   `wfas pair` each get a message that says what to type instead.
 - `wfas gui server --mic-routing` is used by the window it starts.
-
 - "Close to tray" is now off by default: closing the window quits the app
   unless you turn it on in Settings. A choice you already saved is kept.

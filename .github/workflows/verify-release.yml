@@ -1,0 +1,85 @@
+name: Verify published release
+
+# When a v* release is published, its files are downloaded as a user would and
+# checked again:
+#   - SHA256SUMS lists every file of the release, and each one matches;
+#   - each file, SHA256SUMS included, has the build provenance attestation of
+#     release.yml in this repository: nothing was replaced or added by hand;
+#   - the .AppImage of both architectures come with their .zsync, which the
+#     AppImages already installed look for.
+# release.yml already built every package twice and compared the two builds.
+# A failure here means the release must be taken back to a draft and looked at.
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published v* release to verify"
+        required: true
+
+permissions:
+  contents: read
+  attestations: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  verify:
+    name: Verify the published files
+    # The releases before 2.0.0 have no SHA256SUMS and no attestation.
+    if: startsWith(github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download the published files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir files
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files
+          ls -la files
+
+      - name: Check SHA256SUMS
+        working-directory: files
+        run: |
+          sha256sum --strict -c SHA256SUMS
+          bad=0
+          for f in *; do
+            [ "$f" = SHA256SUMS ] && continue
+            if ! awk -v f="$f" '{ sub(/^[0-9a-f]+ [ *]/, "") } $0 == f { found = 1 } END { exit !found }' SHA256SUMS; then
+              echo "::error::$f is in the release but not in SHA256SUMS"
+              bad=1
+            fi
+          done
+          exit $bad
+
+      - name: Check the AppImages have their .zsync
+        working-directory: files
+        run: |
+          bad=0
+          for arch in x86_64 aarch64; do
+            name="WiFi-Audio-Streaming-${TAG#v}-${arch}.AppImage"
+            for f in "$name" "$name.zsync"; do
+              if [ ! -s "$f" ]; then echo "::error::$f is missing"; bad=1; fi
+            done
+          done
+          exit $bad
+
+      - name: Check the build provenance
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in *; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+          echo "### $TAG: every published file is the one the release workflow built" >> "$GITHUB_STEP_SUMMARY"

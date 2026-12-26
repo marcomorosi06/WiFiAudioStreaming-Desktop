@@ -140,14 +140,14 @@ fun main() {
     eq("heos play delay", DlnaQuirkTable.forDevice("Denon", "AVR-X2800H", "").playDelayMs, 600L)
     eq("sonos rule", DlnaQuirkTable.forDevice("Sonos, Inc.", "One SL", "").preferredOrder.first(), DlnaCodec.MP3)
     eq("unknown device is generic", DlnaQuirkTable.forDevice("Acme", "X1", "").name, "generic")
-    eq("generic prefers lpcm", DlnaQuirkTable.forDevice("Acme", "X1", "").preferredOrder.first(), DlnaCodec.LPCM)
+    eq("generic prefers wav", DlnaQuirkTable.forDevice("Acme", "X1", "").preferredOrder.first(), DlnaCodec.WAV)
 
     println("== negotiation ==")
     val all = setOf(DlnaCodec.LPCM, DlnaCodec.WAV, DlnaCodec.MP3, DlnaCodec.ADTS)
 
     val full = rendererWithSink(sink)
     val autoPick = DlnaNegotiator.negotiate(full, all, DlnaFormatPreference.AUTO, 44100, 2)!!
-    eq("auto picks lpcm when offered", autoPick.codec, DlnaCodec.LPCM)
+    eq("auto picks lpcm when wav is not offered", autoPick.codec, DlnaCodec.LPCM)
     check("marked as negotiated", autoPick.negotiated)
     eq("lpcm mime is rebuilt with our rate", autoPick.mime, "audio/L16;rate=44100;channels=2")
 
@@ -162,14 +162,18 @@ fun main() {
     eq("wav alias matched", wavPick.codec, DlnaCodec.WAV)
     eq("wav mime taken from renderer", wavPick.mime, "audio/x-wav")
 
+    val wavAndLpcm = rendererWithSink("http-get:*:audio/L16;rate=44100;channels=2:DLNA.ORG_PN=LPCM,http-get:*:audio/wav:*")
+    eq("auto picks wav before lpcm when both are offered",
+        DlnaNegotiator.negotiate(wavAndLpcm, all, DlnaFormatPreference.AUTO, 44100, 2)!!.codec, DlnaCodec.WAV)
+
     val emptySink = rendererWithSink("")
     val blindPick = DlnaNegotiator.negotiate(emptySink, all, DlnaFormatPreference.AUTO, 44100, 2)!!
-    eq("blind fallback is lpcm", blindPick.codec, DlnaCodec.LPCM)
+    eq("blind fallback is wav", blindPick.codec, DlnaCodec.WAV)
     check("blind fallback not flagged negotiated", !blindPick.negotiated)
 
     val wildcardSink = rendererWithSink("http-get:*:*:*")
     val wildPick = DlnaNegotiator.negotiate(wildcardSink, all, DlnaFormatPreference.AUTO, 44100, 2)!!
-    eq("wildcard sink uses preferred order", wildPick.codec, DlnaCodec.LPCM)
+    eq("wildcard sink uses preferred order", wildPick.codec, DlnaCodec.WAV)
 
     val forced = DlnaNegotiator.negotiate(full, all, DlnaFormatPreference.MP3, 44100, 2)!!
     eq("manual override honoured", forced.codec, DlnaCodec.MP3)

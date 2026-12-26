@@ -49,8 +49,9 @@ Only the latest release gets fixes.
   `scripts/gradle-verification-metadata.xml`. GitHub Actions are pinned by
   commit.
 - Every package is built twice, independently, and the two builds must agree
-  (`BUILDING.md`, "Releasing"). The release carries `SHA256SUMS` and a build
-  provenance attestation.
+  (`BUILDING.md`, "Releasing"), after the project's own checks have passed. The
+  release carries `SHA256SUMS` and a build provenance attestation; once it is
+  published, its files are downloaded and checked again.
 
 ## Known limits
 
