@@ -43,7 +43,8 @@
 # checksum, the file is checked against it too. Every download is checked
 # against its SHA-256 in scripts/ffmpeg-sources.lock, which also records where
 # it came from and under which name it is kept, so later runs take the same
-# file; a source that changed stops the script. Every download has time limits,
+# file; a place that gives another file is skipped, and if no place gives the
+# recorded one the script stops. Every download has time limits,
 # so a server that does not answer stops the script with an error. --write-lock records the SHA-256 of what it downloads now
 # into that file: run it once (and again when the Presets move), read the file,
 # and commit it.
@@ -252,6 +253,15 @@ fetch() {
             rm -f "$TOP/ffmpeg-sources/$name"
             continue
         fi
+        # A server may answer with something else (a page, an error with status
+        # 200): that place is refused, and the next one is tried.
+        sum="$(sha256sum "$TOP/ffmpeg-sources/$name" | cut -d ' ' -f 1)"
+        if [[ -n "${EXPECTED[$file]:-}" && "$sum" != "${EXPECTED[$file]}" ]]; then
+            echo "    $alt gave a file that is not the one in scripts/ffmpeg-sources.lock" \
+                "(SHA-256 $sum, $(wc -c < "$TOP/ffmpeg-sources/$name") bytes)" >&2
+            rm -f "$TOP/ffmpeg-sources/$name"
+            continue
+        fi
         if [[ "$sums" != "-" ]]; then
             # The project's own checksum: a second check, besides the lock.
             "${CURL[@]}" -o "$WORK/published.sha256" -- "$sums" || die "cannot download $sums"
@@ -278,7 +288,7 @@ NEW_LOCK="$WORK/lock"
 SUBSTITUTED=()
 while read -r url file; do
     info "$file"
-    got_url_name="$(fetch "$url" "$file")" || die "cannot download $file (from $url or any official alternative)"
+    got_url_name="$(fetch "$url" "$file")" || die "cannot get $file (from $url or any official alternative), or its source changed"
     read -r got_url got_name <<< "$got_url_name"
     got="$(sha256sum "$TOP/ffmpeg-sources/$got_name" | cut -d ' ' -f 1)"
     if [[ -n "${EXPECTED[$file]:-}" ]]; then
