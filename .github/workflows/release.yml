@@ -259,7 +259,7 @@ jobs:
           # rpmbuild: dates and build host from SOURCE_DATE_EPOCH, not from now.
           {
             echo '%use_source_date_epoch_as_buildtime 1'
-            echo '%clamp_mtime_to_source_epoch 1'
+            echo '%clamp_mtime_to_source_date_epoch 1'
             echo '%source_date_epoch_from_changelog 0'
             echo '%_buildhost reproducible'
           } > "$HOME/.rpmmacros"
@@ -408,7 +408,8 @@ jobs:
               echo "same: $m ($(wc -l < "$a/$m") files)"
             else
               echo "::error::${{ matrix.os }}: $m differs between the two builds"
-              diff "$a/$m" "$b/$m" | head -n 50 || true
+              # Sorted by path: the two hashes of a file next to each other.
+              diff "$a/$m" "$b/$m" | grep '^[<>]' | sort -s -k3 | head -n 300 || true
               bad=1
             fi
           done

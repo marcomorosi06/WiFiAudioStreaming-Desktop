@@ -372,6 +372,9 @@ compose.desktop {
 
             packageName = "WiFi Audio Streaming"
             packageVersion = appVersion
+            // Without it jpackage writes the year of the day of the build, which
+            // near the new year depends on the time zone and the language.
+            copyright = "Copyright (c) 2026 Marco Morosi"
 
             modules(
                 "java.desktop",
@@ -1066,4 +1069,53 @@ tasks.matching {
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
+    // Readable by everyone and writable by the owner, whatever the umask is.
+    dirPermissions { unix("rwxr-xr-x") }
+    eachFile {
+        val executable = permissions.user.execute
+        permissions { unix(if (executable) "rwxr-xr-x" else "rw-r--r--") }
+    }
+}
+
+// The Compose plugin writes some jars again before it calls jpackage (Skiko's
+// everywhere, without its native library; every jar on macOS, to sign the
+// native libraries inside), and gives each entry the time of the build. It also
+// puts a hash of the jar in its name, so the .cfg changed too. Here the names
+// stay the plain ones, and those jars get a fixed time. The plugin has no step
+// between the two: it reads appResourcesDir after the jars are in place and
+// before jpackage, so that is where it is done.
+fun fixJarTimes(jar: File) {
+    val fixed = File(jar.path + ".fixed")
+    ZipFile(jar).use { zin ->
+        ZipOutputStream(fixed.outputStream().buffered()).use { zout ->
+            for (e in zin.entries()) {
+                val n = ZipEntry(e.name)
+                // A local time, so no time zone gets into the jar.
+                n.setTimeLocal(LocalDateTime.of(1980, 2, 1, 0, 0))
+                zout.putNextEntry(n)
+                if (!e.isDirectory) zin.getInputStream(e).use { it.copyTo(zout) }
+                zout.closeEntry()
+            }
+        }
+    }
+    fixed.copyTo(jar, overwrite = true)
+    fixed.delete()
+}
+
+gradle.taskGraph.whenReady {
+    allTasks.filterIsInstance<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().forEach { task ->
+        // Not set for the .dmg, which is made from the program folder.
+        val resources = task.appResourcesDir.orNull ?: return@forEach
+        task.mangleJarFilesNames.set(false)
+        val libs = layout.buildDirectory.dir("compose/tmp/${task.name}/libs").get().asFile
+        task.appResourcesDir.set(provider {
+            // Without the hash, two jars of the same name would become one.
+            val twice = task.files.files.groupBy { it.name }.filterValues { it.size > 1 }.keys
+            if (twice.isNotEmpty()) throw GradleException("Two jars of the same name in the packages: $twice")
+            libs.listFiles().orEmpty()
+                .filter { it.name.endsWith(".jar") && (isMac || it.name.startsWith("skiko-awt-runtime-")) }
+                .forEach { fixJarTimes(it) }
+            resources
+        })
+    }
 }

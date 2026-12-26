@@ -132,10 +132,13 @@ same names, and the catalogues follow. Do not rename the `.AppImage` or leave
 out the `.AppImage.zsync` when publishing: the AppImages already installed look
 for that name in the latest release.
 
-What makes the builds reproducible: jars and archives without file times and
-in a fixed order; `SOURCE_DATE_EPOCH` from the date of the tagged commit (the
+What makes the builds reproducible: jars and archives without file times, in
+a fixed order and with fixed permissions; the jars the Compose plugin writes
+again get a fixed time and keep their plain names (`fixJarTimes` in
+`build.gradle.kts`); a fixed copyright line, where jpackage would write the
+year of the day; `SOURCE_DATE_EPOCH` from the date of the tagged commit (the
 .deb, and the man page year); the rpm macros `%use_source_date_epoch_as_buildtime`,
-`%clamp_mtime_to_source_epoch` and `%_buildhost`; native code compiled with
+`%clamp_mtime_to_source_date_epoch` and `%_buildhost`; native code compiled with
 `-ffile-prefix-map=<sources>=/src` and `<build>=/build`, Windows DLLs linked
 with `-Wl,--no-insert-timestamp`, `ZERO_AR_DATE=1` on macOS; the pinned
 Temurin, appimagetool and AppImage runtime.
