@@ -574,8 +574,8 @@ actually running, i.e. when encryption is enabled.
 An equivalent HTTPS App Link form carries the same fields **in the fragment**:
 
 ```
-https://www.marcomorosi.eu/wifi-audio-streaming/pair#<same fields>
-https://www.marcomorosi.eu/it/wifi-audio-streaming/pair#<same fields>
+https://www.marcomorosi.eu/wifi-audio-streaming/pair/#<same fields>
+https://www.marcomorosi.eu/it/wifi-audio-streaming/pair/#<same fields>
 ```
 
 This is the form the QR encodes, so that a scanner without the app lands on a page that

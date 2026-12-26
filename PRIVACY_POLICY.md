@@ -107,7 +107,7 @@ tethering link), and only while you use the related feature.
   `updates.dorkbox.com` over plain HTTP. The app switches it off at startup.
 - **Links you open**: release pages, the project site and the donation page
   open in your browser only when you click them.
-- **Pairing links** (`https://www.marcomorosi.eu/wifi-audio-streaming/pair#...`):
+- **Pairing links** (`https://www.marcomorosi.eu/wifi-audio-streaming/pair/#...`):
   the pairing data, key included, is in the part after `#`, which a browser
   never sends to the server.
 
