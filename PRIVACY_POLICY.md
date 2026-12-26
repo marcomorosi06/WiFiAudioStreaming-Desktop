@@ -80,11 +80,19 @@ tethering link), and only while you use the related feature.
   shows which microphone it uses; on the command line only when
   `--mic-input` names one.
 - **Snapcast and DLNA**: when enabled, the app announces the Snapcast service
-  with the host name (mDNS) and searches for DLNA renderers (SSDP). As a
+  with the host name (mDNS) and searches for DLNA renderers (SSDP). The
+  Snapcast server shows its status to whoever asks on the control port: this
+  computer's name, MAC and IP address, system and processor type, and the same
+  for each device that connected to it, as Snapcast servers do. As a
   Snapcast client it identifies itself to the server with a network adapter's
   hardware (MAC) address, as the reference `snapclient` does, so that the
   server remembers its volume and latency; it also tells it the host name, the
-  operating system and the processor type.
+  operating system and the processor type. With **Random address for Snapcast**
+  on (off by default), a random address made once takes the place of this
+  computer's MAC address, both as a server and as a client. It changes only
+  what is told to Snapcast: the host name is still sent, devices on the same
+  network can still see the MAC address the computer uses there, and what a
+  server saved before stays on that server.
 - **Webcam**: used only when you choose to scan a pairing QR code with it.
   Frames are decoded on this computer and never saved or sent, and the webcam
   is released when the scan ends.
@@ -163,6 +171,10 @@ The app makes no other connection to the internet.
   of this computer, its identifier (often its MAC address), name, IP address,
   system, volume, latency and group, so that they are there the next time. It
   stays until you delete the file; resetting the settings does not remove it.
+- **Random address for Snapcast** (`snapcast-address`, in the local state
+  folder of the WFAS v3 keys above), only if you turned the option on: a random
+  number, not derived from this computer. It is kept when you turn the option
+  off, and deleted when you reset all settings.
 - **RTP descriptor**: while a command line server runs with RTP, `stream.sdp`
   in the temp folder, describing the stream (address, port, format). It is
   deleted when that server stops. Listening to an RTP stream uses a temporary

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Speaker
@@ -75,6 +76,15 @@ fun SnapcastSettingsSection(
         onCheckedChange = { enabled ->
             onAppSettingsChange(appSettings.copy(snapcastEnabled = enabled))
         }
+    )
+
+    // Always shown: it is also for listening to a Snapcast server, which needs no switch.
+    SwitchSetting(
+        title = stringResource("snapcast_random_mac_title"),
+        description = stringResource("snapcast_random_mac_desc"),
+        icon = Icons.Outlined.Fingerprint,
+        checked = appSettings.snapcastRandomMac,
+        onCheckedChange = { onAppSettingsChange(appSettings.copy(snapcastRandomMac = it)) }
     )
 
     AnimatedVisibility(appSettings.snapcastEnabled) {

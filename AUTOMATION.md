@@ -69,7 +69,7 @@ Check the exit code first, then read the output.
 
 ### 2.3 Settings
 
-Every run uses the saved settings, the same file as the desktop app (`wfas config path` shows where it is); an option on the command line wins for that run. A script that must behave the same on every machine adds `--no-config`: the settings take their defaults for that run, and nothing is written to the file. Pairings and keys of WFAS v3 are not settings and are always used; which server was played last is a setting, so `wfas client last` needs the saved settings.
+Every run uses the saved settings, the same file as the desktop app (`wfas config path` shows where it is); an option on the command line wins for that run. A script that must behave the same on every machine adds `--no-config`: the settings take their defaults for that run, and nothing is written to the file. Pairings and keys of WFAS v3 are not settings and are always used; which server was played last is a setting, so `wfas client last` needs the saved settings. So is the random address for Snapcast (`app.snapcastRandomMac`): with `--no-config` Snapcast gets the MAC address of the computer, unless `wfas snapcast listen` has an `--id`.
 
 ### 2.4 Secrets
 

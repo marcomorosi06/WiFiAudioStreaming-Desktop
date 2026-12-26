@@ -68,6 +68,9 @@ object ConfigPaths {
 
     fun configFile(): File = overrideConfigFile ?: File(defaultConfigDir(), CONFIG_FILE_NAME)
 
+    /** [stateDir], or the folder of the settings file when --config names one. */
+    fun localStateDir(): File = if (overrideConfigFile != null) configDir() else stateDir()
+
     fun configDir(): File = configFile().parentFile ?: defaultConfigDir()
 
     fun tmpDir(): File = File(System.getProperty("java.io.tmpdir", "."))

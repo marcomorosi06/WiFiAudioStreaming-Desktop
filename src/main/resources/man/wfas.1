@@ -750,10 +750,10 @@ Default: the computer's name.
 .B \-\-id <id>
 listen, mixer: the client identifier.
 .br
-Default: this computer's MAC address.
+Default: this computer's MAC address, or a random one.
 .RS
 .PP
-The server remembers volume, offset and group by identifier.
+The server remembers volume, offset and group by identifier. To tell Snapcast a random address, kept from then on, run 'wfas config set app.snapcastRandomMac on': 'wfas server \-\-snapcast' shows it too, in place of the MAC address. The computer's name is still sent (\-\-name).
 .RE
 .TP
 .B \-\-offset <ms>

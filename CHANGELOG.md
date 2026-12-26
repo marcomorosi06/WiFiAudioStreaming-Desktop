@@ -287,6 +287,12 @@ line is not run with a guess: wfas says what it is now and points here.
     replaces the missing audio, so pauses do not add delay.
   - With several networks or a VPN, the receiver is given the address on the
     network it shares with this device.
+- Random address for Snapcast (Settings, `app.snapcastRandomMac`, off by
+  default): Snapcast servers and clients are told a random address, made once
+  and kept, instead of the MAC address of this computer, which they save and
+  show to whoever asks. Other devices see the computer as a new one, so its
+  volume and name are to be set again; the network itself still uses the MAC
+  address. Resetting all settings forgets it.
 
 ### Audio under heavy games (Linux, Windows, macOS)
 

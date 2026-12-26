@@ -220,6 +220,7 @@ fun main() {
     protocolStatusChecks()
     wfasPairingUriChecks()
     snapcastProtocolChecks()
+    snapcastIdentityChecks()
     controlChannelChecks()
     rtpSdpChecks()
     rtpReceiverChecks()

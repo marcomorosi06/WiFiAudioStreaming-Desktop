@@ -941,9 +941,12 @@ object CliHelpModel {
                     HelpEntry(
                         syntax = "--id <id>",
                         brief = "listen, mixer: the client identifier.",
-                        default = "this computer's MAC address",
+                        default = "this computer's MAC address, or a random one",
                         tokens = listOf("--id"),
-                        detail = "The server remembers volume, offset and group by identifier."
+                        detail = "The server remembers volume, offset and group by identifier. To tell " +
+                                "Snapcast a random address, kept from then on, run 'wfas config set " +
+                                "app.snapcastRandomMac on': 'wfas server --snapcast' shows it too, in " +
+                                "place of the MAC address. The computer's name is still sent (--name)."
                     ),
                     HelpEntry(syntax = "--offset <ms>", brief = "listen, mixer: this client's offset, -2000 to 2000.", tokens = listOf("--offset")),
                     HelpEntry(

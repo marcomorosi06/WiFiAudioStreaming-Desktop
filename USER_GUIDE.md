@@ -129,6 +129,13 @@ Sends the stream to AV receivers, soundbars and smart TVs, with nothing to insta
 
 Turns the computer into a Snapcast server: every client plays the same instant. Raspberry Pi, ESP32, Home Assistant and the Snapcast apps can join. The app can also join a Snapcast server that already exists.
 
+Snapcast tells devices apart by their MAC address: servers keep it, and show it to whoever asks. With **Random address for Snapcast** (Settings, under the Snapcast server; off by default) the app gives a random address instead, both as a server and as a listener. On the command line: `wfas config set app.snapcastRandomMac on`.
+
+- The address is made once and kept, so volume, offset and group are remembered. Other devices see this computer as a new one the first time: set its volume, name and group again.
+- It changes only what is told to Snapcast. The computer's name is still sent, and on the network the computer keeps using its real MAC address, which devices on the same network can see.
+- What a server already saved about this computer stays on that server.
+- Resetting all settings forgets the random address: the next one is different.
+
 ## Older devices (WFAS v2)
 
 WFAS v2 is the previous protocol, off by default. Turn it on only for devices that cannot be updated; one of the two is on at a time.

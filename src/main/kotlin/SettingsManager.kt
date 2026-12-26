@@ -51,6 +51,8 @@ data class AppSettings(
     val snapcastChunkMs: Int = SnapcastDefaults.CHUNK_MS,
     val snapcastBufferMs: Int = SnapcastDefaults.BUFFER_MS,
     val snapcastStreamName: String = SnapcastDefaults.STREAM_NAME,
+    /** Tell Snapcast a random address, not this computer's MAC (SnapcastIdentity): as a server and as a client. */
+    val snapcastRandomMac: Boolean = false,
     val networkInterface: String = "Auto",
     /** One of [NetAddr.Family.KEYS]. */
     val ipFamily: String = NetAddr.Family.AUTO.key,
@@ -216,7 +218,8 @@ fun AppSettings.toSnapcastConfig(): SnapcastServerConfig = SnapcastServerConfig(
     codec = SnapcastCodecs.normalize(snapcastCodec),
     chunkMs = if (snapcastChunkMs in SnapcastDefaults.CHUNK_CHOICES) snapcastChunkMs else SnapcastDefaults.CHUNK_MS,
     bufferMs = snapcastBufferMs.coerceIn(SnapcastDefaults.MIN_BUFFER_MS, SnapcastDefaults.MAX_BUFFER_MS),
-    streamName = snapcastStreamName.ifBlank { SnapcastDefaults.STREAM_NAME }
+    streamName = snapcastStreamName.ifBlank { SnapcastDefaults.STREAM_NAME },
+    randomMac = snapcastRandomMac
 )
 
 fun AppSettings.toDlnaConfig(): DlnaServerConfig = DlnaServerConfig(

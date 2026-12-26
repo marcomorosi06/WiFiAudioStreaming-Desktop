@@ -1543,7 +1543,7 @@ private suspend fun runCliSnapcast(args: CliArgs, settings: AllSettings) {
         kotlin.system.exitProcess(ExitCode.RESOURCE_ERROR)
     }
 
-    val clientId = args.snapClientId ?: NetworkHandler_v1.localClientId()
+    val clientId = args.snapClientId ?: NetworkHandler_v1.localClientId(settings.app.snapcastRandomMac)
     val clientName = args.snapClientName
         ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("WFAS")
 

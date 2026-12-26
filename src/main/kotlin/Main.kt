@@ -671,7 +671,7 @@ object NetworkHandler_v1 {
      * regolazioni dell'utente andrebbero perse. Si usa il MAC della prima
      * interfaccia vera, con ripiego stabile sul nome host.
      */
-    fun localClientId(): String = runCatching {
+    fun localClientId(randomMac: Boolean): String = if (randomMac) SnapcastIdentity.get() else runCatching {
         java.net.NetworkInterface.getNetworkInterfaces().toList()
             .filter { !it.isLoopback && it.isUp }
             .mapNotNull { it.hardwareAddress }
@@ -5768,7 +5768,8 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val snapSaved = remember(appSettings.snapcastServers) {
         appSettings.snapcastServers.mapNotNull { SnapcastServerRef.deserialize(it) }
     }
-    val snapSelfId = remember { NetworkHandler_v1.localClientId() }
+    // Taken again at every connection: the setting may have changed since.
+    var snapSelfId by remember { mutableStateOf(NetworkHandler_v1.localClientId(appSettings.snapcastRandomMac)) }
 
     // La ricerca ha senso solo mentre si guarda la lista dei dispositivi.
     LaunchedEffect(isServer, isStreaming) {
@@ -5838,6 +5839,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
 
     fun connectSnapcast(server: SnapcastServerRef) {
         stopSnapcast()
+        snapSelfId = NetworkHandler_v1.localClientId(appSettings.snapcastRandomMac)
         snapServer = server
         snapHost = server.host
         snapStreamPort = server.streamPort

@@ -39,7 +39,9 @@ data class SnapcastServerConfig(
     val bufferMs: Int = SnapcastDefaults.BUFFER_MS,
     val streamName: String = SnapcastDefaults.STREAM_NAME,
     val flacCompression: Int = SnapcastDefaults.FLAC_COMPRESSION,
-    val opusBitrate: Int = SnapcastDefaults.OPUS_BITRATE
+    val opusBitrate: Int = SnapcastDefaults.OPUS_BITRATE,
+    /** Show the random address of SnapcastIdentity in the status, not the MAC address. */
+    val randomMac: Boolean = false
 )
 
 object SnapcastDefaults {
@@ -142,7 +144,7 @@ class SnapcastSessionManager(
 
         val host = SnapcastHostInfo(
             name = hostName,
-            mac = localMacAddress(),
+            mac = if (config.randomMac) SnapcastIdentity.get() else localMacAddress(),
             os = ConfigPaths.osLabel,
             arch = System.getProperty("os.arch", "unknown"),
             ip = localAddressProvider() ?: ""
