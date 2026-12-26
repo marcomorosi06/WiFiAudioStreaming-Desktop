@@ -41,7 +41,7 @@ line is not run with a guess: wfas says what it is now and points here.
 | `--protocol` | `wfas v2 reference` |
 | `--licenses`, `--license`, `--credits` | `wfas licenses` |
 | `--check-update` | `wfas update` |
-| `--auto-check-update on\|off` | `wfas config set app.autoCheckUpdate on\|off` |
+| `--auto-check-update on\|off` | `wfas config set app.autoUpdateCheckEnabled on\|off` |
 | `-v` | `-V`, `--version` |
 | `--help [topic]` (interactive browser, numbers, prefixes) | `wfas help [topic\|all]`, plain text; `--help` after a command |
 | `--from-config` | gone: every run uses the saved settings; `--no-config` ignores them |

@@ -149,7 +149,7 @@ private val CLI_2_0_CHANGES: List<Pair<String, String>> = listOf(
     "--protocol" to "wfas v2 reference",
     "--licenses, --license, --credits" to "wfas licenses",
     "--check-update" to "wfas update",
-    "--auto-check-update on|off" to "wfas config set app.autoCheckUpdate on|off",
+    "--auto-check-update on|off" to "wfas config set app.autoUpdateCheckEnabled on|off",
     "-v" to "-V, --version",
     "--help [topic] (interactive)" to "wfas help [topic|all]; --help after a command",
     "--from-config" to "gone: the saved settings are always used; --no-config ignores them",

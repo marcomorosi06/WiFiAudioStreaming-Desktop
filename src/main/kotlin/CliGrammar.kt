@@ -1163,7 +1163,7 @@ internal object CliMigration {
         "--viz" -> "'--viz' goes after a command now: 'wfas server --viz', 'wfas client --viz', or 'wfas monitor' for the system audio alone."
         "--check-update", "--check-updates" -> "'$tok' is now the command 'wfas update'."
         "--auto-check-update", "--auto-check-updates" ->
-            "'$tok' is gone: use 'wfas config set app.autoCheckUpdate on' (or off)."
+            "'$tok' is gone: use 'wfas config set app.autoUpdateCheckEnabled on' (or off)."
         "-v" -> "'-v' is now '-V' (or --version)."
         "--protocol" -> "'--protocol' is now 'wfas v2 reference' (the WFAS v3 specification is linked from 'wfas help pairing')."
         "--licenses", "--license", "--credits" -> "'$tok' is now the command 'wfas licenses'."

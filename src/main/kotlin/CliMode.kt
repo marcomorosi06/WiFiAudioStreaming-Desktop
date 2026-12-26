@@ -381,7 +381,7 @@ private fun maybeNotifyUpdate(args: CliArgs) {
     val r = UpdateChecker.check(timeoutMs = 2500)
     if (r is UpdateChecker.Result.Available) {
         println(yellow("→ ") + "Update available: v${r.latest} (you have v${r.current})  ${dim(r.url)}")
-        println(dim("  Disable this with: wfas config set app.autoCheckUpdate off"))
+        println(dim("  Disable this with: wfas config set app.autoUpdateCheckEnabled off"))
     }
 }
 

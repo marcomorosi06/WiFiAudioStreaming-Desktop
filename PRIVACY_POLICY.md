@@ -105,7 +105,7 @@ tethering link), and only while you use the related feature.
 ## 3. What goes to the internet
 
 - **Update check**: on start (on by default; you can turn it off on the
-  welcome screen, in Settings, or with `wfas config set app.autoCheckUpdate off`) and on
+  welcome screen, in Settings, or with `wfas config set app.autoUpdateCheckEnabled off`) and on
   request, the app sends one HTTPS request to `api.github.com` for the latest
   release tag of this app. GitHub receives your IP address and the user agent
   `WFAS-UpdateChecker`, as for any web request; no identifier or other data is

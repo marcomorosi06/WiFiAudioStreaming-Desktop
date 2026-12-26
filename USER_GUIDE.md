@@ -66,7 +66,7 @@ A device that listens can send its microphone back. On the server, **Incoming mi
 
 The app can start hidden in the tray, start with the computer and keep running when you close the window.
 
-It checks GitHub for a new version when it starts. The check is one request to `api.github.com`; turn it off in the settings or with `wfas config set app.autoCheckUpdate off`. From the first release after 1.2, the AppImage can also be updated in place with [AppImageUpdate](https://github.com/AppImage/AppImageUpdate).
+It checks GitHub for a new version when it starts. The check is one request to `api.github.com`; turn it off in the settings or with `wfas config set app.autoUpdateCheckEnabled off`. From the first release after 1.2, the AppImage can also be updated in place with [AppImageUpdate](https://github.com/AppImage/AppImageUpdate).
 
 ## USB cable
 

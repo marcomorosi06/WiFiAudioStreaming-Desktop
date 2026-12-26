@@ -930,7 +930,7 @@ A device normally appears only if it answers a format probe, which fails while a
 Look for a newer release on GitHub.
 .RS
 .PP
-The check at every start is app.autoCheckUpdate: 'wfas config set app.autoCheckUpdate off' turns it off.
+The check at every start is app.autoUpdateCheckEnabled: 'wfas config set app.autoUpdateCheckEnabled off' turns it off.
 .RE
 .TP
 .B licenses
@@ -1341,7 +1341,7 @@ A health check for monitoring.
 .B wfas config set audio.sampleRate 44100
 A setting for both app and command line.
 .TP
-.B wfas config set app.autoCheckUpdate off
+.B wfas config set app.autoUpdateCheckEnabled off
 No update check at start.
 .TP
 .B wfas config export backup.json

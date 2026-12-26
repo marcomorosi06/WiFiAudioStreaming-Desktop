@@ -1179,8 +1179,8 @@ object CliHelpModel {
                         syntax = "update",
                         brief = "Look for a newer release on GitHub.",
                         tokens = listOf("update"),
-                        detail = "The check at every start is app.autoCheckUpdate: " +
-                                "'wfas config set app.autoCheckUpdate off' turns it off."
+                        detail = "The check at every start is app.autoUpdateCheckEnabled: " +
+                                "'wfas config set app.autoUpdateCheckEnabled off' turns it off."
                     ),
                     HelpEntry(syntax = "licenses", brief = "The third-party licences, and which part each one covers.", tokens = listOf("licenses")),
                     HelpEntry(
@@ -1321,7 +1321,7 @@ object CliHelpModel {
         ),
         examples = listOf(
             "wfas config set audio.sampleRate 44100"   to "a setting for both app and command line",
-            "wfas config set app.autoCheckUpdate off"  to "no update check at start",
+            "wfas config set app.autoUpdateCheckEnabled off"  to "no update check at start",
             "wfas config export backup.json"           to "a copy of the settings",
             "wfas config reset --yes"                  to "the defaults, without a question",
             "wfas firewall allow"                      to "let the paired devices in"
