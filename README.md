@@ -15,9 +15,6 @@
 
 </div>
 
-> [!NOTE]
-> These pages describe version 2.0, which is still in development and brings WFAS v3. The releases you can download today still use WFAS v2.
-
 > [!WARNING]
 > **The encryption of WFAS v3 is experimental: treat it as NOT SECURE.** It has not been reviewed by any independent expert. Use the app on a network you trust or over the USB cable, never on public or shared networks. Read the full [security notice](SECURITY.md#read-this-first).
 
