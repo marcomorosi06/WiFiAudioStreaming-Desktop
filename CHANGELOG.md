@@ -12,6 +12,13 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
   This is the fix of a stutter of the Android app (Android issue #14), in the
   code the two apps share; this app reads its capture in short blocks and did
   not show it. The protocols are unchanged.
+- `wfas control stop` ends `wfas server` and `wfas client --v2` too, with exit
+  code 0, as their help says. Before, the audio stopped but the program stayed
+  open, and the next WFAS v3 server or client could not start until it was
+  closed by hand.
+- WFAS v3 looks for devices also on a network whose address has no broadcast
+  address set (some containers and manual Linux setups). Before, the pairing
+  and the search for servers sent only to this computer there.
 
 ## 2.0.0 - 2026-12-26
 

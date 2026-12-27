@@ -44,6 +44,9 @@ object ExitCode {
  */
 object ExternalReceiver {
 
+    /** Ends the 'wfas server' or 'wfas client' of this process: 'wfas control stop' stops the program too. */
+    @Volatile var onSessionStop: (() -> Unit)? = null
+
     /** "rtp", "snapcast", oppure vuoto quando non si sta ricevendo. */
     @Volatile var kind: String = ""
     @Volatile var detail: String = ""
@@ -738,6 +741,7 @@ private suspend fun runCliServer(rawArgs: CliArgs, settings: AllSettings) {
     else null
 
     val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+    ExternalReceiver.onSessionStop = { if (!done.isCompleted) done.complete(Unit) }
     // Set when there is no audio to send any more: the program ends with an error.
     var captureEnded: String? = null
 
@@ -966,6 +970,7 @@ private suspend fun runCliClient(args: CliArgs, settings: AllSettings) {
     val connected = kotlinx.coroutines.CompletableDeferred<Unit>()
     var userStopped = false
     var cliExitCode = ExitCode.OK
+    ExternalReceiver.onSessionStop = { userStopped = true; if (!done.isCompleted) done.complete(Unit) }
     val keySlot = java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.CompletableDeferred<String?>?>(null)
 
     if (viz != null) {

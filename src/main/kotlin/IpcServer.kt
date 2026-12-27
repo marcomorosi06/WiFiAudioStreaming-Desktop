@@ -263,6 +263,7 @@ object IpcServer {
             is ControlCommand.Stop -> {
                 runBlocking { NetworkHandler_v1.stopCurrentStream() }
                 ExternalReceiver.onStop?.invoke()
+                ExternalReceiver.onSessionStop?.invoke()
                 buildResponse("ok", mapOf("stopped" to true))
             }
             is ControlCommand.Status -> {

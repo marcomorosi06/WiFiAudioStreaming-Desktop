@@ -1422,10 +1422,11 @@ class Wfas3Engine(
         /**
          * The IPv4 broadcast addresses of [n]: those the system reports, or
          * computed from [prefixes] where it reports none (some systems do so
-         * for USB tethering adapters).
+         * for USB tethering adapters) or 0.0.0.0 (Linux, for an address set
+         * without a broadcast one), which would send only to this device.
          */
         internal fun broadcastsOf4(n: NetworkInterface, prefixes: List<Pair<ByteArray, Int>>): List<InetAddress> {
-            val given = try { n.interfaceAddresses.mapNotNull { it.broadcast }.filter { it is Inet4Address } } catch (_: Exception) { emptyList() }
+            val given = try { n.interfaceAddresses.mapNotNull { it.broadcast }.filter { it is Inet4Address && !it.isAnyLocalAddress } } catch (_: Exception) { emptyList() }
             if (given.isNotEmpty()) return given.distinct()
             return prefixes.mapNotNull { (p, len) -> directedBroadcast(p, len) }.distinct()
         }
@@ -1440,7 +1441,10 @@ class Wfas3Engine(
 
         /** The directed broadcast addresses of an interface (IPv4). */
         fun broadcastsOf(n: NetworkInterface?): List<InetAddress> = try {
-            n?.interfaceAddresses?.mapNotNull { it.broadcast }?.distinct() ?: emptyList()
+            n?.interfaceAddresses?.mapNotNull { ia ->
+                // 0.0.0.0: see broadcastsOf4.
+                if (ia.broadcast?.isAnyLocalAddress == true) directedBroadcast(ia.address.address, ia.networkPrefixLength.toInt()) else ia.broadcast
+            }?.distinct() ?: emptyList()
         } catch (_: Exception) { emptyList() }
     }
 }
