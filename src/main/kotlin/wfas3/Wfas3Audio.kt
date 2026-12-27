@@ -147,7 +147,7 @@ class Wfas3CaptureClock(private val rate: Int) {
     /** The time of the sample after the last one stamped, 0 before the first. */
     val next: Long get() = nextUs
 
-    /** Silence was put in up to [us] (see Wfas3Server.pace). */
+    /** The next sample is that of [us]: silence was put in, or its end was reached (see [Wfas3Cadence]). */
     fun advanceTo(us: Long) { nextUs = us; lateSinceUs = 0L }
 
     companion object {
@@ -155,6 +155,83 @@ class Wfas3CaptureClock(private val rate: Int) {
         const val DRIFT_GAIN = 16
         const val PERSIST_US = 250_000L
         const val JUMP_US = 300_000L
+    }
+}
+
+/**
+ * The captured blocks and the silence that stands for them while the capture
+ * gives nothing, on one line of time that never goes back.
+ *
+ * A block reaches the app all at once, when its last sample is taken: just
+ * before that the capture looks as silent as a system that plays nothing.
+ * Silence is therefore put in only up to [holdUs] ago, the longest block seen,
+ * where no block can begin any more. The first block after it starts exactly
+ * where the silence ends, so a packet never holds audio of two moments, and
+ * audio is never sent for a time already sent as silence, which every receiver
+ * would have to drop.
+ *
+ * [out] takes samples per channel at [rate], with the time of the first one.
+ * Not thread safe: the caller holds one lock around [feed] and [pace].
+ */
+class Wfas3Cadence(
+    private val rate: Int,
+    private val out: (pcm: ShortArray, off: Int, frames: Int, channels: Int, captureUs: Long) -> Unit,
+) {
+    private val clock = Wfas3CaptureClock(rate)
+    private var holdUs = MIN_HOLD_US
+    private var filling = false
+    private var channels = 2
+    private var silence = ShortArray(0)
+
+    private fun us(frames: Int) = frames * 1_000_000L / rate
+
+    /** A captured block: [captureUs] is the measured time of its first sample. */
+    fun feed(pcm: ShortArray, off: Int, frames: Int, channels: Int, captureUs: Long) {
+        if (frames <= 0) return
+        this.channels = channels
+        holdUs = maxOf(holdUs, minOf(us(frames), MAX_HOLD_US))
+        var skip = 0
+        if (filling) {
+            val gapUs = captureUs - clock.next
+            if (gapUs > 0L) {
+                fill(minOf(gapUs, MAX_FILL_US))
+                clock.advanceTo(captureUs)
+            } else {
+                // Its start was already sent as silence: longer blocks than those seen so far.
+                skip = minOf(frames, (-gapUs * rate / 1_000_000L).toInt())
+                holdUs = minOf(holdUs + us(skip), MAX_HOLD_US)
+                if (skip == frames) return
+            }
+            filling = false
+        }
+        val n = frames - skip
+        out(pcm, off + skip * channels, n, channels, clock.stamp(captureUs + us(skip), n))
+    }
+
+    /** Nothing may have been captured for a while: silence up to [holdUs] before [nowUs], if it is due. */
+    fun pace(nowUs: Long) {
+        if (clock.next == 0L) { clock.advanceTo(nowUs); filling = true; return }
+        val behind = nowUs - clock.next
+        if (behind < holdUs + SLACK_US) return
+        filling = true
+        fill(minOf(behind - holdUs, MAX_FILL_US))
+    }
+
+    private fun fill(lengthUs: Long) {
+        val frames = (lengthUs * rate / 1_000_000L).toInt()
+        if (frames <= 0) return
+        if (silence.size < frames * channels) silence = ShortArray(frames * channels)
+        val start = clock.next
+        clock.advanceTo(start + us(frames))
+        out(silence, 0, frames, channels, start)
+    }
+
+    companion object {
+        const val MIN_HOLD_US = 10_000L
+        const val MAX_HOLD_US = 100_000L
+        /** A block this late is still waited for. */
+        const val SLACK_US = 20_000L
+        const val MAX_FILL_US = 100_000L
     }
 }
 

@@ -158,7 +158,7 @@ class Wfas3Server(
         synchronized(framerLock) {
             framer?.close()
             framer = Wfas3Framer(cfg) { pos, cap, payload, len -> send(pos, cap, payload, len) }
-            clock = Wfas3CaptureClock(s.captureRate)
+            cadence = newCadence(s.captureRate)
         }
         if (groupOpen) { engine.groupClose(); groupOpen = false }
         if (s.multicast) {
@@ -173,45 +173,28 @@ class Wfas3Server(
         if (initialStart) publish()
     }
 
-    private var clock = Wfas3CaptureClock(initial.captureRate)
-    private var paceChannels = 2
-    private var silence = ShortArray(0)
+    private var cadence = newCadence(initial.captureRate)
+
+    private fun newCadence(rate: Int) = Wfas3Cadence(rate) { pcm, off, frames, channels, ts ->
+        if (!peers.isEmpty()) framer?.feed(pcm, off, frames, channels, ts)
+    }
 
     /** Captured PCM, 16-bit interleaved, at [Wfas3ServerSettings.captureRate]. */
     fun feed(pcm: ShortArray, off: Int, frames: Int, channels: Int, captureUs: Long) {
         if (!running || frames <= 0) return
-        synchronized(framerLock) {
-            // When the samples were taken, not when the busy capture thread
-            // got them to us (Wfas3CaptureClock).
-            val ts = clock.stamp(captureUs, frames)
-            paceChannels = channels
-            if (peers.isEmpty()) return
-            framer?.feed(pcm, off, frames, channels, ts)
-        }
+        // When the samples were taken, not when the busy capture thread got
+        // them to us (Wfas3CaptureClock).
+        synchronized(framerLock) { cadence.feed(pcm, off, frames, channels, captureUs) }
     }
 
     /**
-     * Call often (every few ms) while the capture delivers nothing: a system
+     * Call often (every few ms), also while the capture delivers: a system
      * that plays nothing gives no samples, but a v3 stream keeps its cadence
      * during silence (specification 10.3), so the gap is filled with zeros.
      */
     fun pace(nowUs: Long) {
         if (!running) return
-        synchronized(framerLock) {
-            val nextCapUs = clock.next
-            if (nextCapUs == 0L) { clock.advanceTo(nowUs); return }
-            val behind = nowUs - nextCapUs
-            if (behind < 30_000L) return
-            val rate = settings.captureRate
-            val us = minOf(behind - 10_000L, 100_000L)
-            val frames = (us * rate / 1_000_000L).toInt()
-            if (frames <= 0) return
-            if (silence.size < frames * paceChannels) silence = ShortArray(frames * paceChannels)
-            val start = nextCapUs
-            clock.advanceTo(start + frames * 1_000_000L / rate)
-            if (peers.isEmpty()) return
-            framer?.feed(silence, 0, frames, paceChannels, start)
-        }
+        synchronized(framerLock) { cadence.pace(nowUs) }
     }
 
     private fun send(pos: Long, cap: Long, payload: ByteArray, len: Int) {

@@ -5,6 +5,14 @@ plain numbers (MAJOR.MINOR.PATCH); the tag is v<version>. Release notes of
 the versions before 2.0.0 are on the GitHub releases page and in the app
 (What's new).
 
+## Unreleased
+
+- The sending side of WFAS v3 puts silence in only where no captured block can
+  begin any more, and the first block after it starts exactly where it ends.
+  This is the fix of a stutter of the Android app (Android issue #14), in the
+  code the two apps share; this app reads its capture in short blocks and did
+  not show it. The protocols are unchanged.
+
 ## 2.0.0 - 2026-12-26
 
 2.0.0 because two things stop working as before: a device with WFAS v3 (the
