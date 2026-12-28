@@ -333,35 +333,84 @@ object SettingsRepository {
      */
     @Volatile var defaultsOnly = false
 
+    /** One reader or writer of the file and of the credential store at a time in this process. */
+    private val storageLock = Any()
+
+    private val writer = LatestWriter<AllSettings>("wfas-settings") { settings ->
+        write(settings)
+        followNetwork(settings.app)
+    }
+
+    /**
+     * True once the window keeps the settings ([saveSettingsLater]). From then
+     * on they come from the window alone: a read of the file by another part
+     * of the program does not apply what it finds there.
+     */
+    @Volatile private var ownedByWindow = false
+
+    /** Save [settings] and apply them, and return when it is done: the command line. */
     fun saveSettings(settings: AllSettings) {
-        if (defaultsOnly) {
-            // Applied for this run, never written: a run that ignores the
-            // file must not overwrite it with defaults either.
-            UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
-            WfasPolicy.configure(settings.app.wfasMode)
-            NetAddr.configureFamily(NetAddr.Family.fromKey(settings.app.ipFamily))
-            Wfas3Desktop.configure(settings.app)
-            return
+        writer.flush()
+        adopt(settings.app)
+        write(settings)
+        followNetwork(settings.app)
+    }
+
+    /**
+     * Save for the window, which must not wait: what is only a value in memory
+     * is applied before this returns (so "USB only" holds at once), while the
+     * file, the credential store and the look at the network adapters follow
+     * on a thread of their own. [finishSaving] waits for them.
+     */
+    fun saveSettingsLater(settings: AllSettings) {
+        ownedByWindow = true
+        adopt(settings.app)
+        writer.submit(settings)
+    }
+
+    /** Before the program ends: wait for the saves still on their way. False if they took longer. */
+    fun finishSaving(timeoutMs: Long): Boolean = writer.flush(timeoutMs)
+
+    private fun write(settings: AllSettings) {
+        // Applied for this run, never written: a run that ignores the
+        // file must not overwrite it with defaults either.
+        if (defaultsOnly) return
+        synchronized(storageLock) {
+            // The credential store first, then the file: ConfigManager.save never
+            // writes the secrets, so they stay out of it even if the store fails.
+            persistSecrets(settings)
+            runCatching { ConfigManager.save(settings) }
         }
-        // Prima la custodia, poi il file: ConfigManager.save non scrive piu' i
-        // segreti, quindi se il vault fallisce non restano comunque in chiaro.
-        persistSecrets(settings)
-        runCatching { ConfigManager.save(settings) }
-        UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
-        WfasPolicy.configure(settings.app.wfasMode)
-        NetAddr.configureFamily(NetAddr.Family.fromKey(settings.app.ipFamily))
-        Wfas3Desktop.configure(settings.app)
+    }
+
+    /** The values other parts of the program read, set in memory: no file, no process, no adapter. */
+    private fun adopt(app: AppSettings) {
+        UsbLink.adopt(app.usbModeEnabled, app.usbLatencyMs, app.usbInterface)
+        WfasPolicy.configure(app.wfasMode)
+        NetAddr.configureFamily(NetAddr.Family.fromKey(app.ipFamily))
+        Wfas3Desktop.adopt(app)
+    }
+
+    /** What may take time: the USB link and the WFAS v3 engine follow the settings. */
+    private fun followNetwork(app: AppSettings) {
+        UsbLink.follow()
+        Wfas3Desktop.follow(app)
+    }
+
+    private fun applyLoaded(app: AppSettings) {
+        if (ownedByWindow) return
+        adopt(app)
+        followNetwork(app)
     }
 
     fun loadSettings(): AllSettings {
-        if (defaultsOnly) {
-            val d = ConfigManager.DEFAULTS
-            UsbLink.configure(d.app.usbModeEnabled, d.app.usbLatencyMs, d.app.usbInterface)
-            WfasPolicy.configure(d.app.wfasMode)
-            NetAddr.configureFamily(NetAddr.Family.fromKey(d.app.ipFamily))
-            Wfas3Desktop.configure(d.app)
-            return d
-        }
+        // A change of the window still on its way is part of the settings.
+        writer.flush()
+        if (defaultsOnly) return ConfigManager.DEFAULTS.also { applyLoaded(it.app) }
+        return synchronized(storageLock) { readSettings() }.also { applyLoaded(it.app) }
+    }
+
+    private fun readSettings(): AllSettings {
         val stored = if (ConfigManager.exists()) {
             runCatching { ConfigManager.load() }.getOrDefault(ConfigManager.DEFAULTS)
         } else {
@@ -369,12 +418,7 @@ object SettingsRepository {
             runCatching { ConfigManager.save(migrated) }
             migrated
         }
-        val settings = migrateEncryptionDefault(hydrateSecrets(stored))
-        UsbLink.configure(settings.app.usbModeEnabled, settings.app.usbLatencyMs, settings.app.usbInterface)
-        WfasPolicy.configure(settings.app.wfasMode)
-        NetAddr.configureFamily(NetAddr.Family.fromKey(settings.app.ipFamily))
-        Wfas3Desktop.configure(settings.app)
-        return settings
+        return migrateEncryptionDefault(hydrateSecrets(stored))
     }
 
     /**

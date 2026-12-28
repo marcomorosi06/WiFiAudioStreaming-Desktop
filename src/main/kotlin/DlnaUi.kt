@@ -55,6 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+/** The adapter to search on, read away from the thread of the window: it can take a while. */
+private suspend fun dlnaScanInterface(preferred: String): java.net.NetworkInterface? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        NetworkHandler_v1.getActiveNetworkInterface(preferred)
+    }
+
 @Composable
 fun DlnaSettingsSection(
     appSettings: AppSettings,
@@ -78,7 +84,7 @@ fun DlnaSettingsSection(
 
     LaunchedEffect(appSettings.dlnaEnabled) {
         if (appSettings.dlnaEnabled && discovery.renderers.isEmpty()) {
-            DlnaDiscoveryService.scan(NetworkHandler_v1.getActiveNetworkInterface(appSettings.networkInterface))
+            DlnaDiscoveryService.scan(dlnaScanInterface(appSettings.networkInterface))
         }
     }
 
@@ -128,9 +134,7 @@ fun DlnaSettingsSection(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            DlnaDiscoveryService.scan(
-                                NetworkHandler_v1.getActiveNetworkInterface(appSettings.networkInterface)
-                            )
+                            DlnaDiscoveryService.scan(dlnaScanInterface(appSettings.networkInterface))
                         }
                     },
                     enabled = !discovery.scanning

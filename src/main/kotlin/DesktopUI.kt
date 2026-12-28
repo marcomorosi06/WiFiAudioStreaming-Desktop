@@ -241,6 +241,7 @@ fun AppContent(
     onConnectManualV3: (String) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
+    val usbLink by UsbLink.states.collectAsState()
     val v3 = Wfas3Settings.isV3(appSettings)
     val scrollScope = rememberCoroutineScope()
     // Mentre si riceve RTP la schermata diventa quella di sessione, come per
@@ -375,7 +376,7 @@ fun AppContent(
                     val startAllowed = WfasPolicy.canStartServerWith(
                         appSettings.wfasMode,
                         UsbLink.cableOnly(),
-                        UsbLink.isReady(),
+                        usbLink.isReady,
                         appSettings.rtpEnabled,
                         appSettings.httpEnabled,
                         appSettings.dlnaEnabled
@@ -530,7 +531,7 @@ fun AppContent(
                     val startAllowed = WfasPolicy.canStartServerWith(
                         appSettings.wfasMode,
                         UsbLink.cableOnly(),
-                        UsbLink.isReady(),
+                        usbLink.isReady,
                         appSettings.rtpEnabled,
                         appSettings.httpEnabled,
                         appSettings.dlnaEnabled
@@ -1189,7 +1190,7 @@ fun SettingsScreen(
     var linuxAutostartInfo by remember { mutableStateOf<String?>(null) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var cliInstallResult by remember { mutableStateOf<CliPathInstaller.InstallResult?>(null) }
-    var cliIsInstalled by remember { mutableStateOf(CliPathInstaller.isInstalled()) }
+    var cliIsInstalled by remember { mutableStateOf(false) }
     var cliInstalling by remember { mutableStateOf(false) }
     var fwPorts by remember(streamingPort, micPort, appSettings.snapcastEnabled, appSettings.wfasProtocol) {
         mutableStateOf(
@@ -1207,9 +1208,18 @@ fun SettingsScreen(
         appSettings.snapcastControlPort.toIntOrNull().takeIf { appSettings.snapcastEnabled }
     )
     var fwBusy by remember { mutableStateOf(false) }
-    var fwActive by remember { mutableStateOf(FirewallHelper.rulesActive()) }
+    var fwActive by remember { mutableStateOf(false) }
     var fwResult by remember { mutableStateOf<FirewallHelper.Result?>(null) }
-    val linuxFirewall = remember { FirewallHelper.detectLinuxFirewall() }
+    var linuxFirewall by remember { mutableStateOf(FirewallHelper.LinuxFirewall.NONE) }
+    // Each of these starts a program of the system (powershell, netsh,
+    // systemctl): never on the thread of the window.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            launch { if (CliPathInstaller.isInstalled()) cliIsInstalled = true }
+            launch { if (FirewallHelper.rulesActive()) fwActive = true }
+            launch { linuxFirewall = FirewallHelper.detectLinuxFirewall() }
+        }
+    }
     val clipboard = LocalClipboardManager.current
     var showLicensesDialog by remember { mutableStateOf(false) }
     // Settings > About > Open-source licences: every file of the folder
@@ -1630,9 +1640,10 @@ fun SettingsScreen(
                                             checked = appSettings.launchAtStartup,
                                             onCheckedChange = { isEnabled ->
                                                 onAppSettingsChange(appSettings.copy(launchAtStartup = isEnabled))
-                                                val result = AutostartManager.toggleAutostart(isEnabled)
-                                                if (result != null && System.getProperty("os.name").lowercase().contains("linux")) {
-                                                    linuxAutostartInfo = result
+                                                AutostartManager.toggleLater(isEnabled) { result ->
+                                                    if (result != null && System.getProperty("os.name").lowercase().contains("linux")) {
+                                                        linuxAutostartInfo = result
+                                                    }
                                                 }
                                             }
                                         )
@@ -1906,7 +1917,8 @@ fun SettingsScreen(
                                                 )
                                                 val linuxCmd = FirewallHelper.linuxAllowCommand(
                                                     fwPorts.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() },
-                                                    fwTcpPorts
+                                                    fwTcpPorts,
+                                                    linuxFirewall
                                                 )
                                                 if (linuxCmd != null) {
                                                     Spacer(Modifier.height(12.dp))
@@ -2455,8 +2467,10 @@ fun rememberUsbLinkActive(isStreaming: Boolean): Boolean {
         }
         while (true) {
             // WFAS v3 with USB on is kept to the cable: its live session is on it.
-            usbUp = (UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()) ||
-                (Wfas3Desktop.sessionLive && Wfas3Desktop.cable.value == Wfas3Desktop.CableState.UP)
+            usbUp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                (UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()) ||
+                    (Wfas3Desktop.sessionLive && Wfas3Desktop.cable.value == Wfas3Desktop.CableState.UP)
+            }
             kotlinx.coroutines.delay(700)
         }
     }
@@ -3918,10 +3932,10 @@ fun UsbLinkPanel(
     onEnabledChange: (Boolean) -> Unit,
     v3: Boolean = false
 ) {
-    var linkState by remember { mutableStateOf(UsbLink.refresh()) }
+    val linkState by UsbLink.states.collectAsState()
     LaunchedEffect(enabled) {
         while (enabled) {
-            linkState = UsbLink.refresh()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { UsbLink.refresh() }
             kotlinx.coroutines.delay(1500)
         }
     }
@@ -4340,8 +4354,7 @@ fun ServerStatusBar(
         }
         // Tipo di collegamento — solo a stream attivo, non nella schermata iniziale
         if (isStreaming) {
-            val usbUp = (UsbLink.isReady() && NetworkHandler_v1.sessionUsesUsb()) ||
-                (Wfas3Desktop.sessionLive && Wfas3Desktop.cable.value == Wfas3Desktop.CableState.UP)
+            val usbUp = rememberUsbLinkActive(isStreaming)
             Text(
                 stringResource(if (usbUp) "link_connected_usb" else "link_connected_wireless"),
                 style = MaterialTheme.typography.labelSmall,
@@ -4467,13 +4480,17 @@ fun NetworkSettingsContent(
     onAppSettingsChange: (AppSettings) -> Unit,
     onAudioSettingsChange: (AudioSettings_V1) -> Unit = {}
 ) {
+    val usbLink by UsbLink.states.collectAsState()
     // With v3 what only v2 uses (ports, packet size, USB buffer, noise
     // reduction) moves to one fold at the end, for the older devices.
     val v3 = Wfas3Settings.isV3(appSettings)
     if (!v3) V2PortFields(port, onPortChange, micPort, onMicPortChange)
 
-    val interfaces = remember {
-        NetAddr.selectableInterfaces().map { (it.displayName ?: it.name) to (it.displayName ?: it.name) }
+    // Read away from the thread of the window: Windows can take a while.
+    val interfaces by produceState(emptyList<Pair<String, String>>()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            NetAddr.selectableInterfaces().map { (it.displayName ?: it.name) to (it.displayName ?: it.name) }
+        }
     }
 
     val interfaceOptions = listOf("Auto" to "Auto") + interfaces
@@ -4532,10 +4549,10 @@ fun NetworkSettingsContent(
         )
     }
     if (appSettings.usbModeEnabled) {
-        var usbState by remember { mutableStateOf(UsbLink.refresh()) }
+        val usbState by UsbLink.states.collectAsState()
         LaunchedEffect(appSettings.usbModeEnabled) {
             while (true) {
-                usbState = UsbLink.refresh()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { UsbLink.refresh() }
                 kotlinx.coroutines.delay(1500)
             }
         }
@@ -4550,18 +4567,20 @@ fun NetworkSettingsContent(
             modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
         )
 
-        val usbOptions = remember(usbState) {
-            listOf(Strings.get("usb_interface_auto") to "Auto") +
-                    UsbLink.candidates().map { iface ->
-                        val name = iface.displayName ?: iface.name
-                        val hasIp = runCatching {
-                            iface.inetAddresses.toList().any {
-                                it is java.net.Inet4Address && !it.isLoopbackAddress
-                            }
-                        }.getOrDefault(false)
-                        (if (hasIp) name else Strings.get("usb_interface_no_ip", name)) to name
-                    }
+        val usbFound by produceState(emptyList<Pair<String, String>>(), usbState) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                UsbLink.candidates().map { iface ->
+                    val name = iface.displayName ?: iface.name
+                    val hasIp = runCatching {
+                        iface.inetAddresses.toList().any {
+                            it is java.net.Inet4Address && !it.isLoopbackAddress
+                        }
+                    }.getOrDefault(false)
+                    (if (hasIp) name else Strings.get("usb_interface_no_ip", name)) to name
+                }
+            }
         }
+        val usbOptions = listOf(Strings.get("usb_interface_auto") to "Auto") + usbFound
 
         ExposedDropdown(
             label = stringResource("usb_interface"),
@@ -4640,7 +4659,7 @@ fun NetworkSettingsContent(
     if (!WfasPolicy.canStartServerWith(
             appSettings.wfasMode,
             UsbLink.cableOnly(),
-            UsbLink.isReady(),
+            usbLink.isReady,
             appSettings.rtpEnabled,
             appSettings.httpEnabled,
             appSettings.dlnaEnabled

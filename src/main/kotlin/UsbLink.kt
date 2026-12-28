@@ -3,6 +3,8 @@ import java.net.NetworkInterface
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 object UsbLink {
 
@@ -69,9 +71,20 @@ object UsbLink {
     var preferredName: String = "Auto"
         private set
 
-    @Volatile
-    var state: State = State()
-        private set
+    private val stateFlow = MutableStateFlow(State())
+
+    /** The link as last seen, for the window: reading it never asks the system. */
+    val states: StateFlow<State> = stateFlow
+
+    var state: State
+        get() = stateFlow.value
+        private set(value) { stateFlow.value = value }
+
+    /** Held for a few assignments only, never while the adapters are read. */
+    private val stateLock = Any()
+
+    /** The settings changed and the adapters were not read since. */
+    @Volatile private var rescanWanted = false
 
     @Volatile private var cachedInterface: NetworkInterface? = null
 
@@ -83,29 +96,45 @@ object UsbLink {
         prefer: String = "Auto",
         override: Boolean = false
     ) {
-        if (overridden && !override) return
-        if (override) overridden = true
-        val newLatency = presetLatencyMs.coerceIn(MIN_USB_LATENCY_MS, MAX_USB_LATENCY_MS)
-        val unchanged = on == enabled && newLatency == latencyMs && prefer == preferredName
-        latencyMs = newLatency
-        preferredName = prefer
-        enabled = on
-        if (!on) {
-            cachedInterface = null
-            state = State()
-            followV3(unchanged)
-            return
-        }
-        if (unchanged && cachedInterface != null) return
-        NetAddr.invalidateScan()
-        refresh(force = true)
-        followV3(unchanged)
+        val changed = adopt(on, presetLatencyMs, prefer, override)
+        follow()
+        // WFAS v3 keeps to the cable (or leaves it) at once, not at its next look.
+        if (changed) runCatching { Wfas3Desktop.applyNetwork(Wfas3Desktop.appSettings) }
     }
 
-    /** WFAS v3 keeps to the cable (or leaves it) at once, not at its next look. */
-    private fun followV3(unchanged: Boolean) {
-        if (unchanged) return
-        runCatching { Wfas3Desktop.applyNetwork(Wfas3Desktop.appSettings) }
+    /**
+     * Take the settings in memory, without a call to the system: from here on
+     * [cableOnly] answers by them. True if they changed; [follow] then looks
+     * for the cable.
+     */
+    fun adopt(on: Boolean, presetLatencyMs: Int, prefer: String, override: Boolean = false): Boolean =
+        synchronized(stateLock) {
+            if (overridden && !override) return false
+            if (override) overridden = true
+            val newLatency = presetLatencyMs.coerceIn(MIN_USB_LATENCY_MS, MAX_USB_LATENCY_MS)
+            val linkChanged = on != enabled || prefer != preferredName
+            val changed = linkChanged || newLatency != latencyMs
+            latencyMs = newLatency
+            preferredName = prefer
+            enabled = on
+            if (!on) {
+                cachedInterface = null
+                state = State()
+                rescanWanted = false
+            } else if (linkChanged) {
+                rescanWanted = true
+                // On, and not looked for yet: nothing is known to be there.
+                if (state.stage == Stage.DISABLED) state = State(Stage.NOT_FOUND)
+            }
+            changed
+        }
+
+    /** Look for the cable if the settings changed since the last look; it reads the adapters. */
+    fun follow() {
+        if (!rescanWanted) return
+        rescanWanted = false
+        NetAddr.invalidateScan()
+        refresh(force = true)
     }
 
     private const val SCAN_THROTTLE_MS = 1000L
@@ -113,15 +142,11 @@ object UsbLink {
     @Volatile private var lastScanAt = 0L
 
     fun refresh(force: Boolean = false): State {
-        if (!enabled) {
-            state = State()
-            return state
-        }
+        if (!enabled) return State()
         val now = System.currentTimeMillis()
         if (!force && now - lastScanAt < SCAN_THROTTLE_MS) return state
         lastScanAt = now
         val iface = findInterface()
-        cachedInterface = iface
         val addr = iface?.let { firstIpv4(it) }
         val stranded = if (iface != null && addr != null) null else strandedCandidate()
         val shown = iface ?: stranded
@@ -135,9 +160,14 @@ object UsbLink {
             displayName = shown?.displayName ?: shown?.name,
             localAddress = addr
         )
-        if (next != state) {
-            state = next
-            AppDebug.log("[USB] state=$next platform=$platform")
+        synchronized(stateLock) {
+            // Turned off while the adapters were read: what was found no longer counts.
+            if (!enabled) return state
+            cachedInterface = iface
+            if (next != state) {
+                state = next
+                AppDebug.log("[USB] state=$next platform=$platform")
+            }
         }
         return next
     }

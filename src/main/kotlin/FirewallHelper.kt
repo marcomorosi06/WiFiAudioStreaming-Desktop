@@ -46,12 +46,16 @@ object FirewallHelper {
         else -> LinuxFirewall.NONE
     }
 
-    fun linuxAllowCommand(ports: List<Int>, tcpPorts: List<Int> = emptyList()): String? {
+    fun linuxAllowCommand(
+        ports: List<Int>,
+        tcpPorts: List<Int> = emptyList(),
+        firewall: LinuxFirewall = detectLinuxFirewall()
+    ): String? {
         val udp = ports.filter { it in 1..65535 }.distinct()
         val tcp = tcpPorts.filter { it in 1..65535 }.distinct()
         if (udp.isEmpty() && tcp.isEmpty()) return null
         val specs = udp.map { "$it/udp" } + tcp.map { "$it/tcp" }
-        return when (detectLinuxFirewall()) {
+        return when (firewall) {
             LinuxFirewall.FIREWALLD ->
                 specs.joinToString(" ") { "sudo firewall-cmd --add-port=$it --permanent &&" } +
                     " sudo firewall-cmd --reload"

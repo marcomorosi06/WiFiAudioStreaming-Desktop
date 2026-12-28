@@ -385,6 +385,20 @@ object AutostartManager {
     private fun xmlEscape(s: String): String =
         s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
+    private class Change(val enable: Boolean, val onResult: (String?) -> Unit)
+
+    private val changes = LatestWriter<Change>("wfas-autostart") { it.onResult(toggleAutostart(it.enable)) }
+
+    /**
+     * For the window: the system tools behind this (reg.exe on Windows) take
+     * their time. [onResult] is called from another thread with what
+     * [toggleAutostart] returned.
+     */
+    fun toggleLater(enable: Boolean, onResult: (String?) -> Unit) = changes.submit(Change(enable, onResult))
+
+    /** Before the program ends: wait for a change still on its way. False if it took longer. */
+    fun finish(timeoutMs: Long): Boolean = changes.flush(timeoutMs)
+
     fun toggleAutostart(enable: Boolean): String? {
         val os = System.getProperty("os.name").lowercase()
         val exePath = getExecutablePath()
@@ -5582,6 +5596,11 @@ fun main(args: Array<String>) {
     Runtime.getRuntime().addShutdownHook(Thread {
         runCatching { NetworkHandler_v1.terminateAllServices() }
     })
+    // A change made just before the program ends, however it ends, is still saved.
+    Runtime.getRuntime().addShutdownHook(Thread {
+        runCatching { SettingsRepository.finishSaving(SAVE_AT_EXIT_MS) }
+        runCatching { AutostartManager.finish(SAVE_AT_EXIT_MS) }
+    })
 
     val isHeadless = java.awt.GraphicsEnvironment.isHeadless()
 
@@ -5630,9 +5649,13 @@ object GuiRaise {
     fun request(): Boolean = handler?.let { runCatching { it() }.isSuccess } ?: false
 }
 
+/** How long the end of the program waits for the last change to be saved. */
+private const val SAVE_AT_EXIT_MS = 5_000L
+
 fun startGuiApplication(cliArgs: CliArgs) = application {
     Wfas3Desktop.askNoticeInTerminal = false
-    val loadedSettings = SettingsRepository.loadSettings()
+    // Read once: this block runs again at every change of a setting.
+    val loadedSettings = remember { SettingsRepository.loadSettings() }
     // La chiave del pairing QR non e' stata salvata: se ne conia una per questa
     // sessione, altrimenti il modo chiave partirebbe senza chiave.
     var appSettings    by remember { mutableStateOf(QrPairingState.seedSessionKey(loadedSettings.app)) }
@@ -5661,7 +5684,7 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     }
 
     LaunchedEffect(appSettings, audioSettings, streamingPort, micPort, micRoutingMode) {
-        SettingsRepository.saveSettings(AllSettings(appSettings, audioSettings, streamingPort, micPort, micRoutingMode.name))
+        SettingsRepository.saveSettingsLater(AllSettings(appSettings, audioSettings, streamingPort, micPort, micRoutingMode.name))
     }
 
     var showWelcome        by remember { mutableStateOf(!SettingsRepository.hasSeenWelcome()) }
@@ -5769,7 +5792,11 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
         appSettings.snapcastServers.mapNotNull { SnapcastServerRef.deserialize(it) }
     }
     // Taken again at every connection: the setting may have changed since.
-    var snapSelfId by remember { mutableStateOf(NetworkHandler_v1.localClientId(appSettings.snapcastRandomMac)) }
+    var snapSelfId by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NetworkHandler_v1.localClientId(appSettings.snapcastRandomMac) }
+        if (snapSelfId.isEmpty()) snapSelfId = id
+    }
 
     // La ricerca ha senso solo mentre si guarda la lista dei dispositivi.
     LaunchedEffect(isServer, isStreaming) {
@@ -5839,13 +5866,19 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
 
     fun connectSnapcast(server: SnapcastServerRef) {
         stopSnapcast()
-        snapSelfId = NetworkHandler_v1.localClientId(appSettings.snapcastRandomMac)
         snapServer = server
         snapHost = server.host
         snapStreamPort = server.streamPort
         snapControlPort = server.controlPort
 
-        startSnapStream(server)
+        val randomMac = appSettings.snapcastRandomMac
+        scope.launch {
+            val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NetworkHandler_v1.localClientId(randomMac) }
+            // Meanwhile the user may have disconnected or chosen another server.
+            if (snapServer !== server) return@launch
+            snapSelfId = id
+            startSnapStream(server)
+        }
 
         snapCtrl.value = SnapcastControlClient(
             host = server.host,
@@ -5888,8 +5921,10 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
 
     LaunchedEffect(Unit) {
         while (true) {
-            val outs = runCatching { NetworkHandler_v1.findAvailableOutputMixers() }.getOrNull()
-            val ins  = runCatching { NetworkHandler_v1.findAvailableInputMixers() }.getOrNull()
+            val (outs, ins) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { NetworkHandler_v1.findAvailableOutputMixers() }.getOrNull() to
+                    runCatching { NetworkHandler_v1.findAvailableInputMixers() }.getOrNull()
+            }
             if (outs != null && outs.map { it.name } != outputDevices.value.map { it.name }) {
                 outputDevices.value = outs
                 if (selectedOutputDevice == null || outs.none { it.name == selectedOutputDevice?.name }) {
@@ -5954,6 +5989,10 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
     val performQuit: () -> Unit = {
         scope.launch {
             NetworkHandler_v1.stopCurrentStream()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                SettingsRepository.finishSaving(SAVE_AT_EXIT_MS)
+                AutostartManager.finish(SAVE_AT_EXIT_MS)
+            }
             exitApplication()
         }
         Unit
@@ -6505,14 +6544,15 @@ fun startGuiApplication(cliArgs: CliArgs) = application {
                         }
 
                         if (appSettings.autoStartRequireNetwork) {
+                            suspend fun hasAddress() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                NetworkHandler_v1.getLocalIpAddress().isNotBlank()
+                            }
                             val deadline = System.currentTimeMillis() + AUTO_START_NETWORK_TIMEOUT_MS
-                            while (System.currentTimeMillis() < deadline &&
-                                NetworkHandler_v1.getLocalIpAddress().isBlank()
-                            ) {
+                            while (System.currentTimeMillis() < deadline && !hasAddress()) {
                                 connectionStatus = Strings.get("auto_start_waiting_network")
                                 delay(1000)
                             }
-                            if (NetworkHandler_v1.getLocalIpAddress().isBlank()) {
+                            if (!hasAddress()) {
                                 connectionStatus = Strings.get("auto_start_no_network")
                                 return@LaunchedEffect
                             }

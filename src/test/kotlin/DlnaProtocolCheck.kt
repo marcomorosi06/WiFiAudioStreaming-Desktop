@@ -229,6 +229,7 @@ fun main() {
     cliReceiveChecks()
     cliGrammarChecks()
     serverDeliveryChecks()
+    settingsSavingChecks()
 
     println()
     if (failures == 0) println("ALL CHECKS PASSED") else println("$failures CHECK(S) FAILED")

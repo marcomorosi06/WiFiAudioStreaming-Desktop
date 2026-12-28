@@ -20,6 +20,21 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
   address set (some containers and manual Linux setups). Before, the pairing
   and the search for servers sent only to this computer there.
 
+- The window no longer stops for a moment at every change of a setting (seen on
+  Windows, where reading the network adapters can take a good part of a
+  second). Every change read the settings file again, wrote it, asked the
+  credential store and listed the network adapters four times, all while the
+  window waited. Now the change holds at once, the saving is done in the
+  background, in order, and finished before the program ends; the adapters are
+  read again only when a setting about the network changes. "Launch at
+  startup", the lists of adapters, the USB cable panel, the search for DLNA
+  devices, the list of audio devices and the checks made when the settings
+  open (`wfas` in the PATH, firewall) no longer hold the window either.
+- "Stream over USB" turned on while a WFAS v3 server runs takes effect at once:
+  the server stops using the network from the click, and not only after the
+  adapters were read, and a look at the adapters already under way can no
+  longer put it back on the network.
+
 ## 2.0.0 - 2026-12-26
 
 2.0.0 because two things stop working as before: a device with WFAS v3 (the

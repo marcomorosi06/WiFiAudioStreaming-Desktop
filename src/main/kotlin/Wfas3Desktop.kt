@@ -642,14 +642,55 @@ object Wfas3Desktop : Wfas3Listener {
      * stays open); a running server takes the new stream settings at once.
      */
     fun configure(saved: AppSettings) {
+        adopt(saved)
+        follow(saved)
+    }
+
+    /**
+     * Take the settings in memory: quick, for the thread of the window. With
+     * the USB cable just asked for, nothing more leaves over the network from
+     * here on, until [follow] has found the cable.
+     */
+    fun adopt(saved: AppSettings) {
+        appSettings = withRunOverride(saved)
+        val e = engine ?: return
+        synchronized(linkLock) {
+            if (UsbLink.enabled && !e.onCable && !e.waitingForCable) e.keepToLink(true, null)
+        }
+    }
+
+    private val followLock = Any()
+    /** The settings [follow] saw last; read and written under [followLock]. */
+    private var followed: AppSettings? = null
+
+    /**
+     * Bring the engine and a running server to the settings. It can take time
+     * (the adapters, the locks of the engine), so never on the thread of the
+     * window. The adapters are read again only when a setting about the
+     * network changed: they do not depend on the others, and while the port is
+     * open the watcher looks at them every 3 s anyway.
+     */
+    fun follow(saved: AppSettings) {
+        synchronized(followLock) { followLocked(saved) }
+    }
+
+    private fun followLocked(saved: AppSettings) {
         val app = withRunOverride(saved)
-        val before = appSettings
-        appSettings = app
+        val before = followed ?: AppSettings()
+        val sameNetwork = followed?.let { !networkChanged(it, app) } ?: false
+        followed = app
+        // By the settings of now, not of [saved]: a server started on v3
+        // after a quick v3 -> v2 -> v3 must not be stopped by the middle one.
         if (!v3Enabled) {
-            if (engine != null) shutdown()
+            synchronized(lock) { if (!v3Enabled && engine != null) shutdown() }
             return
         }
-        engine?.let { applyNetwork(it, app) }
+        engine?.let {
+            // USB turned on and off again before the first was followed: the
+            // settings are as before, but [adopt] has silenced the engine.
+            val keptToCable = it.onCable || it.waitingForCable
+            if (!sameNetwork || keptToCable != UsbLink.enabled) applyNetwork(it, app)
+        }
         val s = server ?: return
         if (before.v3Codec != app.v3Codec || before.v3OpusKbps != app.v3OpusKbps ||
             before.v3OpusFrameSamples != app.v3OpusFrameSamples || before.v3LatencyMs != app.v3LatencyMs ||
@@ -668,7 +709,12 @@ object Wfas3Desktop : Wfas3Listener {
         }
     }
 
-    /** Words for the last failure of the engine, for a status line. */
+    /** Whether [b] sends through another adapter, or in another way, than [a]. */
+    fun networkChanged(a: AppSettings, b: AppSettings): Boolean =
+        a.networkInterface != b.networkInterface || a.ipFamily != b.ipFamily ||
+            a.usbModeEnabled != b.usbModeEnabled || a.usbInterface != b.usbInterface ||
+            a.wfasProtocol != b.wfasProtocol
+
     /**
      * The command line asks for the security notice in the terminal, the
      * first time WFAS v3 is needed; the window asks for it on its own screen.
@@ -676,6 +722,7 @@ object Wfas3Desktop : Wfas3Listener {
     @Volatile var askNoticeInTerminal = false
     @Volatile private var noticeMissing = false
 
+    /** Words for the last failure of the engine, for a status line. */
     fun failureText(): String = if (noticeMissing) Strings.get("w3_fail_notice") else when (failure.value) {
         Wfas3Failure.LIBRARY -> Strings.get("w3_fail_library")
         Wfas3Failure.SELFTEST -> Strings.get("w3_fail_selftest")
@@ -756,13 +803,20 @@ object Wfas3Desktop : Wfas3Listener {
     enum class CableState { OFF, WAITING, UP }
     val cable = MutableStateFlow(CableState.OFF)
 
+    /** Held for a few assignments only, never while the adapters are read. */
+    private val linkLock = Any()
+
     private fun applyNetwork(e: Wfas3Engine, app: AppSettings) {
         // USB on: the cable is the only way, whatever interface is chosen in
         // the settings, and without it nothing is sent (never Wi-Fi meanwhile).
         val wantCable = UsbLink.enabled
         val usb = if (wantCable) UsbLink.activeInterface() else null
         val ifc = if (wantCable) usb else runCatching { NetworkHandler_v1.getActiveNetworkInterface(app.networkInterface) }.getOrNull()
-        val changed = e.keepToLink(wantCable, usb)
+        // USB can be turned on or off while the adapters are read: that answer is
+        // old then, and must not let the audio back on the network. Look again.
+        val changed = if (wantCable) e.keepToLink(true, usb).takeIf { UsbLink.enabled }
+            else synchronized(linkLock) { if (UsbLink.enabled) null else e.keepToLink(false, null) }
+        if (changed == null) return applyNetwork(e, app)
         // USB off: a phone on the cable is still found, next to the chosen
         // network, so that it works when only the phone has USB on.
         val extra = if (wantCable) emptyList() else
