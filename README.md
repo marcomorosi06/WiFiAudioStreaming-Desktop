@@ -115,7 +115,7 @@ RTP, HTTP, DLNA and Snapcast can be turned on next to WFAS. They carry the same 
 | [Security](SECURITY.md) | The security notice, reporting a problem, checking a download |
 | [Privacy policy](PRIVACY_POLICY.md) | What is sent, stored, and to whom |
 | [Building](BUILDING.md) | Building the app, licence checks, reproducible releases |
-| [WFAS v2 protocol](WFAS_PROTOCOL.md) and [WFAS v3 core](src/main/native/wfas3/core) | The specifications, to write your own client |
+| [WFAS v2 protocol](WFAS_PROTOCOL.md) and [WFAS v3 core](src/main/native/wfas3/core) (MIT License) | The specifications, to write your own client |
 
 ## Build it
 
@@ -139,6 +139,13 @@ The app is free, with no ads and no trackers. If it is useful to you, you can [o
 
 Copyright (c) 2025-2026 Marco Morosi and contributors.
 
-The app is under the [European Union Public Licence v1.2](LICENSE.md). The WFAS protocols are open to everyone: the WFAS v3 specification and core, and the [WFAS v2 reference implementation](https://github.com/marcomorosi06/wfas-protocol), are under the MIT License.
+The app is under the [European Union Public Licence v1.2](LICENSE.md).
+
+The WFAS protocols are open to everyone, under the MIT License and not the EUPL:
+
+- **WFAS v3**: the [specification](src/main/native/wfas3/core/WFAS_V3_PROTOCOL.md) and the C [reference core](src/main/native/wfas3/core), with their [licence](src/main/native/wfas3/core/LICENSE) and [notices](src/main/native/wfas3/core/NOTICE). You can use them in any program, also a closed-source one, if you keep the copyright and licence notices, those of the third-party components included.
+- **WFAS v2**: the [C reference implementation](https://github.com/marcomorosi06/wfas-protocol), in its own repository.
+
+The code that connects the WFAS v3 core to this app (the native [glue](src/main/native/wfas3/glue), `src/main/kotlin/wfas3/` and the `Wfas3*.kt` files) is part of the app, under the EUPL.
 
 The packages contain [FFmpeg](https://ffmpeg.org) under the GNU LGPL version 3 or later, as separate libraries you can replace; its source code is next to every release. This and the other third-party components, with their own terms, are in [Third-party notices](THIRD_PARTY_NOTICES.md).

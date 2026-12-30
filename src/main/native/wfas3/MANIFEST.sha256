@@ -1,17 +1,20 @@
 # WFAS v3 native module manifest. Checked by CMakeLists.txt before every build.
 # core/  WFAS v3 reference implementation, archive WFAS_v3_draft_8.zip
 #        (SHA-256 3b2693da5079aa099067bc4a8160b1281ccc0ef62fd2799cb062b8cfb9e4436e),
-#        specification draft 8 (24 November 2026), unmodified.
+#        specification draft 8 (24 November 2026). Code, tests and third_party/
+#        are unmodified; LICENSE, NOTICE, WFAS_V3_PROTOCOL.md and CHANGELOG.md
+#        differ from the archive only in the licence statements of
+#        30 December 2026 (see core/CHANGELOG.md).
 # opus/  libopus v1.5.2, https://github.com/xiph/opus tag v1.5.2
 #        (commit ddbe48383984d56acd9e1ab6a090c54ca6b735a6): AUTHORS, COPYING, README,
 #        include/, src/, celt/, silk/, silk/float/ (no subdirectories of celt/ and
 #        silk/ other than silk/float/, no demo programs), byte-identical to upstream.
 # Files are never edited; they are updated only as a whole block.
-3b7447580222bc1d75d81542a2ae33373abb32f30605514a6506fc76d7cf5f32  ./core/CHANGELOG.md
-0fd4ff5407c32d1ea3080a36e50c59ddec7dd9bd0d0d658d3964af8453420b35  ./core/LICENSE
+e9b7be1b41aeb015552c46e5ad513a96b49111a2f2f90762fcd121e779ff9c6f  ./core/CHANGELOG.md
+f5d82c7d7cdfb17db3bca4a4b5640dabb25fd995c72563531903d8bfe956fc78  ./core/LICENSE
 2213ad0194c849e0cd1f9bce2eebe4ebd9b3561344b9b43ecf138352796a7419  ./core/Makefile
-5af5045d30a30cb0a5fd1bc8ac1d29a99fa9eb8d20803008142b435f83a1a9b8  ./core/NOTICE
-e0f5b78a8a3b879f7f7fc6190d73a0e1126b24b4ea596b7c702444a8ce46a80e  ./core/WFAS_V3_PROTOCOL.md
+fa8a115004845faf6ea4e3e5ab08731f13e6ed5707412a61db94b4969b3757e2  ./core/NOTICE
+0f52f907dc416b747f9582d6a9625376fbff5583eac2c060d2a3ad0fad65747f  ./core/WFAS_V3_PROTOCOL.md
 9c21cd6feb8e3fdd6ba367c13288f75e449182de3f2f2c9202611acfb01fcc09  ./core/model/psk_model.py
 d4e029a8fd828c40119ba8402e8a62f3827decef32f012b545d03d39329a27a8  ./core/tests/cli_test.py
 99656fcd7f5c91271aa876e02b71b2d2193d088d8a4018b400888148ecccd99a  ./core/tests/gen_vectors.py

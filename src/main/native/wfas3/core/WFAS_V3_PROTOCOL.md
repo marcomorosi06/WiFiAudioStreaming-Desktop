@@ -2,6 +2,11 @@
 
 Draft 8, 24 November 2026. Status: EXPERIMENTAL.
 
+Copyright (c) 2026 Marco Morosi. SPDX-License-Identifier: MIT. This
+specification and the reference implementation next to it are distributed
+under the MIT License: see `LICENSE`. The third-party components keep their
+own licences: see `NOTICE`.
+
 This document fixes every wire format of WFAS v3. It is derived from "WFAS v3 -
 progetto del protocollo" revision 4 and changes it where a review found a
 weakness; every change is listed in Appendix A. WFAS v2 is a separate protocol

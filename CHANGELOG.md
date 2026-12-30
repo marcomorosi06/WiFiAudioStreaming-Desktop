@@ -34,6 +34,10 @@ the versions before 2.0.0 are on the GitHub releases page and in the app
   the server stops using the network from the click, and not only after the
   adapters were read, and a look at the adapters already under way can no
   longer put it back on the network.
+- The licence of WFAS v3 is stated everywhere it was missing: the specification
+  and the C reference core are under the MIT License, while the app, with the
+  code that connects the core to it, stays under the EUPL v1.2. No licence has
+  changed, and neither have the protocols and the code.
 
 ## 2.0.0 - 2026-12-26
 

@@ -44,8 +44,11 @@ WFAS v2 protocol
   and is not part of this app.
 
 WFAS v3 protocol
-  The v3 protocol is also this project's own. Its C reference core is part
-  of the app, under the MIT License: see section 5.
+  The v3 protocol is also this project's own. Its specification and its C
+  reference core are under the MIT License, not the EUPL (Copyright (c)
+  2026 Marco Morosi, licenses/wfas3/LICENSE). They are in the folder
+  src/main/native/wfas3/core of the source repository; the
+  core is part of the app: see section 5.
 
 
 2. FFMPEG (AAC/Opus encoding for the HTTP server, legacy audio capture)
@@ -271,8 +274,8 @@ against MANIFEST.sha256 there. Compiled into it:
     Castro Lopo, Mozilla, Amazon. Opus is subject to the royalty-free
     patent licences named in licenses/opus-1.5.2/COPYING.
 
-  The JNI glue of the app (src/main/native/wfas3/glue) is under the EUPL,
-  like the rest of the app.
+  The JNI glue of the app (src/main/native/wfas3/glue) and the Kotlin
+  code that uses the library are under the EUPL, like the rest of the app.
 
   On Windows, wfas3.dll also contains, statically linked, the runtime of
   the MinGW-w64 toolchain that builds it:

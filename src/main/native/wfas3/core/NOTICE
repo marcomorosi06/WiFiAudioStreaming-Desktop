@@ -1,8 +1,11 @@
 WFAS v3 - NOTICE
 
-WFAS v3 (wfas.h, wfas.c, wfas_tp.h, wfas_tp.c, wfas_tp_mlkem.c, wfascli.c,
-tests/, model/) is Copyright (c) 2026 Marco Morosi and is distributed under
-the MIT License; see the file LICENSE.
+WFAS v3, that is the protocol specification (WFAS_V3_PROTOCOL.md) and the
+reference implementation (wfas.h, wfas.c, wfas_tp.h, wfas_tp.c,
+wfas_tp_mlkem.c, wfascli.c, tests/, model/, Makefile, CHANGELOG.md), is
+Copyright (c) 2026 Marco Morosi and is distributed under the MIT License; see
+the file LICENSE. The test data and the third-party components named below
+keep their own terms.
 
 It includes the third-party components listed below. Their files are in
 third_party/, byte-identical to upstream; versions and SHA-256 are recorded in

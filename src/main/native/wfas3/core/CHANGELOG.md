@@ -1,5 +1,17 @@
 # Changelog - WFAS v3
 
+## 2026-12-30 - licence statements; specification still draft 8
+
+Changed (text only: no wire format, no rule and no code)
+- `WFAS_V3_PROTOCOL.md` states its copyright and its licence, the MIT License,
+  the same as the reference implementation.
+- `NOTICE` names the specification, `Makefile` and `CHANGELOG.md` among the
+  files under the MIT License.
+- `LICENSE` has the title "MIT License"; its terms are unchanged.
+
+No third-party file was added or changed; `third_party/MANIFEST.sha256` is
+unchanged. WFAS v2 is not touched.
+
 ## 2026-11-24 - proposals of WFSS applied; specification draft 8
 
 WFAS v3 is not published yet: these changes are part of the same protocol,

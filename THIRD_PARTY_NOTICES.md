@@ -1,8 +1,8 @@
 # Third-Party Software & Licenses — WiFi Audio Streaming (Desktop)
 
 Copyright (c) 2025-2026 Marco Morosi and contributors. The app is licensed
-under the **EUPL v1.2** (see `LICENSE.md`), except for the two sound files
-described below.
+under the **EUPL v1.2** (see `LICENSE.md`), except for the files listed in
+"Not under the EUPL" below.
 
 This page summarises the licences of what the desktop packages contain. The
 complete, authoritative list (every component with its version, copyright and
@@ -20,6 +20,7 @@ the app: Settings > *Open-source licenses* (every text, readable offline),
 
 | File | Origin | Terms |
 |---|---|---|
+| [`src/main/native/wfas3/core`](src/main/native/wfas3/core), without `third_party/` (the WFAS v3 specification and C reference core) | This project | [MIT License](src/main/native/wfas3/core/LICENSE), Copyright (c) 2026 Marco Morosi. `third_party/` and some test data keep their own terms: [`NOTICE`](src/main/native/wfas3/core/NOTICE). |
 | `src/main/resources/raw/connection_sound.wav`, `src/main/resources/raw/disconnection_sound.wav` | Free sounds | No restriction: they can be used, changed and redistributed, also commercially, with no attribution required. |
 | `packaging/linux/eu.marcomorosi.wifiaudiostreaming.metainfo.xml` (AppStream metadata) | This project | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), so that software catalogues can copy it. |
 
@@ -32,7 +33,9 @@ the app: Settings > *Open-source licenses* (every text, readable offline),
   © 2026 Marco Morosi). It is not bundled in this app.
 - **WFAS v3 protocol**: the specification and the C reference core are in
   [`src/main/native/wfas3/core`](src/main/native/wfas3/core), under the MIT
-  License (© 2026 Marco Morosi), and are compiled into the app (`libwfas3`).
+  License ((c) 2026 Marco Morosi), and the core is compiled into the app
+  (`libwfas3`). The code of the app that uses it (the native glue and the
+  Kotlin code) is under the EUPL.
 
 ## What the packages contain
 

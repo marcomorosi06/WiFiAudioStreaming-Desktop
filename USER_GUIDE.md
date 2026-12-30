@@ -111,7 +111,7 @@ WFAS is for devices with the app. The others reach everything else, and are turn
 
 ### WFAS v3
 
-The default. Low delay, pairing and encryption that is always on. Servers do not announce themselves, and the port is open only while it is used. The specification and the C core are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core).
+The default. Low delay, pairing and encryption that is always on. Servers do not announce themselves, and the port is open only while it is used. The specification and the C core are in [`src/main/native/wfas3/core`](src/main/native/wfas3/core), under the MIT License.
 
 ### RTP
 
