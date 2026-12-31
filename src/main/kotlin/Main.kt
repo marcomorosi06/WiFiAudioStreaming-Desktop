@@ -5475,6 +5475,24 @@ private fun bindJavaSoundToSystemAlsa() {
     runCatching { AudioSystem.getMixerInfo() }
 }
 
+/**
+ * Makes the window follow its real size on niri. Its X11 bridge
+ * (xwayland-satellite) puts no frame around the windows, but AWT does not know
+ * it: it waits for the frame and skips every resize, so the content stays at
+ * the size it opened with and the rest of the window is black.
+ *
+ * AWT reads this variable, with the native getenv, when it creates the first
+ * window. Only on niri: under a window manager that does add a frame it would
+ * misplace windows and menus. A value set by the user is kept.
+ */
+private fun fixAwtResizeOnNiri() {
+    val desktop = System.getenv("XDG_CURRENT_DESKTOP").orEmpty()
+    if (desktop.split(":").none { it.equals("niri", ignoreCase = true) }) return
+    runCatching {
+        com.sun.jna.platform.linux.LibC.INSTANCE.setenv("_JAVA_AWT_WM_NONREPARENTING", "1", 0)
+    }.onFailure { AppDebug.log("[Window] niri workaround not applied: $it") }
+}
+
 fun main(args: Array<String>) {
     // Before any dorkbox class can load: see DorkboxUpdates.
     DorkboxUpdates.disable()
@@ -5589,6 +5607,7 @@ fun main(args: Array<String>) {
     val loadedSettingsForInit = SettingsRepository.loadSettings()
     // Before any window: skiko reads it when it creates the first one.
     RenderApi.apply(loadedSettingsForInit.app.renderer)
+    fixAwtResizeOnNiri()
     NetworkHandler_v1.setupLinuxVirtualCable(loadedSettingsForInit.app.useNativeEngine)
     org.bytedeco.javacv.FFmpegLogCallback.set()
     org.bytedeco.ffmpeg.global.avdevice.avdevice_register_all()
