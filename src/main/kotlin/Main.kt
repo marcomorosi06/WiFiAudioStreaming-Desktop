@@ -5476,6 +5476,16 @@ private fun bindJavaSoundToSystemAlsa() {
 }
 
 /**
+ * Whether this session runs on niri. [currentDesktop] is XDG_CURRENT_DESKTOP, a
+ * list separated by ':'. niri sets it only when it starts with --session;
+ * without it, [niriSocket] (NIRI_SOCKET) tells. When a desktop is named it
+ * always wins: NIRI_SOCKET alone may be left over from an earlier session.
+ */
+internal fun isNiriSession(currentDesktop: String?, niriSocket: String?): Boolean =
+    if (currentDesktop.isNullOrBlank()) !niriSocket.isNullOrBlank()
+    else currentDesktop.split(':').any { it.trim().equals("niri", ignoreCase = true) }
+
+/**
  * Makes the window follow its real size on niri. Its X11 bridge
  * (xwayland-satellite) puts no frame around the windows, but AWT does not know
  * it: it waits for the frame and skips every resize, so the content stays at
@@ -5483,14 +5493,18 @@ private fun bindJavaSoundToSystemAlsa() {
  *
  * AWT reads this variable, with the native getenv, when it creates the first
  * window. Only on niri: under a window manager that does add a frame it would
- * misplace windows and menus. A value set by the user is kept.
+ * misplace windows and menus. A variable already set is left as it is; AWT only
+ * looks at whether it exists, so any value turns this on, 0 too.
+ *
+ * A failure never stops the program. With [debug] it is printed here, because
+ * AppDebug is not enabled for the window.
  */
-private fun fixAwtResizeOnNiri() {
-    val desktop = System.getenv("XDG_CURRENT_DESKTOP").orEmpty()
-    if (desktop.split(":").none { it.equals("niri", ignoreCase = true) }) return
+private fun fixAwtResizeOnNiri(debug: Boolean) {
+    if (!isNiriSession(System.getenv("XDG_CURRENT_DESKTOP"), System.getenv("NIRI_SOCKET"))) return
     runCatching {
-        com.sun.jna.platform.linux.LibC.INSTANCE.setenv("_JAVA_AWT_WM_NONREPARENTING", "1", 0)
-    }.onFailure { AppDebug.log("[Window] niri workaround not applied: $it") }
+        val code = com.sun.jna.platform.linux.LibC.INSTANCE.setenv("_JAVA_AWT_WM_NONREPARENTING", "1", 0)
+        check(code == 0) { "setenv returned $code" }
+    }.onFailure { if (debug) println("[Window] niri workaround not applied: $it") }
 }
 
 fun main(args: Array<String>) {
@@ -5607,7 +5621,8 @@ fun main(args: Array<String>) {
     val loadedSettingsForInit = SettingsRepository.loadSettings()
     // Before any window: skiko reads it when it creates the first one.
     RenderApi.apply(loadedSettingsForInit.app.renderer)
-    fixAwtResizeOnNiri()
+    // Only for the window: the other commands have no reason to load JNA.
+    if (cliArgs.runMode == RunMode.GUI) fixAwtResizeOnNiri(cliArgs.debug)
     NetworkHandler_v1.setupLinuxVirtualCable(loadedSettingsForInit.app.useNativeEngine)
     org.bytedeco.javacv.FFmpegLogCallback.set()
     org.bytedeco.ffmpeg.global.avdevice.avdevice_register_all()

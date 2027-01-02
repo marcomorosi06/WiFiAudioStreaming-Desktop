@@ -180,6 +180,8 @@ These are the defaults.
 
 **The other apps do not see the virtual microphone.** Check that the transmission is unicast and, on Windows and macOS, that the virtual cable is installed.
 
+**On Linux the content of the window does not follow its size, or part of the window is black.** Some tiling window managers and Wayland desktops put no frame around windows, and Java does not know it. On niri the app takes care of it by itself. Elsewhere, close the app and start it with the environment variable `_JAVA_AWT_WM_NONREPARENTING=1`.
+
 **The app says that the versions are not compatible.** Update the app on both devices: 2.0 with WFAS v3 does not talk to 1.x unless WFAS v2 is on.
 
 Still stuck? [Open an issue](https://github.com/marcomorosi06/WiFiAudioStreaming-Desktop/issues). For a security problem, write [in private](SECURITY.md#reporting-a-vulnerability) instead.
